@@ -144,7 +144,7 @@ describe('NodeWrapper radius contract', () => {
     return { shell, content };
   }
 
-  it('keeps a minimal Note visible when focus enters a connection control', () => {
+  it('keeps the original Note visible when focus enters a connection control', () => {
     mocks.mode = 'minimal';
     const { shell } = render({
       type: 'note',
@@ -154,7 +154,8 @@ describe('NodeWrapper radius contract', () => {
     shell.append(port);
     act(() => port.focus());
     expect(document.activeElement).toBe(port);
-    expect(shell.dataset.lod).toBe('minimal');
+    expect(shell.dataset.lod).toBe('full');
+    expect(shell.querySelector('.semantic-lod-placeholder')).toBeNull();
   });
 
   it.each(['question', 'text', 'spacePreview'] as const)(

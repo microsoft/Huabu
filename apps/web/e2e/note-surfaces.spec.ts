@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 
 import { openNewCanvas, personEdits } from './helpers';
 
-test('Full and Minimal Notes share a weaker accent surface inside and outside Frames', async ({
+test('Notes share a weaker accent surface across zoom inside and outside Frames', async ({
   page,
 }) => {
   await openNewCanvas(page);
@@ -70,18 +70,18 @@ test('Full and Minimal Notes share a weaker accent surface inside and outside Fr
   await expect(notes.locator('.ProseMirror')).toHaveCount(3);
   await expect(notes.locator('[data-note-truncation-fade]')).toHaveCount(3);
 
-  for (const lod of ['full', 'minimal']) {
-    if (lod === 'minimal') {
+  for (const percent of [100, 50]) {
+    if (percent !== 100) {
       await page
         .getByRole('button', { name: /Canvas zoom .*Open zoom menu/ })
         .click();
       const zoom = page.locator('input[name="canvasZoom"]');
-      await zoom.fill('20');
+      await zoom.fill(String(percent));
       await zoom.press('Enter');
     }
     await expect(notes.locator('.semantic-lod-node').first()).toHaveAttribute(
       'data-lod',
-      lod,
+      'full',
     );
     for (const dark of [false, true]) {
       await page.evaluate(
@@ -95,10 +95,7 @@ test('Full and Minimal Notes share a weaker accent surface inside and outside Fr
             elements.every((node) => {
               const shell =
                 node.querySelector<HTMLElement>('.semantic-lod-node');
-              const minimal = node.querySelector<HTMLElement>(
-                '.semantic-lod-placeholder',
-              );
-              if (!shell || !minimal) return false;
+              if (!shell || !node.querySelector('.ProseMirror')) return false;
               const probe = document.createElement('span');
               probe.style.backgroundColor = 'var(--note-surface-background)';
               shell.append(probe);
@@ -114,20 +111,18 @@ test('Full and Minimal Notes share a weaker accent surface inside and outside Fr
       const results = await notes.evaluateAll((elements) =>
         elements.map((node) => {
           const shell = node.querySelector<HTMLElement>('.semantic-lod-node');
-          const minimal = node.querySelector<HTMLElement>(
-            '.semantic-lod-placeholder',
-          );
+          const reader = node.querySelector<HTMLElement>('.ProseMirror');
           const host = node.querySelector<HTMLElement>(
             '[data-note-content-host]',
           );
           const fade = node.querySelector<HTMLElement>(
             '[data-note-truncation-fade]',
           );
-          const minimalTitle = minimal?.querySelector('[data-study-title]');
+          const title = reader?.querySelector('h1');
           const frame = document.querySelector(
             '[data-id="node-surface-frame"] .semantic-lod-node',
           );
-          if (!shell || !minimal || !minimalTitle || !host || !fade || !frame)
+          if (!shell || !reader || !title || !host || !fade || !frame)
             throw new Error('Missing production Note surfaces');
           const style = getComputedStyle(shell);
           const probe = document.createElement('span');
@@ -139,8 +134,8 @@ test('Full and Minimal Notes share a weaker accent surface inside and outside Fr
             id: node.getAttribute('data-id'),
             surface: style.backgroundColor,
             expectedSurface: token.backgroundColor,
-            minimalBackground: getComputedStyle(minimal).backgroundColor,
-            minimalColor: getComputedStyle(minimalTitle).color,
+            readerBackground: getComputedStyle(reader).backgroundColor,
+            titleColor: getComputedStyle(title).color,
             expectedColor: token.color,
             hostBackground: getComputedStyle(host).backgroundColor,
             frameBackground: getComputedStyle(frame).backgroundColor,
@@ -157,8 +152,8 @@ test('Full and Minimal Notes share a weaker accent surface inside and outside Fr
       for (const result of results) {
         expect(result.surface).toBe(result.expectedSurface);
         expect(result.surface).not.toBe(result.frameBackground);
-        expect(result.minimalBackground).toBe('rgba(0, 0, 0, 0)');
-        expect(result.minimalColor).toBe(result.expectedColor);
+        expect(result.readerBackground).toBe('rgba(0, 0, 0, 0)');
+        expect(result.titleColor).toBe(result.expectedColor);
         expect(result.hostBackground).toBe('rgba(0, 0, 0, 0)');
         expect(result.fade).toContain(result.surface);
         expect(result.borderWidth).toBe('1px');

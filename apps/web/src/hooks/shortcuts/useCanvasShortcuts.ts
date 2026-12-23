@@ -406,6 +406,7 @@ export function useCanvasShortcuts(
       // Delete / Backspace — delete selected nodes and edges
       if ((key === 'Delete' || key === 'Backspace') && !editable) {
         e.preventDefault();
+        if (hasNativeCopySelection(e.target)) return;
         const {
           nodes: cur,
           edges: curEdges,

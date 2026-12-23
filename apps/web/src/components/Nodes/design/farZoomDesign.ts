@@ -3,6 +3,7 @@
 
 import { NODE_CONTENT_SPACING } from './nodeSpacing';
 import { NODE_TYPOGRAPHY } from './nodeTypography';
+import { canvasReadability } from '../../../config/canvasReadability';
 
 export interface FarZoomDesign {
   labelFont: number;
@@ -34,11 +35,37 @@ export const FAR_ZOOM_DESIGN = {
   descriptionMinLines: 2,
 } as const satisfies FarZoomDesign;
 
-export const MIN_TITLE_FONT = 14;
-export const MIN_BODY_FONT = 12;
+export const MIN_TITLE_FONT = canvasReadability.title;
+export const MIN_BODY_FONT = canvasReadability.body;
+export const MIN_META_FONT = canvasReadability.metadata;
+
+export const FAR_CARD_DESIGN = {
+  ...FAR_ZOOM_DESIGN,
+  labelFont: MIN_TITLE_FONT,
+  labelLine: MIN_TITLE_FONT + 4,
+  descriptionFont: MIN_BODY_FONT,
+  descriptionLine: MIN_BODY_FONT + 4,
+} as const;
+
+/** Keep ordinary cards in canvas units so cover and text measurements agree. */
+export function cardFonts(
+  zoom: number,
+  title: number,
+  body: number,
+  meta: number,
+) {
+  return {
+    title: Math.max(title, MIN_TITLE_FONT / zoom),
+    description: Math.max(body, MIN_BODY_FONT / zoom),
+    meta: Math.max(meta, MIN_META_FONT / zoom),
+  };
+}
 
 export function screenTitleFont(zoom: number) {
-  return Math.max(MIN_TITLE_FONT, NODE_TYPOGRAPHY.title.size * zoom);
+  return Math.max(
+    canvasReadability.frameTitle,
+    NODE_TYPOGRAPHY.title.size * zoom,
+  );
 }
 
 export function notePreviewDesign(zoom: number) {
@@ -46,7 +73,7 @@ export function notePreviewDesign(zoom: number) {
     FAR_ZOOM_DESIGN.labelInset,
     NODE_CONTENT_SPACING.padding * zoom,
   );
-  const labelFont = screenTitleFont(zoom);
+  const labelFont = Math.max(MIN_TITLE_FONT, NODE_TYPOGRAPHY.title.size * zoom);
   const descriptionFont = Math.max(
     MIN_BODY_FONT,
     NODE_TYPOGRAPHY.noteBody.size * zoom,

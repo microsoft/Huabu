@@ -72,7 +72,6 @@ import {
   ViewportSemanticPlaceholder,
   type SemanticLabel,
 } from './SemanticPlaceholder.tsx';
-import { zoomFadeStyle } from './semanticZoom/useZoomFade';
 import { selectSelectedCount } from './shared/selectedCount';
 
 import type { CanvasNodeType, NodeData } from './types.ts';
@@ -416,9 +415,9 @@ export const NodeWrapper = memo(
     }, [id]);
 
     const presentation = useNodePresentation(id, type, 'none');
-    // Media owners retain their cover/body instead of the generic text placeholder.
+    // These nodes own their content at every zoom.
     const keepsOverviewCard =
-      type === 'pdf' || type === 'web' || type === 'video';
+      type === 'pdf' || type === 'web' || type === 'video' || type === 'note';
     const renderMode =
       presentation.mode === 'minimal' && !keepsOverviewCard
         ? 'minimal'
@@ -883,7 +882,6 @@ export const NodeWrapper = memo(
               borderColor: 'transparent',
             }),
             ...cardBoundaryStyle,
-            ...(type === 'note' && zoomFadeStyle),
             // Preserve the shared surface beneath the separate Frame-region veil.
             ...(frameSuppressed &&
               frameRegionSurfaceStyle(

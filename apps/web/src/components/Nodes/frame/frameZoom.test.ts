@@ -38,6 +38,27 @@ const AT_EXIT = FRAME_ZOOM_THRESHOLDS.exit;
 const RETAINED_ZOOM = AT_EXIT - 0.001;
 
 describe('Frame region takeover', () => {
+  it('requires 32 screen pixels of child height and retains the open branch down to that floor', () => {
+    const nodes = [
+      node('root', 'frame', 1200, 500),
+      {
+        ...node('short', 'web', 600, 100, 'root'),
+        domAttributes: { inert: true },
+      },
+    ];
+    const area = { width: 2000, height: 1200 };
+    const threshold = frameRevealZoom(nodes, ['short'], area);
+    expect(threshold).toBeCloseTo(0.32 / 0.85);
+    const open = resolveFrameZoom(nodes, threshold, undefined, area);
+    expect(open.suppressed.has('short')).toBe(false);
+    expect(
+      resolveFrameZoom(nodes, 0.321, open, area).suppressed.has('short'),
+    ).toBe(false);
+    expect(
+      resolveFrameZoom(nodes, 0.319, open, area).suppressed.has('short'),
+    ).toBe(true);
+  });
+
   it('stops at the exposed parent when an outer Frame is in its retention band', () => {
     const nodes = [
       node('outer', 'frame', 1000, 800),
@@ -49,7 +70,7 @@ describe('Frame region takeover', () => {
     ];
     const area = { width: 1600, height: 900 };
     expect(frameRevealZoom(nodes, ['inner', 'leaf'], area)).toBeCloseTo(
-      130 / 400 / 0.85,
+      110 / 400 / 0.85,
     );
     expect(frameRevealZoom(nodes, ['inner'], area)).toBe(0);
   });
@@ -122,7 +143,7 @@ describe('Frame region takeover', () => {
     ];
     const area = { width: 2000, height: 1200 };
     const layout = prepareFrameLayout(nodes);
-    const far = resolveFrameZoom(nodes, 0.32, undefined, area, layout);
+    const far = resolveFrameZoom(nodes, 0.29, undefined, area, layout);
     expect(far.visible.has('topic')).toBe(true);
     const near = resolveFrameZoom(nodes, 0.36, far, area, layout);
     expect(near.suppressed.has('note')).toBe(false);
@@ -131,7 +152,7 @@ describe('Frame region takeover', () => {
       { ...nodes[1], measured: { width: 240, height: 320 } },
     ];
     expect(
-      resolveFrameZoom(resized, 0.52, near, area).visible.has('topic'),
+      resolveFrameZoom(resized, 0.45, near, area).visible.has('topic'),
     ).toBe(true);
   });
 
@@ -152,7 +173,7 @@ describe('Frame region takeover', () => {
     expect(orca.stages.get('communication')).toBe('overview');
     const communication = resolveFrameZoom(nodes, 1.4, orca, area);
     expect(communication.suppressed.has('inbox')).toBe(false);
-    expect(resolveFrameZoom(nodes, 0.13, communication, area).visible).toEqual(
+    expect(resolveFrameZoom(nodes, 0.11, communication, area).visible).toEqual(
       research.visible,
     );
   });
@@ -182,7 +203,7 @@ describe('Frame region takeover', () => {
       width: 1639,
       height: 800,
     });
-    const preview = resolveFrameZoom(nodes, 0.83, closer, {
+    const preview = resolveFrameZoom(nodes, 0.69, closer, {
       width: 1631,
       height: 867,
     });
@@ -273,7 +294,7 @@ describe('Frame region takeover', () => {
     expect(inbox.stages.get('communication')).toBe('expanded');
     expect(inbox.stages.get('inbox')).toBe('expanded');
     expect(inbox.suppressed.has('report')).toBe(false);
-    expect(resolveFrameZoom(nodes, 0.28, inbox, area).stages).toEqual(
+    expect(resolveFrameZoom(nodes, 0.25, inbox, area).stages).toEqual(
       modules.stages,
     );
   });
@@ -369,7 +390,7 @@ describe('Frame region takeover', () => {
     expect(summary.suppressed.has('Compaction')).toBe(false);
     const near = resolveFrameZoom(nodes, 0.55, summary, area);
     expect(near.suppressed.size).toBe(0);
-    expect(resolveFrameZoom(nodes, 0.32, near, area).visible).toEqual(
+    expect(resolveFrameZoom(nodes, 0.27, near, area).visible).toEqual(
       middle.visible,
     );
   });
@@ -382,12 +403,12 @@ describe('Frame region takeover', () => {
       node('narrow', 'note', 200, 200, 'topic'),
     ];
     const area = { width: 2400, height: 1200 };
-    const far = resolveFrameZoom(nodes, 0.36, undefined, area);
+    const far = resolveFrameZoom(nodes, 0.32, undefined, area);
     expect(far.visible.has('topic')).toBe(true);
     const open = resolveFrameZoom(nodes, 0.4, far, area);
     expect(open.suppressed.size).toBe(0);
     expect(resolveFrameZoom(nodes, 0.36, open, area).visible.size).toBe(0);
-    expect(resolveFrameZoom(nodes, 0.31, open, area).visible.has('topic')).toBe(
+    expect(resolveFrameZoom(nodes, 0.27, open, area).visible.has('topic')).toBe(
       true,
     );
   });
@@ -460,8 +481,8 @@ describe('Frame region takeover', () => {
       farFrameRegionPresentation(200, 49, ACTIVE_ZOOM, false),
     ).toMatchObject({
       visible: true,
-      fontSize: 12,
-      lineHeight: 16,
+      fontSize: 14,
+      lineHeight: 18,
       lines: 1,
     });
     expect(
@@ -556,16 +577,17 @@ describe('Frame region takeover', () => {
       [69, 2],
       [70, 2],
       [90, 3],
-      [92, 4],
-      [200, 10],
-      [448, 26],
+      [99, 3],
+      [100, 4],
+      [200, 9],
+      [448, 23],
     ]) {
       expect(
         farFrameRegionPresentation(200, height, RETAINED_ZOOM, true),
       ).toMatchObject({
         visible: true,
-        fontSize: 12,
-        lineHeight: 16,
+        fontSize: 14,
+        lineHeight: 18,
         lines,
       });
     }
@@ -589,7 +611,7 @@ describe('Frame region takeover', () => {
         true,
       );
       expect(layout.maxWidth).toBeGreaterThanOrEqual(8);
-      expect(layout.fontSize).toBe(12);
+      expect(layout.fontSize).toBe(14);
     }
     expect(resolveFrameZoom(nodes, 0.069, state).visible.has('frame')).toBe(
       true,

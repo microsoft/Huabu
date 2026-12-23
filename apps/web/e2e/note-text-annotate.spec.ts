@@ -374,6 +374,80 @@ test('a passage is marked where it lies: the right one of equal words, each cell
   ).toHaveCount(1);
 });
 
+test('a short passage stays highlighted after zoom inside a tall Note', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  const note = await addNote(page, canvasId, 'Intro\n\nFind this word.', 560);
+  const destination = await armAnnotate(page, canvasId);
+  const paragraph = note.locator('.ProseMirror p').nth(1);
+  const word = await charsBox(paragraph, 10, 14);
+  await dragBetween(page, word.start, word.end);
+  await comment(page, 'Highlight word');
+  const line = note.locator('[data-annotation-line]');
+  await expect(line).toBeVisible();
+  const move = (x: number) =>
+    page.evaluate(async (x) => {
+      const path = '/src/store/canvasStore.ts';
+      const { default: canvas } = await import(path);
+      await canvas.getState().rfInstance.setViewport({ x, y: 100, zoom: 0.4 });
+    }, x);
+  await move(100);
+  await expect(paragraph).toHaveCSS('font-size', '30px');
+  await expect
+    .poll(async () => {
+      const box = await line.boundingBox();
+      const text = await charsBox(paragraph, 10, 14);
+      return box ? Math.abs(box.x - (text.start.x - 1)) : Infinity;
+    })
+    .toBeLessThan(1);
+  await move(-5000);
+  await expect(paragraph).toHaveCount(0);
+  expect((await staged(page, destination.threadId))[0]?.quote).toBe('word');
+  await move(100);
+  await expect(line).toBeVisible();
+});
+
+test('the reader preserves Note formatting and excludes formulas from marked quotes', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  const note = await addNote(
+    page,
+    canvasId,
+    [
+      '**工单比对话活得久。**DeepSeek 原型里',
+      '<span data-huabu-text-color="orange" style="display:none">Orange</span> <span data-sediment-background-color="blue">Blue</span>',
+      '| Value |\n| --- |\n| <br /> |',
+      'Before alpha \\(x^2\\) beta after.',
+      '\\[y^2\\]',
+    ].join('\n\n'),
+    560,
+  );
+  const reader = note.locator('.ProseMirror');
+  await expect(reader.locator('strong')).toHaveText('工单比对话活得久。');
+  await expect(
+    reader.locator('[data-huabu-text-color="orange"]'),
+  ).toBeVisible();
+  await expect(
+    reader.locator('[data-huabu-background-color="blue"]'),
+  ).toHaveText('Blue');
+  await expect(reader.locator('td br')).toHaveCount(1);
+  await expect(reader.locator('.katex')).toHaveCount(2);
+  const destination = await armAnnotate(page, canvasId);
+  const words = await textBox(
+    reader.locator('p', { hasText: 'Before' }),
+    'alpha',
+    'beta',
+  );
+  await dragBetween(page, words.start, words.end);
+  await comment(page, 'Across math');
+  expect((await staged(page, destination.threadId))[0]?.quote).toBe(
+    'alpha  beta',
+  );
+  await expect(note.locator('[data-annotation-line]').first()).toBeVisible();
+});
+
 test('a passage keeps its first character when the Note scrolls under the pointer', async ({
   page,
 }) => {
@@ -383,7 +457,7 @@ test('a passage keeps its first character when the Note scrolls under the pointe
     page,
     canvasId,
     Array.from(
-      { length: 12 },
+      { length: 50 },
       (_, index) => `Paragraph number ${index + 1}.`,
     ).join('\n\n'),
     200,
@@ -391,7 +465,7 @@ test('a passage keeps its first character when the Note scrolls under the pointe
   const destination = await armAnnotate(page, canvasId);
   // A click selects the Note, and a selected Note scrolls by wheel.
   const first = note.locator('.ProseMirror p').first();
-  const third = note.locator('.ProseMirror p').nth(2);
+  const last = note.getByText('Paragraph number 50.', { exact: true });
   const click = await charsBox(first, 0, 9);
   await page.mouse.click(click.start.x, click.start.y);
   await expect(note).toHaveClass(/selected/);
@@ -399,17 +473,17 @@ test('a passage keeps its first character when the Note scrolls under the pointe
   const pressed = await charsBox(first, 10, 16);
   await page.mouse.move(pressed.start.x, pressed.start.y);
   await page.mouse.down();
-  await page.mouse.wheel(0, 40);
-  await expect
-    .poll(async () => (await charsBox(first, 10, 16)).start.y)
-    .toBeLessThan(pressed.start.y - 20);
-  const released = await charsBox(third, 0, 9);
+  await page.mouse.wheel(0, 3000);
+  await expect(last).toBeInViewport();
+  const released = await charsBox(last, 0, 9);
   await page.mouse.move(released.end.x, released.end.y, { steps: 6 });
   await page.mouse.up();
   await comment(page, 'From here');
   const quote = (await staged(page, destination.threadId))[0]?.quote ?? '';
   // From the character pressed, not from whatever is now under that point.
   expect(quote.startsWith('number 1.')).toBe(true);
+  expect(quote).toContain('Paragraph number 25.');
+  expect(quote).toContain('Paragraph number 49.');
   expect(quote.endsWith('Paragraph')).toBe(true);
 });
 

@@ -4,6 +4,7 @@
 import { expect, test } from '@playwright/test';
 
 import { openNewCanvas, personEdits } from './helpers';
+import { comment } from './webPageAnnotate';
 
 import type * as ArtifactModule from '../src/api/artifact';
 import type * as QuestionModule from '../src/components/Nodes/question/questionCompose';
@@ -101,6 +102,8 @@ test('Annotate points at a region of a picture inside a Note', async ({
   );
 
   // A rectangle that begins on the picture is about that picture.
+  // An auto Note starts at the policy minimum while its intrinsic height settles.
+  await expect(picture).toBeInViewport({ ratio: 0.99 });
   const box = await picture.boundingBox();
   if (!box) throw new Error('Missing picture box');
   await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.2);
@@ -109,12 +112,8 @@ test('Annotate points at a region of a picture inside a Note', async ({
     steps: 6,
   });
   await page.mouse.up();
-  const input = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await expect(input).toBeFocused();
   await expect(note.locator('[data-annotation-mark="pending"]')).toHaveCount(1);
-  await input.fill('What is this square?');
-  await input.press('Enter');
-  await expect(input).toHaveCount(0);
+  await comment(page, 'What is this square?');
   await expect(note.locator('[data-annotation-mark="staged"]')).toHaveCount(1);
 
   const staged = await page.evaluate(async (id) => {

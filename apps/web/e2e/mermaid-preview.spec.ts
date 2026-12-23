@@ -3,6 +3,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { themeForegroundHex } from './helpers';
+
 import type * as MessageModule from '../src/components/Messages/AIMessage';
 import type * as MilkdownModule from '../src/components/Milkdown/createMilkdown';
 import type * as NoteHostModule from '../src/components/Nodes/note/noteContentHost';
@@ -322,19 +324,7 @@ test('offscreen height matches the mounted Note and theme changes redraw the ima
   await expect
     .poll(async () => (await image.getAttribute('src')) !== previous)
     .toBe(true);
-  const foreground = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Missing canvas context');
-    context.fillStyle = getComputedStyle(document.documentElement)
-      .getPropertyValue('--fg-default')
-      .trim();
-    context.fillRect(0, 0, 1, 1);
-    return `#${[...context.getImageData(0, 0, 1, 1).data]
-      .slice(0, 3)
-      .map((channel) => channel.toString(16).padStart(2, '0'))
-      .join('')}`;
-  });
+  const foreground = await themeForegroundHex(page);
   expect(decodeURIComponent((await image.getAttribute('src')) ?? '')).toContain(
     foreground,
   );

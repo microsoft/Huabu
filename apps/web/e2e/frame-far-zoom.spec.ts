@@ -26,6 +26,7 @@ async function mountFrames(
     narrow = false,
     narrowHeight = 728,
     narrowChildCount = 1,
+    childLabel = 'note',
     regionTitle = '研究资料与工作笔记',
     contentSize = { width: 400, height: 320 },
     innerSize = { width: 800, height: 600 },
@@ -57,6 +58,7 @@ async function mountFrames(
       narrow,
       narrowHeight,
       narrowChildCount,
+      childLabel,
       regionTitle,
       contentSize,
       innerSize,
@@ -128,7 +130,7 @@ async function mountFrames(
         style: { width, height },
         zIndex: parentId ? 21 : id === 'empty' ? 22 : 20,
         data: {
-          label: id === 'outer' ? regionTitle : id,
+          label: id === 'outer' ? regionTitle : id === 'note' ? childLabel : id,
           sizing: 'manual',
           layoutMode: 'free',
           style: { accent },
@@ -322,6 +324,7 @@ async function mountFrames(
       narrow,
       narrowHeight,
       narrowChildCount,
+      childLabel,
       regionTitle,
       contentSize,
       innerSize,
@@ -385,7 +388,7 @@ test('a link opens only the required ancestor levels and a second reveal keeps z
   await expect(leaf).not.toHaveAttribute('inert', '');
   await expect(leaf).toBeInViewport();
   const zoom = () => page.evaluate(() => window.frameZoomFixture.rf.getZoom());
-  await expect.poll(zoom).toBeCloseTo(130 / 200 / 0.85, 4);
+  await expect.poll(zoom).toBeCloseTo(110 / 200 / 0.85, 4);
   await zoomTo(page, 1.2);
   await reveal();
   await expect(leaf).toBeInViewport();
@@ -404,40 +407,29 @@ test('expanded frame headings scale above the readability floor', async ({
   }
 });
 
-test('zoom fades reverse in place and settle after the last input', async ({
+test('Note keeps the same document across the former preview threshold', async ({
   page,
 }) => {
   const audit = await mountFrames(page, { narrow: true, initialZoom: 0.5 });
   const note = shell(page, 'note');
-  const preview = note.locator('.semantic-lod-placeholder');
+  const reader = note.locator('.ProseMirror');
   const body = note.locator('.semantic-lod-content');
   const overview = region(page, 'outer');
-  await expect(preview).toHaveCSS('opacity', '1');
-  const during = await preview.evaluate(async (el) => {
-    const rf = window.frameZoomFixture.rf;
-    await rf.setViewport({ x: 60, y: 60, zoom: 0.75 });
-    for (let i = 0; i < 12; i++) {
-      await new Promise(requestAnimationFrame);
-      const opacity = Number(getComputedStyle(el).opacity);
-      if (opacity > 0 && opacity < 1) {
-        const label = el.querySelector('[data-study-label]');
-        const painted = label && getComputedStyle(label).opacity;
-        await rf.setViewport({ x: 60, y: 60, zoom: 0.5 });
-        return painted;
-      }
-    }
-    return null;
-  });
-  expect(during).toBe('1');
-  await expect(preview).toHaveCSS('opacity', '1');
-  await expect(body).toHaveCSS('visibility', 'hidden');
+  await expect(reader).toBeVisible();
+  const original = await reader.elementHandle();
+  for (const zoom of [0.75, 0.5]) {
+    await zoomTo(page, zoom);
+    expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
+    await expect(body).toHaveCSS('opacity', '1');
+    await expect(note.locator('.semantic-lod-placeholder')).toHaveCount(0);
+  }
   await zoomTo(page, 0.2);
   await expect(overview).toHaveCSS('opacity', '1');
-  await expect(preview).toHaveCSS('visibility', 'hidden');
+  await expect(reader).toHaveCount(0);
   await zoomTo(page, 0.8);
   await expect(overview).toHaveCount(0);
   await expect(body).toHaveCSS('opacity', '1');
-  await expect(preview).toHaveCSS('visibility', 'hidden');
+  await expect(reader).toBeVisible();
   expect(audit.writes).toEqual([]);
   expect(audit.errors).toEqual([]);
 });
@@ -453,6 +445,24 @@ test('reduced motion removes the outgoing overview immediately', async ({
   await expect(body).toHaveCSS('transition-duration', '0s');
   await expect(body).toHaveCSS('opacity', '1');
   expect(await region(page, 'outer').count()).toBe(0);
+});
+
+test('idle Notes release Milkdown offscreen and rehydrate on return', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { narrow: true, initialZoom: 1 });
+  const preview = shell(page, 'note').locator(
+    '[data-search-source-ready] .ProseMirror',
+  );
+  await expect(preview).toBeVisible();
+  await page.evaluate(() =>
+    window.frameZoomFixture.rf.setViewport({ x: -5000, y: 60, zoom: 1 }),
+  );
+  await expect(preview).toHaveCount(0);
+  await zoomTo(page, 1);
+  await expect(preview).toBeVisible();
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
 });
 
 test('grouped and standalone Notes keep the same illustrated preview', async ({
@@ -499,16 +509,17 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
   for (const zoom of [0.5, 0.64, 0.55]) {
     await zoomTo(page, zoom);
     for (const id of ['note', 'loose']) {
-      const preview = shell(page, id).locator('.semantic-lod-placeholder');
-      await expect(preview.locator('[data-study-title]')).toHaveCSS(
-        'font-size',
-        `${Math.max(14, 24 * zoom)}px`,
-      );
-      await expect(preview.locator('[data-study-description]')).toHaveCSS(
-        'font-size',
-        '12px',
-      );
-      const image = preview.locator('img');
+      const preview = shell(page, id).locator('.ProseMirror');
+      const sizes = await preview
+        .locator('h1,p')
+        .evaluateAll(
+          (els, z) =>
+            els.map((el) => parseFloat(getComputedStyle(el).fontSize) * z),
+          zoom,
+        );
+      expect(sizes[0]).toBeCloseTo(Math.max(14, 24 * zoom));
+      expect(sizes[1]).toBeCloseTo(12);
+      const image = preview.locator('img[src]');
       await expect(image).toHaveAccessibleName('Route diagram');
       await expect(image).toBeInViewport();
       await expect
@@ -517,9 +528,7 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
         )
         .toBe(240);
       const picture = await image.boundingBox();
-      const body = await preview
-        .locator('[data-note-excerpt-row]')
-        .boundingBox();
+      const body = await preview.getByText('Details').boundingBox();
       if (!picture || !body) throw new Error('Missing preview geometry');
       expect(body.y).toBeGreaterThanOrEqual(picture.y + picture.height - 1);
     }
@@ -547,7 +556,7 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
       ),
     });
   });
-  const excerpt = shell(page, 'note').locator('[data-study-description]');
+  const excerpt = shell(page, 'note').locator('[data-note-content-viewport]');
   const tall = excerpt.getByRole('img', { name: 'Tall' });
   await expect
     .poll(() => tall.evaluate((el) => (el as HTMLImageElement).naturalHeight))
@@ -555,9 +564,8 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
   const imageBox = await tall.boundingBox();
   const clip = await excerpt.boundingBox();
   if (!imageBox || !clip) throw new Error('Missing tall image');
-  expect(imageBox.width).toBeCloseTo(clip.width, 0);
+  expect(imageBox.width).toBeLessThanOrEqual(clip.width);
   expect(imageBox.height).toBeCloseTo(imageBox.width * 4, 0);
-  expect(imageBox.height).toBeGreaterThan(clip.height);
   await expect(excerpt).toHaveCSS('overflow', 'hidden');
   expect(audit.writes).toEqual([]);
   expect(audit.errors).toEqual([]);
@@ -736,6 +744,9 @@ for (const [regionTitle, narrowChildCount] of [
     ).toBe(true);
     await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     if (narrowChildCount === 1) {
+      await expect(label.locator('[data-frame-region-summary]')).toHaveText(
+        '•note',
+      );
       const box = await badge.boundingBox();
       expect(box?.width).toBe(16);
       expect(box?.height).toBe(16);
@@ -760,12 +771,12 @@ test('adjacent open Frames keep both Note previews when the camera pans', async 
       await window.frameZoomFixture.rf.setCenter(x, 350, { zoom: 0.54 });
     }, x);
     for (const id of ['note', 'other-note']) {
-      const preview = shell(page, id).locator('.semantic-lod-placeholder');
+      const preview = shell(page, id).locator('.ProseMirror');
       await expect(preview).toBeInViewport();
       await expect(preview).toContainText('Existing body text.');
       await expect(preview.locator('strong')).toHaveText('Resume');
       await expect(preview.locator('code')).toHaveText('attach');
-      const rows = preview.locator('[data-note-excerpt-row]');
+      const rows = preview.locator('p');
       const intro = await rows.first().boundingBox();
       const step = await preview.locator('strong').boundingBox();
       if (!intro || !step) throw new Error('Missing Note excerpt geometry');
@@ -785,16 +796,46 @@ test('adjacent open Frames keep both Note previews when the camera pans', async 
   expect(audit.writes).toEqual([]);
 });
 
+test('a single directory entry wraps under its text, not the bullet', async ({
+  page,
+}) => {
+  const childLabel = 'Research notes and supporting documents';
+  await mountFrames(page, {
+    narrow: true,
+    initialZoom: 0.25,
+    regionTitle: 'Index',
+    childLabel,
+  });
+  const entry = region(page, 'outer').locator(
+    '[data-frame-region-summary] > span',
+  );
+  await expect(entry).toHaveText(`•${childLabel}`);
+  const positions = await entry.evaluate((el) => {
+    const text = el.lastChild;
+    const marker = el.firstElementChild;
+    if (!text || !marker) throw new Error('Missing directory text or bullet');
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return {
+      marker: marker.getBoundingClientRect().left,
+      rows: Array.from(range.getClientRects(), (rect) => rect.left),
+    };
+  });
+  expect(positions.rows.length).toBeGreaterThan(1);
+  expect(positions.rows[0]).toBeGreaterThan(positions.marker);
+  expect(positions.rows[1]).toBeCloseTo(positions.rows[0], 1);
+});
+
 test('single-column overview opens when a title fits before a full preview', async ({
   page,
 }) => {
   const audit = await mountFrames(page, { narrow: true });
   for (const [zoom, collapsed] of [
     [0.1, true],
-    [0.36, true],
-    [0.4, false],
-    [0.36, false],
     [0.32, true],
+    [0.4, false],
+    [0.32, false],
+    [0.27, true],
   ] as const) {
     await zoomTo(page, zoom);
     if (collapsed) {
@@ -804,7 +845,7 @@ test('single-column overview opens when a title fits before a full preview', asy
     } else {
       await expect(region(page, 'outer')).toHaveCount(0);
       await expect(
-        shell(page, 'note').locator('[data-study-title]'),
+        shell(page, 'note').locator('.ProseMirror h1'),
       ).toBeVisible();
     }
   }
@@ -823,7 +864,7 @@ test('narrow overviews wrap the title and show more than four child names in com
     regionTitle: '研究资料与工作笔记的整理计划',
     initialZoom: 1,
   });
-  await zoomTo(page, 0.3);
+  await zoomTo(page, 0.27);
   const owner = region(page, 'outer');
   await expect(owner.locator('[data-frame-region-summary]')).toContainText(
     'extra-23',
@@ -871,7 +912,7 @@ test('default Frame overview uses remaining height and keeps screen insets and c
   const owner = region(page, 'outer');
   const summary = owner.locator('[data-frame-region-summary]');
   await expect(summary).toBeVisible();
-  await expect(summary).toHaveCSS('white-space', 'pre-line');
+  await expect(summary.locator(':scope > span')).toHaveCount(24);
   const title = owner.locator('[data-frame-region-title]');
   await expect(title).toHaveCSS('font-size', '14px');
   await expect(title).toHaveCSS('font-weight', '500');
@@ -1296,10 +1337,13 @@ test('Frame region replaces mixed child content, retains footprints and edges, a
       'visibility',
       'hidden',
     );
-    await expect(shell(page, id).locator('[data-study-label]')).toHaveCSS(
-      'opacity',
-      '0',
-    );
+    if (id === 'note')
+      await expect(shell(page, id).locator('.ProseMirror')).toHaveCount(0);
+    else
+      await expect(shell(page, id).locator('[data-study-label]')).toHaveCSS(
+        'opacity',
+        '0',
+      );
   }
   await expect(region(page, 'empty')).toHaveCount(0);
   const label = region(page, 'outer').locator('[data-frame-region-label]');

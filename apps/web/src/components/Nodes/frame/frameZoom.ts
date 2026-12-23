@@ -10,13 +10,8 @@ import {
   type FrameHeaderMetrics,
   type HeadingSpan,
 } from './frameHeaderMetrics';
-import {
-  FAR_TITLE_TYPOGRAPHY,
-  MIN_TITLE_FONT,
-  farLabelContentBox,
-  screenTitleFont,
-} from '../design/farZoomDesign';
-import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
+import { canvasReadability } from '../../../config/canvasReadability';
+import { farLabelContentBox, screenTitleFont } from '../design/farZoomDesign';
 
 import type { Node } from '@xyflow/react';
 
@@ -29,14 +24,8 @@ export const FRAME_ZOOM_THRESHOLDS = {
 export type FrameStage = 'overview' | 'expanded';
 const RETAIN = 0.85;
 
-const previewInset = 9;
-// Reserve eight full-width glyphs and one line, independent of title length.
-const titleBudget = {
-  width: 8 * MIN_TITLE_FONT + 2 * previewInset,
-  height:
-    Math.ceil(MIN_TITLE_FONT * NODE_TYPOGRAPHY.title.lineHeight) +
-    2 * previewInset,
-};
+// Screen pixels, independent of the actual title and the node's presentation.
+const titleBudget = { width: 110, height: 32 };
 
 function titleFitZoom(item: Node) {
   const size = getNodeSize(item);
@@ -90,8 +79,8 @@ export function farFrameRegionPresentation(
 ) {
   const thresholds = FRAME_ZOOM_THRESHOLDS;
   const active = zoom < (previousActive ? thresholds.exit : thresholds.enter);
-  const fontSize: number = FAR_TITLE_TYPOGRAPHY.labelFont;
-  const lineHeight: number = FAR_TITLE_TYPOGRAPHY.labelLine;
+  const fontSize = canvasReadability.frameTitle;
+  const lineHeight = fontSize + 4;
   const fitInset = 10;
   const maxWidth = Math.max(0, width - fitInset * 2);
   const lines = Math.max(

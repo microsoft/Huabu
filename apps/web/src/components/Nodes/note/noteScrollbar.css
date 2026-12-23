@@ -5,6 +5,19 @@
 
 @import '../../Common/scrollbar.css';
 
+.note-preview-loading {
+  position: absolute;
+  inset: 12px 8% auto;
+  height: 64px;
+  background: linear-gradient(transparent, var(--skeleton-1), transparent);
+  mask-image: repeating-linear-gradient(black 0 9px, transparent 9px 19px);
+  pointer-events: none;
+}
+
+[data-search-source-ready] + .note-preview-loading {
+  display: none;
+}
+
 /* The document keeps the inner frame's full width even when a classic
    scrollbar consumes viewport width. Only its existing right padding is
    covered by the scrollbar lane; text never reflows on selection. */

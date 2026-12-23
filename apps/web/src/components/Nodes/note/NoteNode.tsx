@@ -1,7 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { type Node, type NodeProps, useStore } from '@xyflow/react';
+import {
+  type Node,
+  type NodeProps,
+  useStore,
+  useStoreApi,
+} from '@xyflow/react';
 import clsx from 'clsx';
 import { Download, Maximize2 } from 'lucide-react';
 import {
@@ -9,24 +14,24 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
+  lazy,
+  Suspense,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import {
-  autoHeightKey,
-  autoHeightContentWidth,
-} from '@huabu/shared/canvas-engine';
+import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
-import { resolveArtifactUrl } from '@/api/artifact';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
-import { Loading } from '@/components/Common/Loading';
-import { MilkdownPreview } from '@/components/Milkdown';
+import {
+  MilkdownPreview,
+  type MilkdownPreviewSelection,
+} from '@/components/Milkdown/MilkdownPreview';
 import { NoteAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
-import { NODE_TYPE_LABEL } from '@/config/nodeIcons';
+import { canvasReadability } from '@/config/canvasReadability';
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import { useEditLockHolder } from '@/store/canvasPresence/editLock';
@@ -34,6 +39,7 @@ import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { useToolStore } from '@/store/toolStore';
 import {
   canMoveHuabuPayload,
   canReadHuabuPayload,
@@ -48,7 +54,6 @@ import { isMac } from '@/utils/platform';
 import { MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
 import { useTrackNoteFixedHeight } from './heightMemory';
-import { readNoteIntrinsicHeight } from './noteContentHost';
 import { NoteContentViewport } from './NoteContentViewport';
 import {
   canScrollNote,
@@ -56,19 +61,47 @@ import {
   noteScrollIndicator,
 } from './noteScroll';
 import { NoteTruncationOverlay } from './NoteTruncationOverlay';
-import { useAutoHeightInvariant } from './useAutoHeightInvariant';
-import { noteFarLabel } from '../semanticZoom/noteFarDescription';
-import {
-  cancelMeasuredHeight,
-  proposeMeasuredHeight,
-} from '../shared/height/commitQueue';
-import { useHeightMode } from '../shared/height/useHeightMode';
+import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
+import { useFrameSuppressed } from '../frame/FrameZoomContext';
 import { useDeferredHydration } from '../shared/nodeHydrationScheduler';
 import { selectSelectedCount } from '../shared/selectedCount';
 
 import type { CanvasNoteNodeData } from '../types';
 
 export type NoteNodeType = Node<CanvasNoteNodeData, 'note'>;
+
+const Comment = lazy(async () => ({
+  default: (await import('@/components/Messages/SelectionCommentAction'))
+    .SelectionCommentAction,
+}));
+
+function readableSize(native: number, floor: number) {
+  return `max(${native}px, calc(${floor} * var(--note-screen-px)))`;
+}
+
+const typography = {
+  '--node-title-size': readableSize(
+    NODE_TYPOGRAPHY.title.size,
+    canvasReadability.title,
+  ),
+  '--node-h2-size': readableSize(
+    NODE_TYPOGRAPHY.h2.size,
+    canvasReadability.heading,
+  ),
+  '--node-h3-size': `max(${NODE_TYPOGRAPHY.h3.size}px, var(--node-body-size))`,
+  '--node-h4-size': 'var(--node-body-size)',
+  '--node-h5-size': 'var(--node-body-size)',
+  '--node-h6-size': 'var(--node-body-size)',
+  '--node-body-size': readableSize(
+    NODE_TYPOGRAPHY.noteBody.size,
+    canvasReadability.body,
+  ),
+};
+
+function ZoomedTruncationOverlay() {
+  const scale = useStore((s) => Math.min(3, Math.max(1, 1 / s.transform[2])));
+  return <NoteTruncationOverlay counterZoomScale={scale} />;
+}
 
 /**
  * Join an existing note's Markdown with a newly-inserted Markdown
@@ -106,32 +139,23 @@ export const NoteNode = memo(
     // to load.
     const canvasId = useCanvasStore((s) => s.canvasId);
     const noteImageSizes = useNoteImageSizes(canvasId ?? undefined);
-    // When the node is zoomed out far enough, `NodeWrapper` hides this
-    // content and overlays a cheap `SemanticPlaceholder` instead. There is
-    // no point building (or even staggering) a Milkdown editor that the
-    // user can't see — gate hydration on the same LOD so a zoomed-out
-    // canvas mounts zero editors until a node is actually zoomed in.
     const presentation = useNodePresentation(id, 'note', 'none');
-    const isMinimalLOD = presentation.mode === 'minimal';
-    const counterZoomScale = useStore((s) =>
-      Math.min(3, Math.max(1, 1 / s.transform[2])),
-    );
-    // Who owns the height — never inferred from whether a number is
-    // present, because after the ownership model an auto note carries one
-    // too. Fixed mode also permits sole-selected document scrolling;
-    // auto mode continues to propose its intrinsic content height.
-    const isFixedHeight = useHeightMode(id) === 'fixed';
+    const suppressed = useFrameSuppressed(id);
+    const visible = !suppressed && presentation.isVisible;
     const selectedCount = useCanvasStore((s) => selectSelectedCount(s.nodes));
+    const [selection, setSelection] = useState<MilkdownPreviewSelection | null>(
+      null,
+    );
+    const [commenting, setCommenting] = useState(false);
+    const [scrollTop, setScrollTop] = useState(0);
+    const exposed = visible && !data.contentMissing;
     const scrollingEnabled = canScrollNote({
       selected: selected === true,
       selectedCount,
-      fixed: isFixedHeight,
-      // Both overview and reading show the Note document, unlike PDF/Web.
-      bodyVisible: !isMinimalLOD && presentation.isVisible,
+      bodyVisible: exposed,
       missing: data.contentMissing === true,
     });
     const scrollViewportRef = useRef<HTMLDivElement>(null);
-    const [scrollTop, setScrollTop] = useState(0);
     const isNotMouse = useIsNotMouse();
     const readingRequested = useGesturePreviewStore(
       (s) => s.noteReadingNodeId === id,
@@ -159,12 +183,7 @@ export const NoteNode = memo(
     useLayoutEffect(() => {
       const viewport = scrollViewportRef.current;
       if (!scrollingEnabled) {
-        if (
-          !preserveReadingOffset.current ||
-          !isFixedHeight ||
-          isMinimalLOD ||
-          data.contentMissing
-        ) {
+        if (!preserveReadingOffset.current || !exposed) {
           if (viewport) viewport.scrollTop = 0;
           setScrollTop(0);
         }
@@ -179,60 +198,55 @@ export const NoteNode = memo(
         viewport.removeEventListener('wheel', containNoteWheel, {
           capture: true,
         });
-    }, [
-      scrollingEnabled,
-      isFixedHeight,
-      isMinimalLOD,
-      data.contentMissing,
-      isNotMouse,
-    ]);
+    }, [scrollingEnabled, exposed, isNotMouse]);
 
-    // The wrapper hosts the height-measurement infrastructure and the
-    // layout shell; `MilkdownPreview` mounts the editor
-    // directly into it (light DOM). The ResizeObserver / MutationObserver
-    // pair below re-attaches when Milkdown (re)mounts its content.
     const previewHostRef = useRef<HTMLDivElement>(null);
 
-    // Latest measured rendered content height & host (visible) height.
-    // Both are kept in state so the truncation indicator re-evaluates when
-    // either the content grows/shrinks or the user resizes the node.
-    //
-    // `contentHeight` is the node's *intrinsic* height: measured at the
-    // actual inner width, without a width-dependent transform. It no longer
-    // sizes anything — it is a proposal, committed through
-    // `applyMeasuredHeights` and materialized back into `style.height` by
-    // the engine. Starting at 0 is safe precisely because of that: the
-    // store already holds a usable height before this component mounts.
-    const measurementKey = useCanvasStore((state) => {
-      if (isFixedHeight && isMinimalLOD) return null;
-      const node = state.nodes.find((candidate) => candidate.id === id);
-      return autoHeightKey(
-        node ? { ...node, data } : ({ type: 'note', data } as unknown as Node),
-      );
-    });
-    const [contentMeasurement, setContentMeasurement] = useState<{
-      height: number;
-      measuredFor: string;
-    } | null>(null);
-    const contentHeight = contentMeasurement?.height ?? 0;
     const [hostHeight, setHostHeight] = useState(0);
-
-    // Defer the (expensive) Milkdown editor mount so a canvas full of
-    // notes doesn't build every Crepe/ProseMirror instance inside one
-    // blocking React commit on load. Until granted a turn by the shared
-    // scheduler we render a lightweight spinner placeholder. The node
-    // keeps its real footprint throughout, because the footprint comes
-    // from `style.height` rather than from anything rendered here. The
-    // upgrade to the real editor is visually identical —
-    // only the timing of the build work changes. The `isMinimalLOD`
-    // gate skips the queue entirely while the node is a semantic-zoom
-    // placeholder; once zoom crosses back into full LOD the hook
-    // re-enqueues. Once hydrated we keep the editor mounted (never tear
-    // down) so zooming back out and in again doesn't re-pay the build
-    // cost. See `../shared/nodeHydrationScheduler`.
-    const hydrated = useDeferredHydration(
-      isMinimalLOD || !presentation.isVisible,
-    );
+    const [contentHeight, setContentHeight] = useState(0);
+    const hydrated = useDeferredHydration(!exposed, true) && exposed;
+    const selectTool = useToolStore((s) => s.mouseToolPreference === 'select');
+    const selectable = scrollingEnabled && !isNotMouse && selectTool;
+    useEffect(() => {
+      if (!hydrated || (!selectable && !commenting)) setSelection(null);
+      if (!hydrated) setCommenting(false);
+    }, [hydrated, selectable, commenting]);
+    const flow = useStoreApi();
+    useLayoutEffect(() => {
+      if (!selection || commenting) return;
+      return flow.subscribe(({ transform }, previous) => {
+        if (transform.some((value, i) => value !== previous.transform[i]))
+          setSelection(null);
+      });
+    }, [flow, selection, commenting]);
+    useLayoutEffect(() => {
+      const host = previewHostRef.current;
+      if (!host || !hydrated) return;
+      for (const [name, value] of Object.entries(typography))
+        host.style.setProperty(name, value);
+      const update = (zoom: number) =>
+        host.style.setProperty('--note-screen-px', `${1 / zoom}px`);
+      update(flow.getState().transform[2]);
+      return flow.subscribe((state, previous) => {
+        if (state.transform[2] !== previous.transform[2])
+          update(state.transform[2]);
+      });
+    }, [flow, hydrated]);
+    // Responsive measurements are scroll metrics, never intrinsic height hints.
+    useEffect(() => {
+      const host = previewHostRef.current;
+      const viewport = scrollViewportRef.current;
+      if (!host || !viewport || !hydrated) return;
+      const measure = () => {
+        setContentHeight(viewport.scrollHeight);
+        setHostHeight(viewport.clientHeight);
+      };
+      const ro = new ResizeObserver(measure);
+      ro.observe(host);
+      ro.observe(viewport);
+      measure();
+      return () => ro.disconnect();
+    }, [hydrated, data.contentMissing, scrollingEnabled]);
 
     // Session-scoped memory of "last pinned height" for this note. Lets a
     // "fixed → auto → fixed" round-trip restore the previous size instead
@@ -254,116 +268,6 @@ export const NoteNode = memo(
     );
 
     const markdown = typeof data.content === 'string' ? data.content : '';
-    const title =
-      (typeof data.label === 'string' ? data.label : '') ||
-      (typeof data.title === 'string' ? data.title : '') ||
-      NODE_TYPE_LABEL.note ||
-      'note';
-    const farLabel = useMemo(() => {
-      const label = noteFarLabel(markdown, title);
-      label.excerpt = label.excerpt.flatMap((row) => {
-        if (!row.image) return [row];
-        if (
-          !/^(?:https?:\/\/|blob:|data:image\/|\/api\/canvas\/|[\w.-]+\.[\w]+$)/i.test(
-            row.image,
-          )
-        )
-          return [];
-        return [
-          {
-            ...row,
-            image: resolveArtifactUrl(row.image, canvasId ?? undefined),
-          },
-        ];
-      });
-      return label;
-    }, [markdown, title, canvasId]);
-
-    // Measurement is shared with the offscreen measurer via
-    // `readNoteIntrinsicHeight`, so the two surfaces cannot answer
-    // differently for the same content. The observation chain below is
-    // what this surface adds: observe the viewport as well as the natural
-    // document host, and watch a MutationObserver for editor (re)mounts.
-    useEffect(() => {
-      const host = previewHostRef.current;
-      if (!host) return;
-      // While the spinner placeholder is showing there is no `.ProseMirror`
-      // to measure; skip entirely so we never report the placeholder's
-      // height as the note's content height. The node keeps the footprint
-      // already stored in `style.height` until the real editor mounts.
-      if (!hydrated || measurementKey === null) return;
-
-      const measure = () => {
-        const node = useCanvasStore
-          .getState()
-          .nodes.find((candidate) => candidate.id === id);
-        // An observer queued before resize must not certify a different
-        // width, nor measure before the DOM has adopted the authored width.
-        if (
-          !node ||
-          autoHeightKey(node) !== measurementKey ||
-          Math.abs(host.clientWidth - autoHeightContentWidth(node)) > 0.5 ||
-          !host.querySelector('.ProseMirror') ||
-          host.querySelector('[data-mermaid-pending]')
-        )
-          return;
-        const contentH = readNoteIntrinsicHeight(host);
-        if (contentH > 0) {
-          setContentMeasurement((previous) =>
-            previous?.height === contentH &&
-            previous.measuredFor === measurementKey
-              ? previous
-              : { height: contentH, measuredFor: measurementKey },
-          );
-        }
-        setHostHeight(scrollViewportRef.current?.clientHeight ?? 0);
-      };
-
-      const ro = new ResizeObserver(measure);
-      ro.observe(host);
-      if (scrollViewportRef.current) ro.observe(scrollViewportRef.current);
-
-      // Track the current first child so we only re-observe when it changes.
-      let observedChild: Element | null = null;
-      const syncChildObservation = () => {
-        const child = host.firstElementChild;
-        if (child === observedChild) return;
-        if (observedChild) ro.unobserve(observedChild);
-        observedChild = child;
-        if (child) ro.observe(child);
-      };
-
-      // Initial attempt + a few rAFs to catch async editor mounting.
-      syncChildObservation();
-      measure();
-      const raf1 = requestAnimationFrame(() => {
-        syncChildObservation();
-        measure();
-      });
-
-      // Watch for the editor (re)rendering its root inside the host.
-      const mo = new MutationObserver(() => {
-        syncChildObservation();
-        measure();
-      });
-      mo.observe(host, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['data-mermaid-pending'],
-      });
-
-      return () => {
-        cancelAnimationFrame(raf1);
-        mo.disconnect();
-        ro.disconnect();
-      };
-    }, [hydrated, id, measurementKey]);
-
-    // Truncation is no longer conditional on fixed mode. In auto mode it
-    // surfaces the window between "the content grew" and "the correction
-    // committed", which is the honest signal: the node really is showing
-    // less than it holds right now.
     const isTruncated =
       contentHeight > 0 && hostHeight > 0 && contentHeight - hostHeight > 1;
     const scrollIndicator = touchReading
@@ -379,42 +283,6 @@ export const NoteNode = memo(
         useGesturePreviewStore.setState({ noteReadingNodeId: null });
       }
     }, [readingRequested, contentHeight, hostHeight]);
-
-    // Report the measured intrinsic height as a *proposal*. The queue
-    // decides whether it is worth committing and when; the engine owns
-    // the conversion to a layout height and the write to `style.height`.
-    // Nothing here sizes the node.
-    //
-    // Only in auto mode. A pinned note renders inside a box the user
-    // chose, and a measurement taken there cannot be trusted as the
-    // content's intrinsic height — worse, a wrong hint is
-    // self-confirming, because materializing it produces exactly the
-    // height the next measurement would be compared against.
-    // `setNoteHeightMode` measures offscreen instead when it needs one.
-    useEffect(() => {
-      if (!contentMeasurement) return;
-      if (isFixedHeight) return;
-      proposeMeasuredHeight({
-        nodeId: id,
-        intrinsicHeight: contentMeasurement.height,
-        measuredFor: contentMeasurement.measuredFor,
-      });
-    }, [contentMeasurement, id, isFixedHeight]);
-
-    // A pending proposal for an unmounting node describes a measurement
-    // nobody is waiting for. Dropping it also keeps a virtualization
-    // churn from flushing stale entries after the node is gone.
-    useEffect(() => () => cancelMeasuredHeight(id), [id]);
-
-    // Dev-only: an auto note that still does not fit once the commit
-    // queue has settled means the measurement disagrees with the layout.
-    useAutoHeightInvariant(
-      id,
-      previewHostRef,
-      hydrated && !isFixedHeight,
-      contentHeight,
-      scrollViewportRef,
-    );
 
     // A missing sidecar is a write barrier even if stale content remains in
     // memory, so never expose editing or drop targets while it is absent.
@@ -576,7 +444,6 @@ export const NoteNode = memo(
         data={data}
         type={'note'}
         selected={selected}
-        farLabel={farLabel}
         actions={isContentMissing ? undefined : NoteActions}
         overflow={
           isContentMissing ? undefined : (
@@ -614,47 +481,69 @@ export const NoteNode = memo(
                   setScrollTop(event.currentTarget.scrollTop)
                 }
               >
-                {/*
-                  This card surface is render-only — the expanded editor
-                  opened via the toolbar's Expand button is where the
-                  user actually types. `MilkdownPreview` mounts Milkdown
-                  in light DOM directly into this wrapper; Crepe +
-                  KaTeX styles are already scoped under `.milkdown` (see
-                  `milkdown-overrides.css`) so no extra isolation is
-                  required.
-                */}
-                {hydrated ? (
+                {hydrated && (
                   <MilkdownPreview
-                    mermaidMode="render-only"
-                    noteImageSizes={noteImageSizes ?? null}
-                    linkActivation="modifier"
-                    onLinkClick={handleCardLinkClick}
+                    previewMode
                     markdown={markdown}
+                    mermaidMode="render-only"
+                    linkActivation="modifier"
+                    noteImageSizes={noteImageSizes ?? null}
+                    onLinkClick={handleCardLinkClick}
+                    onTextSelection={
+                      selectable && !commenting ? setSelection : undefined
+                    }
                     canvasId={canvasId ?? undefined}
-                    className="pointer-events-none w-full select-none"
-                  />
-                ) : (
-                  // Lightweight placeholder while the editor mount is
-                  // deferred. The viewport keeps the node's
-                  // layout height in both modes —
-                  // the footprint comes from `style.height`, never from
-                  // anything measured here.
-                  <div
-                    className="flex h-full w-full items-center justify-center"
-                    aria-hidden
-                  >
-                    {/* No shimmer in minimal LOD — the content is
-                    hidden behind the SemanticPlaceholder, so an
-                    animated placeholder would just be wasted work. */}
-                    {!isMinimalLOD && (
-                      <Loading
-                        variant="skeleton"
-                        layout="bare"
-                        className="w-full max-w-xs"
-                      />
+                    className={clsx(
+                      'w-full',
+                      selectable
+                        ? 'nodrag select-text'
+                        : 'pointer-events-none select-none',
                     )}
-                  </div>
+                  />
                 )}
+                {visible && (
+                  <div aria-hidden className="note-preview-loading" />
+                )}
+                {hydrated &&
+                  (selectable || commenting) &&
+                  selection?.selectionRect &&
+                  canvasId &&
+                  createPortal(
+                    <div
+                      className="nodrag bg-surface shadow-bottom fixed z-50 rounded-md"
+                      style={{
+                        left: selection.selectionRect.left,
+                        top: Math.max(0, selection.selectionRect.top - 36),
+                      }}
+                    >
+                      <Suspense fallback={null}>
+                        <Comment
+                          canvasId={canvasId}
+                          boundary={scrollViewportRef.current}
+                          selectionRect={selection.selectionRect}
+                          capture={() => ({
+                            quote: selection.text,
+                            contextBefore: selection.contextBefore,
+                            contextAfter: selection.contextAfter,
+                            source: {
+                              kind: 'note',
+                              canvasId,
+                              nodeId: id,
+                              snapshotRevision: nodeRevisionOf({
+                                content: selection.sourceMarkdown,
+                              }),
+                            },
+                          })}
+                          onEditingChange={setCommenting}
+                          onDismiss={() => {
+                            document.getSelection()?.removeAllRanges();
+                            setSelection(null);
+                          }}
+                        />
+                      </Suspense>
+                    </div>,
+                    document.body,
+                  )}
                 {hydrated ? (
                   <NoteAnnotationMarks
                     canvasId={canvasId}
@@ -682,7 +571,7 @@ export const NoteNode = memo(
                 </div>
               )}
               {isTruncated && contentHeight - hostHeight - scrollTop > 1 && (
-                <NoteTruncationOverlay counterZoomScale={counterZoomScale} />
+                <ZoomedTruncationOverlay />
               )}
             </div>
           </>
