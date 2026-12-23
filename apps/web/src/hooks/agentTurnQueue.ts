@@ -7,6 +7,7 @@ import { ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import { i18n } from '@/i18n';
 import { canRetryQueuedTurn } from '@/store/chatDelivery';
+import { replacedRequest } from '@/store/chatRecords';
 import {
   selectThreadQueuedTurns,
   selectThreadSettings,
@@ -234,6 +235,8 @@ export async function retryAgentTurn(
   )
     return;
   const id = 'queuedId' in target ? target.queuedId : target.message.requestId;
+  const thread = useChatStore.getState().threadsById[session.threadId];
+  if (thread && id && replacedRequest(thread, id)) return;
   if (!id) {
     if ('send' in target) await target.send();
     return;
@@ -266,8 +269,7 @@ async function reconcileHistoryRetry(
   const { threadId, ownerCanvasId } = session;
   const before = useChatStore.getState().threadsById[threadId];
   if (!before || before.isStopping) return;
-  if (before.retryHandoffs?.some((retry) => retry.replaces === requestId))
-    return;
+  if (replacedRequest(before, requestId)) return;
   if (
     before.serverInboxCanvasId &&
     before.serverInboxCanvasId !== ownerCanvasId
@@ -284,8 +286,7 @@ async function reconcileHistoryRetry(
     current.isStopping
   )
     throw new Error(i18n.t('chat.historyRefreshFailed'));
-  if (current.retryHandoffs?.some((retry) => retry.replaces === requestId))
-    return;
+  if (replacedRequest(current, requestId)) return;
   const message = snapshot.messages.find((item) => item.id === requestId);
   if (!message) {
     if (target.message.failedInboxCanvasId) {
@@ -339,15 +340,6 @@ async function replaceQueuedTurn(
     const removed = await agentInboxApi.remove(ownerCanvasId, threadId, id);
     const current = useChatStore.getState().threadsById[threadId];
     if (current?.serverInboxCanvasId !== ownerCanvasId) return;
-    chat.setMessages(
-      threadId,
-      current.messages.filter(
-        (message) =>
-          message.role !== 'user' ||
-          message.failedInboxCanvasId !== ownerCanvasId ||
-          message.requestId !== id,
-      ),
-    );
     const interrupted =
       current.queueControlToken !== thread.queueControlToken ||
       current.isStopping;
@@ -408,7 +400,7 @@ async function drainAgentTurnQueue(
         continue;
       }
       const next = thread?.queuedTurns[0];
-      if (!next || thread.queuePaused) return;
+      if (!next || thread.queuePaused || next.steerAmbiguous) return;
       if (next.status !== 'pending') {
         // Left mid-send by a failure of the queue itself; whether it went is
         // not known, so it is never resent automatically.

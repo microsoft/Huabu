@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import type { QueuedAgentTurn } from './chatStore';
 import type { ChatMessage } from './chatTypes';
 
 /** Page bodies live only in thread.messages; this directory survives eviction. */
@@ -15,28 +14,6 @@ export interface ChatHistoryPage {
 export const MAX_HISTORY_PAGES = 5;
 export const HISTORY_PAGE_TURNS = 3;
 
-export interface RetryHandoff {
-  id: string;
-  replaces: string;
-}
-
-export function pendingHistoryHandoffs<T extends { id: string }>(
-  turns: readonly T[] | undefined,
-  messages: readonly ChatMessage[],
-): T[] | undefined {
-  if (!turns?.length) return;
-  const pending = turns.filter(
-    (turn) =>
-      !messages.some(
-        (message) =>
-          message.role === 'user' &&
-          message.historyTurnId &&
-          message.requestId === turn.id,
-      ),
-  );
-  return pending.length ? pending : undefined;
-}
-
 export function isProtectedHistoryMessage(message: ChatMessage): boolean {
   return (
     !message.historyTurnId ||
@@ -46,55 +23,6 @@ export function isProtectedHistoryMessage(message: ChatMessage): boolean {
         (part) => part.kind === 'permission' && !part.resolution,
       ))
   );
-}
-
-/** Inbox and history load independently. Bind the failure controls whichever arrives last. */
-export function reconcileInboxFailures(
-  messages: ChatMessage[],
-  turns: readonly QueuedAgentTurn[],
-  ownerCanvasId: string,
-): ChatMessage[] {
-  const failures = new Map(
-    turns
-      .filter(
-        (turn) =>
-          turn.retryableInboxFailure &&
-          turn.prepared.session.ownerCanvasId === ownerCanvasId,
-      )
-      .map((turn) => [turn.id, turn]),
-  );
-  if (
-    !failures.size &&
-    !messages.some(
-      (message) =>
-        message.role === 'user' &&
-        message.failedInboxCanvasId === ownerCanvasId,
-    )
-  )
-    return messages;
-  return messages.flatMap((message): ChatMessage[] => {
-    if (message.role !== 'user' || !message.requestId) return [message];
-    const failure = failures.get(message.requestId);
-    if (
-      failure &&
-      (message.delivery === 'undelivered' ||
-        message.failedInboxCanvasId === ownerCanvasId)
-    ) {
-      return [
-        {
-          ...message,
-          failedInboxCanvasId: ownerCanvasId,
-          delivery: 'undelivered',
-          sendingSince: undefined,
-          deliveryError: failure.inboxError ?? message.deliveryError,
-        },
-      ];
-    }
-    if (message.failedInboxCanvasId !== ownerCanvasId) return [message];
-    return message.historyTurnId
-      ? [{ ...message, failedInboxCanvasId: undefined }]
-      : [];
-  });
 }
 
 /**
@@ -122,7 +50,7 @@ export function keepUnsentMessages(
     if (message.historyTurnId) lastTurn = message.historyTurnId;
     if (
       message.role === 'user' &&
-      message.delivery &&
+      (message.delivery || (message.requestId && !message.historyTurnId)) &&
       !present.has(message.id) &&
       !(message.requestId && requests.has(message.requestId))
     )
@@ -151,7 +79,6 @@ export function keepUnsentMessages(
  */
 export function supersededFailedStarts(
   messages: readonly ChatMessage[],
-  retries?: readonly RetryHandoff[],
 ): Set<string> {
   const ids = new Set<string>();
   let later = false;
@@ -161,8 +88,8 @@ export function supersededFailedStarts(
       message?.role === 'user' &&
       message.delivery === 'undelivered' &&
       message.historyTurnId &&
-      ((later && !message.failedInboxCanvasId) ||
-        retries?.some((retry) => retry.replaces === message.requestId))
+      later &&
+      !message.failedInboxCanvasId
     )
       ids.add(message.id);
     // Only a later send replaces it: a status row after it, such as a failed

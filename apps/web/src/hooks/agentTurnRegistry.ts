@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
+import { replacedRequest } from '@/store/chatRecords';
 import {
   selectThreadQueuedTurns,
   selectThreadTurnPhase,
@@ -125,9 +126,21 @@ export function applyTurnAcceptance(
   const thread = chat.threadsById[threadId];
   if (
     !thread ||
+    (requestId && replacedRequest(thread, requestId)) ||
+    ('turnStartSeq' in accepted &&
+      accepted.turnStartSeq <
+        latestAcceptanceSeq(turnKey(ownerCanvasId, threadId))) ||
     (thread.serverInboxCanvasId && thread.serverInboxCanvasId !== ownerCanvasId)
   )
     return false;
+  if (requestId && thread.serverInboxCanvasId === ownerCanvasId) {
+    for (const record of thread.records.values()) {
+      if (record.requestId !== requestId || record.placement === 'transcript')
+        continue;
+      chat.addMessage(threadId, { ...record, delivery: undefined });
+      return true;
+    }
+  }
   let waiting = false;
   for (const message of thread.messages) {
     if (message.role !== 'user' || message.delivery !== 'confirming') continue;
@@ -140,6 +153,7 @@ export function applyTurnAcceptance(
       ...current,
       delivery: undefined,
       deliveryError: undefined,
+      receivedInboxCanvasId: undefined,
       failedInboxCanvasId: undefined,
       sendingSince: undefined,
     }));

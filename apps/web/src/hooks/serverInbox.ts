@@ -3,10 +3,7 @@
 
 import { agentInboxApi } from '@/api/agentInbox';
 import {
-  pendingHistoryHandoffs,
-  reconcileInboxFailures,
-} from '@/store/chatHistoryCache';
-import {
+  patchThread,
   selectThreadBinding,
   selectThreadSettings,
   useChatStore,
@@ -33,10 +30,7 @@ export async function removeInboxTurn(session: ChatSession, id: string) {
   await agentInboxApi.remove(session.ownerCanvasId, session.threadId, id);
   const chat = useChatStore.getState();
   const thread = chat.threadsById[session.threadId];
-  if (
-    thread?.serverInboxCanvasId === session.ownerCanvasId &&
-    thread.retryHandoffs?.some((retry) => retry.id === id)
-  )
+  if (thread?.serverInboxCanvasId === session.ownerCanvasId)
     chat.removeQueuedTurn(session.threadId, id);
   await refreshServerInbox(session, true);
 }
@@ -50,23 +44,23 @@ export async function refreshServerInbox(
     const thread = state.threadsById[session.threadId];
     if (!thread || thread.serverInboxCanvasId === session.ownerCanvasId)
       return state;
-    return {
-      threadsById: {
-        ...state.threadsById,
-        [session.threadId]: {
-          ...thread,
-          serverInboxCanvasId: session.ownerCanvasId,
-          steerHandoffs: undefined,
-          retryHandoffs: undefined,
-          serverInboxPollRevision: undefined,
-          serverInboxRevision: undefined,
-          queueControlToken:
-            thread.serverInboxCanvasId === undefined
-              ? (thread.queueControlToken ?? Symbol())
-              : Symbol(),
-        },
-      },
-    };
+    return patchThread(state, session.threadId, {
+      serverInboxCanvasId: session.ownerCanvasId,
+      ...(thread.serverInboxCanvasId !== undefined
+        ? {
+            messages: [],
+            queuedTurns: [],
+            historyPages: [],
+            historyLoaded: false,
+          }
+        : {}),
+      serverInboxPollRevision: undefined,
+      serverInboxRevision: undefined,
+      queueControlToken:
+        thread.serverInboxCanvasId === undefined
+          ? (thread.queueControlToken ?? Symbol())
+          : Symbol(),
+    });
   });
   const before = useChatStore.getState().threadsById[session.threadId];
   if (!before || before.isStopping) return;
@@ -113,54 +107,36 @@ export async function refreshServerInbox(
         thread.serverInboxPollRevision === thread.serverInboxRevision
       )
         return state;
-      return {
-        threadsById: {
-          ...state.threadsById,
-          [session.threadId]: {
-            ...thread,
-            serverInboxRevision: thread.serverInboxPollRevision,
-            historyLoaded: false,
-          },
-        },
-      };
+      return patchThread(state, session.threadId, {
+        serverInboxRevision: thread.serverInboxPollRevision,
+        historyLoaded: false,
+        historyRevision: (thread.historyRevision ?? 0) + 1,
+      });
     }
     if (snapshot.revision < (thread.serverInboxPollRevision ?? 0)) return state;
     applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
-    const received = new Set(snapshot.messages.map((message) => message.id));
+    const scoped = snapshot.messages.filter(
+      (message) => message.threadId === session.threadId,
+    );
+    const received = new Set(scoped.map((message) => message.id));
     const departed = thread.queuedTurns.filter(
       (turn) => turn.serverOwned && !received.has(turn.id),
-    );
-    // A Steer may leave the Inbox before its history page arrives. Only keep
-    // its display row, never a turn the queue could dispatch a second time.
-    const steerHandoffs = pendingHistoryHandoffs(
-      [
-        ...(thread.steerHandoffs ?? []).filter(
-          (turn) => !received.has(turn.id),
-        ),
-        ...departed.filter(
-          (turn) =>
-            turn.steer &&
-            turn.prepared.session.ownerCanvasId === session.ownerCanvasId,
-        ),
-      ],
-      thread.messages,
     );
     const changed =
       snapshot.revision > 0 && snapshot.revision !== thread.serverInboxRevision;
     // The direct POST already owns a transcript bubble. Receipt can precede
     // acceptance by several polls, including a pending or dispatching row.
     const direct = getActiveRequest(key) ?? getAcceptanceSink(key)?.requestId;
-    const remote: QueuedAgentTurn[] = snapshot.messages
+    const byRequest = new Map(
+      thread.queuedTurns.map((turn) => [turn.id, turn]),
+    );
+    const remote: QueuedAgentTurn[] = scoped
       .filter(
         (message) => message.id !== direct || message.status === 'uncertain',
       )
       .map((message) => {
-        const previous = thread.queuedTurns.find(
-          (turn) =>
-            turn.id === message.id &&
-            turn.prepared.session.ownerCanvasId === session.ownerCanvasId,
-        );
+        const previous = byRequest.get(message.id);
         const request = message.request;
         return {
           id: message.id,
@@ -196,60 +172,32 @@ export async function refreshServerInbox(
           },
         };
       });
-    let awaitingHistory = false;
-    let transcript = thread.messages;
-    for (const message of thread.messages) {
-      if (
-        message.role !== 'user' ||
-        message.receivedInboxCanvasId !== session.ownerCanvasId
-      )
-        continue;
-      const row = snapshot.messages.find(
-        (item) => item.id === message.requestId,
-      );
-      if (row?.status === 'dispatching') continue;
-      if (row) {
-        transcript = transcript.filter((item) => item !== message);
-      } else {
-        // Absence isn't acceptance. keepUnsentMessages retains the bubble
-        // until history supplies a persisted turn with this request ID.
-        awaitingHistory = true;
-        transcript = transcript.map((item) =>
-          item === message
-            ? { ...message, receivedInboxCanvasId: undefined }
-            : item,
-        );
-      }
-    }
-    const messages = reconcileInboxFailures(
-      transcript,
-      remote,
-      session.ownerCanvasId,
+    const awaitingHistory = thread.messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.receivedInboxCanvasId === session.ownerCanvasId &&
+        message.requestId &&
+        !received.has(message.requestId),
     );
-    return {
-      threadsById: {
-        ...state.threadsById,
-        [session.threadId]: {
-          ...thread,
-          messages,
-          queuePaused: snapshot.paused,
-          serverInboxPollRevision: snapshot.revision,
-          steerHandoffs,
-          queuedTurns: [
-            ...remote,
-            ...local.filter((turn) => !received.has(turn.id)),
-          ],
-          ...(!thread.isStreaming
-            ? {
-                serverInboxRevision: snapshot.revision,
-                ...(departed.length || changed || awaitingHistory
-                  ? { historyLoaded: false }
-                  : {}),
-              }
-            : {}),
-        },
-      },
-    };
+    return patchThread(state, session.threadId, {
+      queuePaused: snapshot.paused,
+      serverInboxPollRevision: snapshot.revision,
+      queuedTurns: [
+        ...remote,
+        ...local.filter((turn) => !received.has(turn.id)),
+      ],
+      ...(!thread.isStreaming
+        ? {
+            serverInboxRevision: snapshot.revision,
+            ...(departed.length || changed || awaitingHistory
+              ? {
+                  historyLoaded: false,
+                  historyRevision: (thread.historyRevision ?? 0) + 1,
+                }
+              : {}),
+          }
+        : {}),
+    });
   });
   return applied;
 }

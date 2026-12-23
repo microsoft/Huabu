@@ -17,7 +17,6 @@ import { toast } from '@/components/Common/Toast';
 import { StatusMessage } from '@/components/Messages/StatusMessage';
 import { UserMessage } from '@/components/Messages/UserMessage';
 import {
-  createAgentTurnUserMessage,
   resumeAgentTurnQueue,
   steerAgentTurn,
 } from '@/hooks/agentTurnController';
@@ -107,14 +106,14 @@ export function ThreadChatInput({
   );
   const disabled = !!(props.disabled || props.submitDisabled);
   const queuedMessages = useMemo(() => {
-    return visible.map((turn) => ({
-      ...turn,
-      actions: queueActions(turn, {
+    return visible.map((message) => ({
+      ...message.attempt,
+      actions: queueActions(message.attempt, {
         streaming: !!props.isStreaming,
         stopping,
         disabled,
       }),
-      message: createAgentTurnUserMessage(turn.prepared),
+      message,
     }));
   }, [visible, props.isStreaming, stopping, disabled]);
   const paused = useChatStore((state) =>
@@ -174,23 +173,27 @@ export function ThreadChatInput({
           {/* One heading for the whole list, not one status per message. */}
           {!paused &&
           !stopping &&
-          queuedMessages.some((turn) => !turn.steer && !turn.inboxError) ? (
+          queuedMessages.some(
+            (turn) => !turn.steer && !turn.steerAmbiguous && !turn.inboxError,
+          ) ? (
             <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
             </div>
           ) : null}
           <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
-              <li key={turn.id} className="min-w-0">
+              <li key={turn.message.id} className="min-w-0">
                 {/* A steer being delivered reads as sending at once; it
                     stays here until the agent confirms, and goes back to an
                     ordinary queued row if it is not taken. */}
-                {turn.steer ? (
+                {turn.steer || turn.steerAmbiguous ? (
                   <div
                     className="text-fg-muted mb-1 flex min-h-6 items-center"
                     role="status"
                   >
-                    {t('chat.queueSending')}
+                    {turn.steerAmbiguous
+                      ? t('chat.waitingForAI')
+                      : t('chat.queueSending')}
                   </div>
                 ) : null}
                 {/* What can be done with the message shows on the message

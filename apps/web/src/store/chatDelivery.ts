@@ -1,70 +1,52 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import type { UserRecord } from './chatRecords';
 import type { ChatThreadState, QueuedAgentTurn } from './chatStore';
 import type { ChatMessage } from './chatTypes';
 
-function scopedSteers(thread: ChatThreadState, owner: string) {
-  return thread.serverInboxCanvasId === owner
-    ? thread.steerHandoffs
-    : undefined;
-}
+type QueueRecord = UserRecord & { readonly attempt: QueuedAgentTurn };
+const queueViews = new WeakMap<
+  ChatThreadState['records'],
+  { owner: string; rows: QueueRecord[] }
+>();
 
-/** History and the Inbox can arrive in either order. Never match prompt text. */
 export function visibleQueue(
   thread: ChatThreadState | undefined,
   owner: string,
 ) {
   if (!thread) return [];
-  const handoffs = scopedSteers(thread, owner);
-  const turns = handoffs
-    ? [...handoffs, ...thread.queuedTurns]
-    : thread.queuedTurns;
-  if (!turns.length) return turns;
-  const shown = new Set<string>();
-  for (const message of thread.messages) {
-    if (message.role !== 'user') continue;
-    if (message.queuedTurnId) shown.add(message.queuedTurnId);
-    if (
-      message.requestId &&
-      (message.historyTurnId ||
-        message.receivedInboxCanvasId === owner ||
-        message.failedInboxCanvasId === owner)
-    )
-      shown.add(message.requestId);
+  const cached = queueViews.get(thread.records);
+  if (cached?.owner === owner) return cached.rows;
+  const scoped = (record?: UserRecord): record is QueueRecord =>
+    record?.attempt?.prepared.session.ownerCanvasId === owner;
+  const rows: QueueRecord[] = [];
+  for (const record of thread.records.values())
+    if (record.placement === 'awaitingSteer' && scoped(record))
+      rows.push(record);
+  for (const id of thread.queueIds) {
+    const record = thread.records.get(id);
+    if (record?.placement === 'queue' && scoped(record)) rows.push(record);
   }
-  return turns.filter(
-    (turn) =>
-      (turn.inboxError && !turn.retryableInboxFailure) ||
-      (!turn.serverOwned && turn.status === 'pending') ||
-      !shown.has(turn.id),
-  );
+  queueViews.set(thread.records, { owner, rows });
+  return rows;
 }
 
 export function transcriptDelivery(
   thread: ChatThreadState | undefined,
   owner: string,
 ) {
-  const steer =
-    thread &&
-    (scopedSteers(thread, owner)?.[0] ??
-      thread.queuedTurns.find((turn) => turn.steer));
+  const steer = visibleQueue(thread, owner).find(
+    (record) => record.attempt.steer,
+  );
   const head = thread?.queuedTurns[0];
   return {
-    retryHandoffs:
-      thread?.serverInboxCanvasId === owner ? thread.retryHandoffs : undefined,
-    steerRequestId:
-      owner && steer?.prepared.session.ownerCanvasId === owner
-        ? steer.id
-        : undefined,
+    steerRequestId: owner ? steer?.requestId : undefined,
     // Without an Inbox the queue head itself opens the streaming POST.
     waitingForQueueHead:
       !owner &&
       head?.status === 'sending' &&
-      !thread?.messages.some(
-        (message) =>
-          message.role === 'user' && message.queuedTurnId === head.id,
-      ),
+      thread?.records.get(thread.queueIds[0])?.placement === 'queue',
   };
 }
 
@@ -95,7 +77,11 @@ export function queueActions(
     retryable,
     retry: !controls.stopping && !controls.disabled && retryable,
     steer:
-      pending && !turn.inboxError && controls.streaming && !controls.stopping,
+      pending &&
+      !turn.steerAmbiguous &&
+      !turn.inboxError &&
+      controls.streaming &&
+      !controls.stopping,
     remove: pending,
   };
 }

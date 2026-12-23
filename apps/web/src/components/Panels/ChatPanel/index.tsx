@@ -349,7 +349,7 @@ export const ChatPanel = ({
   const historyPages = useChatStore(
     (state) => state.threadsById[threadId]?.historyPages,
   );
-  const { retryHandoffs, steerRequestId, waitingForQueueHead } = useChatStore(
+  const { steerRequestId, waitingForQueueHead } = useChatStore(
     useShallow((state) =>
       transcriptDelivery(state.threadsById[threadId], ownerCanvasId),
     ),
@@ -1170,7 +1170,6 @@ export const ChatPanel = ({
             />
           )}
           <MessageList
-            retryHandoffs={retryHandoffs}
             steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
             messages={messages}

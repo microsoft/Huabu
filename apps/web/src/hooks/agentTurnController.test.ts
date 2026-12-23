@@ -228,10 +228,8 @@ describe('steering a running turn', () => {
     expect(mocks.stop).not.toHaveBeenCalled();
     const thread = useChatStore.getState().threadsById[session.threadId];
     expect(thread.queuedTurns).toEqual([]);
-    expect(thread.messages.at(-1)).toMatchObject({
-      role: 'user',
-      content: 'Change course',
-    });
+    expect(thread.messages).toEqual([]);
+    expect(thread.historyLoaded).toBe(false);
   });
 
   it('shows the stream echo of an in-place steer once, and answers after it', async () => {
@@ -421,7 +419,7 @@ describe('steering a running turn', () => {
     ).toBe(true);
   });
 
-  it('neither interrupts nor resends a steer that got no answer, and drops it once the stream shows it was taken', async () => {
+  it('does not attribute identical anonymous echoes to a steer with a lost receipt or resend it', async () => {
     mocks.steerAcp.mockRejectedValueOnce(new Error('connection lost'));
     queueSteer();
     // A turn is running: the message keeps waiting rather than being sent.
@@ -434,13 +432,19 @@ describe('steering a running turn', () => {
       { id: 'steer-1', status: 'pending', steerAmbiguous: true },
     ]);
     expect(queued()[0]?.steer).toBe(false);
-    // The agent had taken it after all: the stream echoes it.
+    // Neither event identifies the pending request.
     handleStreamEvent(
       { type: 'user_steer', data: { content: 'Change course' } },
       { threadId: session.threadId, assistantId: 'assistant-before' },
     );
-    expect(queued()).toEqual([]);
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      { threadId: session.threadId, assistantId: 'assistant-before' },
+    );
+    expect(queued()).toMatchObject([{ steerAmbiguous: true }]);
     running();
+    await Promise.resolve();
+    expect(mocks.steerAcp).toHaveBeenCalledOnce();
     expect(mocks.stream).not.toHaveBeenCalled();
     expect(
       useChatStore
@@ -448,10 +452,10 @@ describe('steering a running turn', () => {
         .threadsById[
           session.threadId
         ].messages.filter((message) => message.role === 'user' && message.content === 'Change course'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
-  it('drops a steer that got no answer when the stream had already shown it', async () => {
+  it('keeps an unanswered steer separate from an earlier anonymous echo', async () => {
     let fail!: (error: Error) => void;
     mocks.steerAcp.mockReturnValueOnce(
       new Promise((_resolve, reject) => {
@@ -469,7 +473,7 @@ describe('steering a running turn', () => {
     expect(mocks.stop).not.toHaveBeenCalled();
     expect(
       useChatStore.getState().threadsById[session.threadId].queuedTurns,
-    ).toEqual([]);
+    ).toMatchObject([{ steerAmbiguous: true }]);
   });
 
   it.each([
@@ -632,10 +636,7 @@ describe('steering a running turn', () => {
     await steering;
     const state = useChatStore.getState();
     expect(state.threadsById[session.threadId].queuedTurns).toEqual([]);
-    expect(state.threadsById[session.threadId].messages.at(-1)).toMatchObject({
-      role: 'user',
-      content: 'Change course',
-    });
+    expect(state.threadsById[session.threadId].historyLoaded).toBe(false);
     expect(state.threadsById[other.threadId].queuedTurns).toHaveLength(1);
     expect(state.threadsById[other.threadId].messages).toEqual([]);
   });
@@ -1962,7 +1963,8 @@ describe('queued composer turns', () => {
             .threadsById[
               session.threadId
             ].messages.find((message) => message.role === 'user');
-          if (accepted) expect(sent).toBeUndefined();
+          if (accepted)
+            expect(sent).toMatchObject({ requestId, delivery: undefined });
           else expect(sent).toMatchObject({ delivery: 'undelivered' });
         });
       });
@@ -2185,13 +2187,17 @@ describe('queued composer turns', () => {
     mocks.lookup.mockImplementation(async (_thread, _canvas, requestId) =>
       lookupResult(requestId, true),
     );
-    mocks.history.mockResolvedValue({
+    mocks.history.mockImplementation(async () => ({
       threadId: session.threadId,
       turns: [
         {
           id: 'finished-turn',
           messages: [
-            { role: 'user', content: 'Unknown' },
+            {
+              role: 'user',
+              content: 'Unknown',
+              requestId: mocks.stream.mock.calls[0][4].requestId,
+            },
             {
               role: 'assistant',
               parts: [{ kind: 'text', text: 'Persisted answer' }],
@@ -2200,7 +2206,7 @@ describe('queued composer turns', () => {
         },
       ],
       hasMore: false,
-    });
+    }));
     try {
       await act(async () => {
         resumeAgentTurnQueue(session);
@@ -4860,13 +4866,9 @@ describe('shared Agent turn input', () => {
               turnStartSeq: 5,
             }),
           );
-          // History holds the turn now, so the local copy gives way to it.
-          expect(
-            thread().messages.some(
-              (message) =>
-                message.role === 'user' && message.content === 'Hello',
-            ),
-          ).toBe(false);
+          expect(thread().messages).toMatchObject([
+            { role: 'user', content: 'Hello', delivery: undefined },
+          ]);
         } else {
           mocks.lookup.mockImplementationOnce(
             async (_thread, _canvas, requestId) =>

@@ -17,13 +17,13 @@ import {
   selectThreadExcludeCanvasSelection,
   useChatStore,
 } from '@/store/chatStore';
+import { createAgentTurnUserMessage } from '@/store/chatUserMessage';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import {
   captureAgentTurnSources,
   isTurnInFlight,
   mustQueueNewSend,
-  createAgentTurnUserMessage,
   dispatchAgentTurn,
   prepareAgentTurn,
   prepareAgentTurnRetry,

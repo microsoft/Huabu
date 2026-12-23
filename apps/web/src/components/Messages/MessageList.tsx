@@ -37,7 +37,7 @@ import { UserMessage } from './UserMessage';
 import '@/components/Common/scrollbar.css';
 
 import type { MessageListPreferredPosition } from './messageListScroll';
-import type { ChatHistoryPage, RetryHandoff } from '@/store/chatHistoryCache';
+import type { ChatHistoryPage } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { CanvasSearchSource } from '@huabu/shared';
 import type {
@@ -60,7 +60,6 @@ interface MessageListProps {
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
   steerRequestId?: string;
-  retryHandoffs?: readonly RetryHandoff[];
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
@@ -188,7 +187,6 @@ function VirtualMessageList({
   isHistoryLoading,
   isHistoryReady = true,
   steerRequestId,
-  retryHandoffs,
   hideAIActions,
   onRetry,
   onRemoveFailed,
@@ -221,8 +219,8 @@ function VirtualMessageList({
     [messages],
   );
   const superseded = useMemo(
-    () => supersededFailedStarts(messages, retryHandoffs),
-    [messages, retryHandoffs],
+    () => supersededFailedStarts(messages),
+    [messages],
   );
   const currentMessages = useRef(byId);
   currentMessages.current = byId;

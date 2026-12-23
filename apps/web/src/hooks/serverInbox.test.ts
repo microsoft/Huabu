@@ -11,7 +11,6 @@ import useCanvasStore from '@/store/canvasStore';
 import { visibleQueue, transcriptDelivery } from '@/store/chatDelivery';
 import {
   keepUnsentMessages,
-  reconcileInboxFailures,
   supersededFailedStarts,
 } from '@/store/chatHistoryCache';
 import {
@@ -31,6 +30,7 @@ import {
 } from './agentTurnController';
 import { retryAgentTurn } from './agentTurnQueue';
 import {
+  applyTurnAcceptance,
   deleteAcceptanceSink,
   deleteActiveRequest,
   observeAgentTurnAcceptance,
@@ -154,6 +154,84 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it('moves only the accepted request to the transcript before history or a stale dispatching echo', async () => {
+    const { threadId, ownerCanvasId } = session;
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(threadId, true);
+    const current = () => useChatStore.getState().threadsById[threadId];
+    const messages = ['a', 'b'].map((id) => ({
+      ...remote(id),
+      content: 'same',
+    }));
+    mocks.get.mockResolvedValue({ paused: false, revision: 2, messages });
+    await refreshServerInbox(session);
+    const [first, second] = current().queueIds;
+    const accepted = { threadId, requestId: 'a', turnStartSeq: 10 };
+    expect(applyTurnAcceptance(session, accepted)).toBe(true);
+    observeAgentTurnAcceptance(ownerCanvasId, accepted);
+    expect(
+      applyTurnAcceptance(session, {
+        ...accepted,
+        requestId: 'b',
+        turnStartSeq: 9,
+      }),
+    ).toBe(false);
+    await refreshServerInbox(session, true);
+    expect(current().messages).toMatchObject([{ id: first, requestId: 'a' }]);
+    expect(current().queueIds).toEqual([second]);
+    expect(current().records.get(first)).toBe(current().messages[0]);
+    expect(visibleQueue(current(), ownerCanvasId)).toMatchObject([
+      { id: second, requestId: 'b' },
+    ]);
+    expect(mocks.stream).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+  it('retains a departed request until matching history, not an identical older prompt, takes it', async () => {
+    const { threadId, ownerCanvasId } = session;
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(threadId, true);
+    const current = () => useChatStore.getState().threadsById[threadId];
+    const poll = async (revision: number, ids: string[]) => {
+      mocks.get.mockResolvedValueOnce({
+        paused: false,
+        revision,
+        messages: ids.map(remote),
+      });
+      await refreshServerInbox(session);
+    };
+    await poll(1, ['b']);
+    const id = current().queueIds[0];
+    expect(id).toBeTruthy();
+    expect(id).not.toBe('b');
+    await poll(3, []);
+    await poll(2, ['b']);
+    expect(current().queueIds).toEqual([]);
+    expect(current().messages).toMatchObject([
+      { id, requestId: 'b', delivery: 'confirming' },
+    ]);
+    const legacy = {
+      id: 'old:0',
+      historyTurnId: 'old',
+      role: 'user' as const,
+      content: 'b',
+    };
+    const persisted = {
+      ...legacy,
+      id: 'new:0',
+      historyTurnId: 'new',
+      requestId: 'b',
+    };
+    chat.mergeLatestHistoryMessages(threadId, [legacy, persisted, persisted]);
+    await poll(4, ['b']);
+    expect(current().messages).toMatchObject([
+      legacy,
+      { id, requestId: 'b', historyTurnId: 'new' },
+    ]);
+    expect(visibleQueue(current(), ownerCanvasId)).toEqual([]);
+    expect(mocks.stream).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it('retries once when the first click confirms removal after a failed refresh', async () => {
     const { threadId } = session;
     const chat = useChatStore.getState();
@@ -417,6 +495,9 @@ describe('server-owned Inbox UI', () => {
     await retryHistory('r');
     await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
     const replacement = current().queuedTurns[0].id;
+    expect(replacement).not.toBe('r');
+    expect(current().queueIds).toEqual(['t:0']);
+    expect(applyTurnAcceptance(session, { requestId: 'r' })).toBe(false);
     mocks.get.mockResolvedValue({ paused: true, revision: 3, messages: [] });
     await refreshServerInbox(session);
     chat.setMessages(threadId, [original]);
@@ -425,9 +506,15 @@ describe('server-owned Inbox UI', () => {
     save.resolve();
     await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
     expect(mocks.stream).not.toHaveBeenCalled();
+    expect(current().records.get('t:0')).toMatchObject({
+      requestId: replacement,
+      previousRequests: ['r'],
+    });
     expect(
-      supersededFailedStarts(current().messages, current().retryHandoffs),
-    ).toEqual(new Set(['t:0']));
+      current().messages.some(
+        (row) => row.role === 'user' && row.requestId === 'r',
+      ),
+    ).toBe(false);
     await retryHistory('r');
     expect(mocks.stream).not.toHaveBeenCalled();
     await retryHistory('other');
@@ -448,9 +535,15 @@ describe('server-owned Inbox UI', () => {
     ]);
     chat.setHistoryLoaded(threadId, true);
     await refreshServerInbox(session);
+    expect(current().records.get('t:0')).toMatchObject({
+      requestId: replacement,
+      previousRequests: ['r'],
+    });
     expect(
-      supersededFailedStarts(current().messages, current().retryHandoffs),
-    ).toEqual(new Set(['t:0']));
+      current().messages.some(
+        (row) => row.role === 'user' && row.requestId === 'r',
+      ),
+    ).toBe(false);
     await retryHistory(replacement);
     expect(mocks.stream).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(2));
@@ -513,35 +606,31 @@ describe('server-owned Inbox UI', () => {
         messages: [{ ...remote('r'), status: 'failed', error: 'Unavailable' }],
       });
       if (first === 'inbox') await refreshServerInbox(session);
-      const hydrated = reconcileInboxFailures(
-        [
-          {
-            id: 't:0',
-            historyTurnId: 't',
-            role: 'user',
-            requestId: 'r',
-            content: 'same',
-            delivery: 'undelivered',
-          },
-          {
-            id: 'other:0',
-            historyTurnId: 'other',
-            role: 'user',
-            requestId: 'other',
-            content: 'same',
-          },
-        ],
-        current().queuedTurns,
-        ownerCanvasId,
-      );
+      const hydrated = [
+        {
+          id: 't:0',
+          historyTurnId: 't',
+          role: 'user',
+          requestId: 'r',
+          content: 'same',
+          delivery: 'undelivered',
+        },
+        {
+          id: 'other:0',
+          historyTurnId: 'other',
+          role: 'user',
+          requestId: 'other',
+          content: 'same',
+        },
+      ] as const;
       chat.setMessages(
         threadId,
-        keepUnsentMessages(current().messages, hydrated),
+        keepUnsentMessages(current().messages, [...hydrated]),
       );
       if (first === 'history') await refreshServerInbox(session);
       expect(current().messages).toMatchObject([
         {
-          id: 't:0',
+          id: 'original',
           delivery: 'undelivered',
           failedInboxCanvasId: ownerCanvasId,
         },
@@ -1461,9 +1550,11 @@ describe('server-owned Inbox UI', () => {
       await refreshServerInbox(session);
       const thread = () =>
         useChatStore.getState().threadsById[session.threadId];
-      expect(thread().steerHandoffs?.map((turn) => turn.id) ?? []).toEqual(
-        outcome === 'queued' ? ['b'] : [],
-      );
+      expect(
+        visibleQueue(thread(), session.ownerCanvasId).map(
+          (record) => record.requestId,
+        ),
+      ).toEqual(outcome === 'queued' ? ['b'] : []);
       expect(thread().queuedTurns).toEqual([]);
       expect(mocks.submit).not.toHaveBeenCalled();
       mocks.get.mockResolvedValueOnce({
@@ -1472,7 +1563,7 @@ describe('server-owned Inbox UI', () => {
         messages: [{ ...remote('b'), status: 'failed', error: 'Rejected' }],
       });
       await refreshServerInbox(session);
-      expect(thread().steerHandoffs).toBeUndefined();
+      expect(thread().messages).toEqual([]);
       expect(thread().queuedTurns[0]).toMatchObject({
         retryableInboxFailure: true,
         id: 'b',
@@ -1500,7 +1591,9 @@ describe('server-owned Inbox UI', () => {
       const poll = refreshServerInbox(session);
       const current = () => useChatStore.getState().threadsById[threadId];
       const visible = () =>
-        visibleQueue(current(), ownerCanvasId).map((turn) => turn.id);
+        visibleQueue(current(), ownerCanvasId).map(
+          (record) => record.requestId,
+        );
       const hydrate = () => {
         chat.setMessages(
           threadId,

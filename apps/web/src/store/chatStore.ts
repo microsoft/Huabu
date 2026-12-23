@@ -14,12 +14,16 @@ import {
   historyMessageIds,
   isProtectedHistoryMessage,
   keepUnsentMessages,
-  pendingHistoryHandoffs,
   trimHistoryPages,
 } from './chatHistoryCache';
+import {
+  reconcileRecords,
+  type AttemptChange,
+  type UserRecord,
+} from './chatRecords';
 import { preserveLoadedToolDetails } from './chatToolDetails';
 
-import type { ChatHistoryPage, RetryHandoff } from './chatHistoryCache';
+import type { ChatHistoryPage } from './chatHistoryCache';
 import type { ChatMessage } from './chatTypes';
 import type { PreparedAgentTurn } from '@/hooks/agentTurnController';
 import type {
@@ -69,13 +73,14 @@ export interface QueuedAgentTurn {
   steer?: boolean;
   /**
    * A steer for it failed without an answer, so the agent may have taken it.
-   * It waits in the queue like any message, and is dropped if the stream shows
-   * the agent did take it.
+   * Anonymous stream events cannot settle it or authorize another send.
    */
   steerAmbiguous?: boolean;
 }
 
 export interface ChatThreadState {
+  records: ReadonlyMap<string, UserRecord>;
+  queueIds: readonly string[];
   messages: ChatMessage[];
   historyPages?: ChatHistoryPage[];
   historyVisibleIds?: string[];
@@ -91,10 +96,6 @@ export interface ChatThreadState {
   serverInboxRevision?: number;
   serverInboxPollRevision?: number;
   serverInboxCanvasId?: string;
-  /** Display only: departed Steers awaiting their matching history rows. */
-  steerHandoffs?: QueuedAgentTurn[];
-  /** Keep failed history actions superseded across save, admission and history reload. */
-  retryHandoffs?: RetryHandoff[];
   /** Ephemeral local pause/resume intent, including redundant controls. */
   queueControlToken?: symbol;
   historyError?: string | null;
@@ -137,7 +138,8 @@ export interface ChatThreadState {
    * cannot ride along on a different Chat's send.
    */
   pendingAttachments: ChatAttachment[];
-  queuedTurns: QueuedAgentTurn[];
+  /** Read-only FIFO projection; every element is the corresponding record's attempt. */
+  readonly queuedTurns: readonly QueuedAgentTurn[];
   queuePaused: boolean;
 }
 
@@ -363,6 +365,8 @@ const EMPTY_MESSAGES: ChatMessage[] = [];
 
 /** Stable default returned for a thread with nothing cached yet. */
 const EMPTY_THREAD: ChatThreadState = {
+  records: new Map(),
+  queueIds: [],
   messages: EMPTY_MESSAGES,
   draft: '',
   pendingQuotedComments: [],
@@ -429,15 +433,20 @@ function normalizeThreadSettings(value: unknown): ChatThreadState['settings'] {
 }
 
 /** Immutably patches one thread entry, creating it when absent. */
-function patchThread(
+export function patchThread(
   state: ChatState,
   threadId: string,
   patch: Partial<ChatThreadState>,
+  change?: AttemptChange,
 ): Pick<ChatState, 'threadsById'> {
+  const thread = threadOf(state, threadId);
   return {
     threadsById: {
       ...state.threadsById,
-      [threadId]: { ...threadOf(state, threadId), ...patch },
+      [threadId]:
+        patch.messages || patch.queuedTurns
+          ? reconcileRecords(thread, patch, change)
+          : { ...thread, ...patch },
     },
   };
 }
@@ -445,8 +454,6 @@ function patchThread(
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
-      messagesByThread: {},
-      draftsByThread: {},
       threadsById: {},
       lastActionByThread: {},
       bindingByThread: {},
@@ -458,19 +465,33 @@ export const useChatStore = create<ChatState>()(
       selectionAttachment: null,
 
       addMessage: (threadId, message) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            messages: [...threadOf(state, threadId).messages, message],
-          }),
-        ),
+        set((state) => {
+          const thread = threadOf(state, threadId);
+          const messages =
+            message.role === 'user' && thread.records.has(message.id)
+              ? thread.messages.filter((item) => item.id !== message.id)
+              : thread.messages;
+          return patchThread(state, threadId, {
+            messages: [...messages, message],
+          });
+        }),
 
       updateMessage: (threadId, id, updater) =>
         set((state) => {
           const entry = state.threadsById[threadId];
           if (!entry) return {};
-          return patchThread(state, threadId, {
-            messages: entry.messages.map((m) => (m.id === id ? updater(m) : m)),
-          });
+          const messages = entry.messages.map((m) =>
+            m.id === id ? updater(m) : m,
+          );
+          // Streaming assistant deltas never change user identity or queue order.
+          if (!entry.records.has(id))
+            return {
+              threadsById: {
+                ...state.threadsById,
+                [threadId]: { ...entry, messages },
+              },
+            };
+          return patchThread(state, threadId, { messages });
         }),
 
       upsertAssistantToolPart: (threadId, messageId, toolCallId, factory) =>
@@ -664,23 +685,9 @@ export const useChatStore = create<ChatState>()(
       setHistoryLoaded: (threadId, loaded) =>
         set((state) => {
           const thread = threadOf(state, threadId);
-          const handoffs = thread.steerHandoffs;
-          const remaining = loaded
-            ? pendingHistoryHandoffs(handoffs, thread.messages)
-            : handoffs;
-          const retries = loaded
-            ? pendingHistoryHandoffs(thread.retryHandoffs, thread.messages)
-            : thread.retryHandoffs;
-          if (
-            thread.historyLoaded === loaded &&
-            remaining?.length === handoffs?.length &&
-            retries?.length === thread.retryHandoffs?.length
-          )
-            return {};
+          if (thread.historyLoaded === loaded) return {};
           return patchThread(state, threadId, {
             historyLoaded: loaded,
-            steerHandoffs: remaining,
-            retryHandoffs: retries,
             ...(!loaded
               ? {
                   historyRevision:
@@ -975,19 +982,17 @@ export const useChatStore = create<ChatState>()(
           const queued = thread.queuedTurns;
           const replaces = options?.retryOf;
           if (replaces) {
-            const retries = thread.retryHandoffs ?? [];
-            return patchThread(state, threadId, {
-              queuedTurns: [
-                ...queued.filter((item) => item.id !== replaces),
-                turn,
-              ],
-              retryHandoffs: [
-                ...retries.map((retry) =>
-                  retry.id === replaces ? { ...retry, id: turn.id } : retry,
-                ),
-                { id: turn.id, replaces },
-              ],
-            });
+            return patchThread(
+              state,
+              threadId,
+              {
+                queuedTurns: [
+                  ...queued.filter((item) => item.id !== replaces),
+                  turn,
+                ],
+              },
+              { from: replaces, to: turn.id },
+            );
           }
           return patchThread(state, threadId, {
             queuedTurns: options?.front ? [turn, ...queued] : [...queued, turn],
@@ -995,16 +1000,17 @@ export const useChatStore = create<ChatState>()(
         }),
 
       removeQueuedTurn: (threadId, id) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            retryHandoffs: threadOf(state, threadId).retryHandoffs?.filter(
-              (retry) => retry.id !== id,
-            ),
-            queuedTurns: threadOf(state, threadId).queuedTurns.filter(
-              (turn) => turn.id !== id,
-            ),
-          }),
-        ),
+        set((state) => {
+          const thread = threadOf(state, threadId);
+          return patchThread(
+            state,
+            threadId,
+            {
+              queuedTurns: thread.queuedTurns.filter((turn) => turn.id !== id),
+            },
+            { remove: id },
+          );
+        }),
 
       promoteQueuedTurnToSteer: (threadId, id) =>
         set((state) => {
@@ -1022,9 +1028,6 @@ export const useChatStore = create<ChatState>()(
       clearQueuedTurnSteer: (threadId, id) =>
         set((state) =>
           patchThread(state, threadId, {
-            steerHandoffs: threadOf(state, threadId).steerHandoffs?.filter(
-              (turn) => turn.id !== id,
-            ),
             queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
               turn.id === id && turn.steer ? { ...turn, steer: false } : turn,
             ),
@@ -1090,6 +1093,7 @@ export const useChatStore = create<ChatState>()(
             if (thread?.historyPages?.length) {
               threadsById[tid] = {
                 ...thread,
+                records: new Map(),
                 messages: [],
                 historyLoaded: false,
                 historyRevision: (thread.historyRevision ?? 0) + 1,

@@ -33,7 +33,6 @@ import {
   hasAgentStreamClaim,
 } from './agentStreamCoordinator';
 import * as turnController from './agentTurnController';
-import { claimSteerFromResponse } from './agentTurnSteer';
 import { handleStreamEvent as mockedHandleStreamEvent } from './useAgentStream';
 import { useChatHistory, type ChatHistoryWindow } from './useChatHistory';
 
@@ -186,6 +185,8 @@ function seedStore(isStreaming: boolean) {
         settings: { modelId: null, reasoningEffort: null },
         pendingAttachments: [],
         queuedTurns: [],
+        records: new Map(),
+        queueIds: [],
         queuePaused: false,
       },
     },
@@ -910,10 +911,8 @@ describe('bounded history refill and completion', () => {
     }
   });
 
-  it('shows a steered message after reconnecting even when its response had displayed it before', async () => {
+  it('replays both anonymous same-text steers independently of their history snapshot', async () => {
     seedStore(false);
-    // The steer response had shown it; the rows are rebuilt from the replay.
-    claimSteerFromResponse(THREAD_ID, 'Make them about mountains');
     const row = (index: number) => ({
       id: `running:${index}`,
       historyTurnId: 'running',
@@ -928,8 +927,9 @@ describe('bounded history refill and completion', () => {
         segments: [{ kind: 'text', text: 'Poem one.' }],
       },
       { ...row(2), role: 'user', content: 'Make them about mountains' },
+      { ...row(3), role: 'user', content: 'Make them about mountains' },
       {
-        ...row(3),
+        ...row(4),
         role: 'assistant',
         segments: [{ kind: 'text', text: 'Poem two.' }],
       },
@@ -943,6 +943,7 @@ describe('bounded history refill and completion', () => {
           messages: [
             { role: 'user', content: 'Write poems' },
             { role: 'assistant', parts: [{ kind: 'text', text: 'Poem one.' }] },
+            { role: 'user', content: 'Make them about mountains' },
             { role: 'user', content: 'Make them about mountains' },
             { role: 'assistant', parts: [{ kind: 'text', text: 'Poem two.' }] },
           ],
@@ -961,6 +962,10 @@ describe('bounded history refill and completion', () => {
           callbacks.onEvent({
             type: 'text_delta',
             data: { content: 'Poem one.' },
+          });
+          callbacks.onEvent({
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
           });
           callbacks.onEvent({
             type: 'user_steer',
@@ -986,8 +991,10 @@ describe('bounded history refill and completion', () => {
         'user:Write poems',
         'assistant:Poem one.',
         'user:Make them about mountains',
+        'user:Make them about mountains',
         'assistant:Poem two.',
       ]);
+      expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
     } finally {
       vi.mocked(mockedHandleStreamEvent).mockReset();
     }
@@ -2443,7 +2450,7 @@ describe('useChatHistory reconnect', () => {
       const callbacks = apiMocks.reconnectStream.mock.calls[0][2];
       const current = () =>
         useChatStore.getState().threadsById[THREAD_ID].messages;
-      expect(current()).toEqual([other, bubble]);
+      expect(current()).toMatchObject([other, bubble]);
       expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
       act(() =>
         callbacks.onAccepted?.({
@@ -2464,7 +2471,7 @@ describe('useChatHistory reconnect', () => {
         ]);
         expect(loading).toHaveBeenCalledWith(THREAD_ID, true);
       } else {
-        expect(current()).toEqual([other, bubble]);
+        expect(current()).toMatchObject([other, bubble]);
         expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
       }
       await act(async () => done.resolve({ status: 'aborted' }));
