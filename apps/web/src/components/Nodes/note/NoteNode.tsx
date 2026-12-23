@@ -148,10 +148,7 @@ export const NoteNode = memo(
     );
     const [commenting, setCommenting] = useState(false);
     const [scrollTop, setScrollTop] = useState(0);
-    const reading =
-      selected && selectedCount === 1 && (scrollTop > 0 || !!selection);
-    const exposed =
-      !suppressed && !data.contentMissing && (visible || commenting || reading);
+    const exposed = visible && !data.contentMissing;
     const scrollingEnabled = canScrollNote({
       selected: selected === true,
       selectedCount,
@@ -186,7 +183,7 @@ export const NoteNode = memo(
     useLayoutEffect(() => {
       const viewport = scrollViewportRef.current;
       if (!scrollingEnabled) {
-        if (!preserveReadingOffset.current || data.contentMissing) {
+        if (!preserveReadingOffset.current || !exposed) {
           if (viewport) viewport.scrollTop = 0;
           setScrollTop(0);
         }
@@ -201,7 +198,7 @@ export const NoteNode = memo(
         viewport.removeEventListener('wheel', containNoteWheel, {
           capture: true,
         });
-    }, [scrollingEnabled, data.contentMissing, isNotMouse]);
+    }, [scrollingEnabled, exposed, isNotMouse]);
 
     const previewHostRef = useRef<HTMLDivElement>(null);
 
@@ -215,6 +212,13 @@ export const NoteNode = memo(
       if (!hydrated) setCommenting(false);
     }, [hydrated, selectable, commenting]);
     const flow = useStoreApi();
+    useLayoutEffect(() => {
+      if (!selection || commenting) return;
+      return flow.subscribe(({ transform }, previous) => {
+        if (transform.some((value, i) => value !== previous.transform[i]))
+          setSelection(null);
+      });
+    }, [flow, selection, commenting]);
     useLayoutEffect(() => {
       const host = previewHostRef.current;
       if (!host || !hydrated) return;
@@ -234,12 +238,7 @@ export const NoteNode = memo(
       const viewport = scrollViewportRef.current;
       if (!host || !viewport || !hydrated) return;
       const measure = () => {
-        const height = viewport.scrollHeight;
-        setContentHeight(
-          scrollingEnabled
-            ? height
-            : Math.min(height, viewport.clientHeight + 2),
-        );
+        setContentHeight(viewport.scrollHeight);
         setHostHeight(viewport.clientHeight);
       };
       const ro = new ResizeObserver(measure);
@@ -531,7 +530,7 @@ export const NoteNode = memo(
                               canvasId,
                               nodeId: id,
                               snapshotRevision: nodeRevisionOf({
-                                content: markdown,
+                                content: selection.sourceMarkdown,
                               }),
                             },
                           })}

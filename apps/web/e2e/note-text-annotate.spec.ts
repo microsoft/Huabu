@@ -374,6 +374,40 @@ test('a passage is marked where it lies: the right one of equal words, each cell
   ).toHaveCount(1);
 });
 
+test('a short passage stays highlighted after zoom inside a tall Note', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  const note = await addNote(page, canvasId, 'Intro\n\nFind this word.', 560);
+  const destination = await armAnnotate(page, canvasId);
+  const paragraph = note.locator('.ProseMirror p').nth(1);
+  const word = await charsBox(paragraph, 10, 14);
+  await dragBetween(page, word.start, word.end);
+  await comment(page, 'Highlight word');
+  const line = note.locator('[data-annotation-line]');
+  await expect(line).toBeVisible();
+  const move = (x: number) =>
+    page.evaluate(async (x) => {
+      const path = '/src/store/canvasStore.ts';
+      const { default: canvas } = await import(path);
+      await canvas.getState().rfInstance.setViewport({ x, y: 100, zoom: 0.4 });
+    }, x);
+  await move(100);
+  await expect(paragraph).toHaveCSS('font-size', '30px');
+  await expect
+    .poll(async () => {
+      const box = await line.boundingBox();
+      const text = await charsBox(paragraph, 10, 14);
+      return box ? Math.abs(box.x - (text.start.x - 1)) : Infinity;
+    })
+    .toBeLessThan(1);
+  await move(-5000);
+  await expect(paragraph).toHaveCount(0);
+  expect((await staged(page, destination.threadId))[0]?.quote).toBe('word');
+  await move(100);
+  await expect(line).toBeVisible();
+});
+
 test('the reader preserves Note formatting and excludes formulas from marked quotes', async ({
   page,
 }) => {

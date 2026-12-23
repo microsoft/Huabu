@@ -106,6 +106,10 @@ describe('preview selection popover positioning', () => {
     await dispatch(editor, new MouseEvent('mouseup', { bubbles: true }));
     await update('Selected passage, more');
     await update('Selected passage, latest');
+    await dispatch(document, new Event('selectionchange'));
+    expect(onTextSelection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sourceMarkdown: 'Selected passage' }),
+    );
     expect(mocks.setMarkdown).not.toHaveBeenCalled();
     expect(document.getSelection()?.toString()).toBe('Selected passage');
     document.getSelection()?.collapseToEnd();

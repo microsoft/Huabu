@@ -87,6 +87,8 @@ export interface MilkdownPreviewProps {
 }
 
 export interface MilkdownPreviewSelection extends MilkdownTextSelection {
+  /** Original full document behind this selection, before normalization. */
+  sourceMarkdown: string;
   position: { x: number; y: number };
   selectionRect?: DOMRect;
   surface?: HTMLElement;
@@ -172,7 +174,7 @@ export function MilkdownPreview(
     instanceRef.current?.setMermaidEnabled(renderMermaid);
   }, [renderMermaid]);
   useSearchSource(containerRef, markdown, 'markdown', instanceRef);
-  const lastSyncedRef = useRef<string>(normalizeMarkdown(markdown));
+  const lastSyncedRef = useRef(markdown);
   const pendingMarkdownRef = useRef<string | null>(null);
   const selectingWithMouseRef = useRef(false);
   // Keep the latest drag callback in a ref so the mount effect stays
@@ -209,7 +211,7 @@ export function MilkdownPreview(
     pendingMarkdownRef.current = null;
     if (pending === lastSyncedRef.current) return;
     lastSyncedRef.current = pending;
-    instance.setMarkdown(pending);
+    instance.setMarkdown(normalizeMarkdown(pending));
   }, []);
 
   useEffect(() => {
@@ -232,7 +234,7 @@ export function MilkdownPreview(
     void (async () => {
       const instance = await createMilkdown({
         root: mountRoot,
-        initialMarkdown: lastSyncedRef.current,
+        initialMarkdown: normalizeMarkdown(lastSyncedRef.current),
         // When block drag is requested we need the editor in editable
         // mode so Crepe shows the block handle and lets the user
         // initiate a native drag. Input mutations are still blocked by
@@ -282,12 +284,7 @@ export function MilkdownPreview(
       mountRoot.setAttribute(MILKDOWN_READY_ATTRIBUTE, '');
       unregister = registerMilkdownInstance(mountRoot, instance);
 
-      const pending = pendingMarkdownRef.current;
-      pendingMarkdownRef.current = null;
-      if (pending !== null && pending !== lastSyncedRef.current) {
-        lastSyncedRef.current = pending;
-        instance.setMarkdown(pending);
-      }
+      syncPendingMarkdown();
     })().catch((error: unknown) => {
       if (cancelled) return;
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -316,6 +313,7 @@ export function MilkdownPreview(
     singleFile,
     mermaidMode,
     previewMode,
+    syncPendingMarkdown,
   ]);
 
   useEffect(() => {
@@ -383,6 +381,7 @@ export function MilkdownPreview(
       }
       onTextSelectionRef.current?.({
         ...snapshot,
+        sourceMarkdown: lastSyncedRef.current,
         position,
         selectionRect: rect,
         surface: mountRoot,
@@ -441,11 +440,11 @@ export function MilkdownPreview(
 
   useEffect(() => {
     if (markdownEquals(markdown, lastSyncedRef.current)) {
+      lastSyncedRef.current = markdown;
       pendingMarkdownRef.current = null;
       return;
     }
-    const next = normalizeMarkdown(markdown);
-    pendingMarkdownRef.current = next;
+    pendingMarkdownRef.current = markdown;
     if (reportsTextSelection) {
       const container = containerRef.current;
       const editor = container?.querySelector('.ProseMirror');

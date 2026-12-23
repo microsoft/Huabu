@@ -39,6 +39,46 @@ async function mountNote(page: Page, content: string) {
   return page.locator('.react-flow__node[data-id="node-reader"]');
 }
 
+test('pan dismisses the selection action; leaving the viewport discards only the local draft', async ({
+  page,
+}) => {
+  const card = await mountNote(page, 'Select this passage.');
+  const paragraph = card.locator('.ProseMirror p');
+  await paragraph.waitFor();
+  await card.click({ position: { x: 30, y: 20 } });
+  const pan = (x: number) =>
+    page.evaluate(async (x) => {
+      const path = '/src/store/canvasStore.ts';
+      const { default: canvas } = await import(path);
+      await canvas.getState().rfInstance.setViewport({ x, y: 20, zoom: 1 });
+    }, x);
+  const action = page.getByRole('button', { name: 'Comment on selection' });
+  const select = async () => {
+    const box = await paragraph.boundingBox();
+    if (!box) throw new Error('Missing paragraph');
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(action).toBeVisible();
+  };
+  await select();
+  await pan(50);
+  await expect(action).toHaveCount(0);
+  await page.evaluate(() => document.getSelection()?.removeAllRanges());
+  await select();
+  await action.click();
+  const draft = page.getByRole('textbox', { name: 'Comment', exact: true });
+  await draft.fill('Not added yet');
+  await pan(75);
+  await expect(draft).toHaveValue('Not added yet');
+  await pan(-5000);
+  await expect(draft).toHaveCount(0);
+  await pan(50);
+  await expect(paragraph).toBeVisible();
+  await expect(draft).toHaveCount(0);
+});
+
 test('mixed-case Mermaid fences redraw in place when the theme changes', async ({
   page,
 }) => {
