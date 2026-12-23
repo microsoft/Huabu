@@ -19,6 +19,7 @@ import { Loading } from '@/components/Common/Loading';
 import { ThinkingIndicator } from '@/components/Common/ThinkingIndicator';
 import { ToastCard } from '@/components/Common/Toast';
 import { hashSearchSource } from '@/hooks/useSearchSource';
+import { responseState, failedMessageActions } from '@/store/chatDelivery';
 import {
   historyMessageIds,
   supersededFailedStarts,
@@ -1150,19 +1151,12 @@ function VirtualMessageList({
     return () => clearTimeout(timer);
   }, [markedIsShown, markedMessage]);
 
-  const last = messages.at(-1);
-  const sendingSince = last?.role === 'user' ? last.sendingSince : undefined;
-  const showThinking = isLoading && !(last?.role === 'user' && last.delivery);
-  const pendingAssistantId = (() => {
-    if (!isLoading) return undefined;
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index];
-      if (message?.role === 'user') return undefined;
-      if (message?.role === 'assistant') return message.id;
-    }
-    return undefined;
-  })();
-  const streamingAssistantId = stopping ? undefined : pendingAssistantId;
+  const {
+    sendingSince,
+    showResponse,
+    pendingAssistantId,
+    streamingAssistantId,
+  } = responseState(messages, isLoading, !!stopping);
   const renderMessage = (_index: number, id: string) => {
     const message = byId.get(id);
     const next = byId.get(ids[_index - first + 1] ?? '');
@@ -1180,8 +1174,8 @@ function VirtualMessageList({
       );
     // The turn the list opened on is marked on the message that opens it.
     const opensMarkedTurn = message.role === 'user' && id === markedMessage;
-    const failedCanvas = message.role === 'user' && message.failedInboxCanvasId;
-    const failedRequest = message.role === 'user' && message.requestId;
+    const failure = failedMessageActions(message);
+    const remove = failure?.remove;
     return (
       <div
         data-chat-message-id={id}
@@ -1203,7 +1197,7 @@ function VirtualMessageList({
               invokedSkills={message.invokedSkills}
               marked={opensMarkedTurn}
             />
-            {message.delivery === 'undelivered' ? (
+            {failure ? (
               <StatusMessage
                 status="error"
                 detail={
@@ -1213,8 +1207,8 @@ function VirtualMessageList({
                 }
                 onRetry={onRetry && (() => onRetry(message))}
                 onRemove={
-                  onRemoveFailed && failedCanvas && failedRequest
-                    ? () => onRemoveFailed(failedCanvas, failedRequest)
+                  onRemoveFailed && remove
+                    ? () => onRemoveFailed(...remove)
                     : undefined
                 }
               />
@@ -1402,13 +1396,14 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {!stopping &&
-        !streamingAssistantId &&
-        (sendingSince !== undefined || showThinking) ? (
+        {showResponse ? (
           <div ref={responseRow} className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2 empty:hidden">
               {sendingSince !== undefined ? (
-                <WaitingForAIStatus key={last?.id} since={sendingSince} />
+                <WaitingForAIStatus
+                  key={messages.at(-1)?.id}
+                  since={sendingSince}
+                />
               ) : (
                 <ThinkingIndicator />
               )}

@@ -63,6 +63,7 @@ import {
   inkTurnOutcome,
   settleTurnInkInterpretation,
 } from './agentTurnInk';
+import { applyTurnAcceptance } from './agentTurnRegistry';
 import { forgetSteersShownByResponse } from './agentTurnSteer';
 import { handleStreamEvent } from './useAgentStream';
 
@@ -1093,34 +1094,14 @@ export function useChatHistory(
           ownerCanvasId,
           {
             onAccepted: (accepted) => {
-              if (cancelled || accepted.threadId !== ownerThreadId) return;
-              const chat = useChatStore.getState();
-              const thread = chat.threadsById[ownerThreadId];
               if (
-                thread?.serverInboxCanvasId &&
-                thread.serverInboxCanvasId !== ownerCanvasId
+                cancelled ||
+                !applyTurnAcceptance(
+                  { ownerCanvasId, threadId: ownerThreadId },
+                  accepted,
+                )
               )
                 return;
-              const waiting = thread?.messages.filter(
-                (message) =>
-                  message.role === 'user' && message.delivery === 'confirming',
-              );
-              if (waiting?.length) {
-                const user = waiting.find(
-                  (message) =>
-                    message.role === 'user' &&
-                    accepted.requestId &&
-                    message.requestId === accepted.requestId &&
-                    (message.receivedInboxCanvasId ??
-                      thread.serverInboxCanvasId) === ownerCanvasId,
-                );
-                if (!user) return;
-                chat.updateMessage(ownerThreadId, user.id, (message) => ({
-                  ...message,
-                  delivery: undefined,
-                  sendingSince: undefined,
-                }));
-              }
               observeAgentTurnAcceptance(ownerCanvasId, accepted);
               setIsLoading(ownerThreadId, true);
             },

@@ -21,13 +21,14 @@ import {
   resumeAgentTurnQueue,
   steerAgentTurn,
 } from '@/hooks/agentTurnController';
-import { retryQueuedTurn } from '@/hooks/agentTurnQueue';
+import { retryAgentTurn } from '@/hooks/agentTurnQueue';
 import {
   hasServerInbox,
   refreshServerInbox,
   removeInboxTurn,
 } from '@/hooks/serverInbox';
 import { useChatSession } from '@/hooks/useChatSession';
+import { queueActions, visibleQueue } from '@/store/chatDelivery';
 import {
   selectThreadDraft,
   selectThreadIsStopping,
@@ -99,46 +100,23 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
-  const handoffs = useChatStore((state) => {
-    const thread = state.threadsById[threadId];
-    return thread?.serverInboxCanvasId === session.ownerCanvasId
-      ? thread?.steerHandoffs
-      : undefined;
-  });
-  // History can arrive ahead of the Inbox poll. Match identities, never text.
-  const shownAbove = useChatStore(
-    useShallow((state) => {
-      const thread = state.threadsById[threadId];
-      const ids = new Set<string>();
-      if (!thread || (!thread.queuedTurns.length && !handoffs?.length))
-        return ids;
-      for (const message of thread.messages) {
-        if (message.role !== 'user') continue;
-        if (message.queuedTurnId) ids.add(message.queuedTurnId);
-        if (
-          message.requestId &&
-          (message.historyTurnId ||
-            message.receivedInboxCanvasId === session.ownerCanvasId ||
-            message.failedInboxCanvasId === session.ownerCanvasId)
-        )
-          ids.add(message.requestId);
-      }
-      return ids;
-    }),
+  const visible = useChatStore(
+    useShallow((state) =>
+      visibleQueue(state.threadsById[threadId], session.ownerCanvasId),
+    ),
   );
+  const disabled = !!(props.disabled || props.submitDisabled);
   const queuedMessages = useMemo(() => {
-    return (handoffs ? [...handoffs, ...queuedTurns] : queuedTurns)
-      .filter(
-        (turn) =>
-          (turn.inboxError && !turn.retryableInboxFailure) ||
-          (!turn.serverOwned && turn.status === 'pending') ||
-          !shownAbove.has(turn.id),
-      )
-      .map((turn) => ({
-        ...turn,
-        message: createAgentTurnUserMessage(turn.prepared),
-      }));
-  }, [handoffs, queuedTurns, shownAbove]);
+    return visible.map((turn) => ({
+      ...turn,
+      actions: queueActions(turn, {
+        streaming: !!props.isStreaming,
+        stopping,
+        disabled,
+      }),
+      message: createAgentTurnUserMessage(turn.prepared),
+    }));
+  }, [visible, props.isStreaming, stopping, disabled]);
   const paused = useChatStore((state) =>
     selectThreadQueuePaused(state, threadId),
   );
@@ -223,25 +201,23 @@ export function ThreadChatInput({
                     <StatusMessage
                       status="error"
                       detail={
-                        turn.serverOwned && !turn.retryableInboxFailure
+                        !turn.actions.retryable
                           ? turn.inboxError
                           : t('chat.sendRejected', { reason: turn.inboxError })
                       }
                       onRetry={
-                        (turn.serverOwned && !turn.retryableInboxFailure) ||
-                        stopping ||
-                        props.disabled ||
-                        props.submitDisabled
+                        !turn.actions.retry
                           ? undefined
                           : () => {
-                              void retryQueuedTurn(session, turn.id).catch(
-                                (error: unknown) =>
-                                  toast(
-                                    error instanceof Error
-                                      ? error.message
-                                      : String(error),
-                                    { tone: 'danger' },
-                                  ),
+                              void retryAgentTurn(session, {
+                                queuedId: turn.id,
+                              }).catch((error: unknown) =>
+                                toast(
+                                  error instanceof Error
+                                    ? error.message
+                                    : String(error),
+                                  { tone: 'danger' },
+                                ),
                               );
                             }
                       }
@@ -253,10 +229,7 @@ export function ThreadChatInput({
                     <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                       {/* One capsule: send it now, or take it out of the queue. */}
                       <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
-                        {turn.status === 'pending' &&
-                        !turn.inboxError &&
-                        props.isStreaming &&
-                        !stopping ? (
+                        {turn.actions.steer ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -279,7 +252,7 @@ export function ThreadChatInput({
                           iconOnly
                           className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
                           title={t('chat.removeFromQueue')}
-                          disabled={turn.status !== 'pending'}
+                          disabled={!turn.actions.remove}
                           onClick={() => {
                             if (turn.serverOwned) {
                               void removeInboxTurn(session, turn.id).catch(

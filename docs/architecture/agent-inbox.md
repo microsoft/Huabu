@@ -131,6 +131,12 @@ If Remove succeeds but its follow-up refresh fails, the next manual Retry checks
 
 After a successful failed-item deletion for Retry, the thread tracks the original and replacement request IDs through save, queue admission and history hydration. A reloaded failure cannot expose another Retry or start a second replacement during this handoff. Explicit removal releases the link. Once the replacement appears in history, normal transcript supersession applies and a failed replacement has its own Retry.
 
+### Browser delivery projection
+
+`agentTurnRegistry.applyTurnAcceptance` settles the matching waiting bubble for both the live sink and reconnect. Only the live sink can supply a legacy event's missing request ID. `serverInbox` and `chatHistoryCache` still reconcile incoming facts; `store/chatDelivery` derives visible queue rows, transcript handoffs, response indicators and available actions without storing another copy of delivery state. The queue consumer uses the underlying FIFO, never the visible subset.
+
+`agentTurnQueue.retryAgentTurn` reserves the original identity before routing queue, history and direct retries. It rechecks current ownership and eligibility rather than trusting a rendered button. This local exclusion is distinct from combining in-flight submissions of the same replacement and from server deduplication by retained request identity. It cannot serialize independent replacements created in different browser windows.
+
 ## Persistence and reliability
 
 The Server owns `server_agent_inboxes`, `server_agent_inbox_messages`, and `server_agent_automations`. The scope key encodes `[workspaceId, canvasId]`; a thread identifies its queue within that scope. SQLite and PostgreSQL reuse the shared connection or pool. Disk uses `<dataDir>/storage/disk/agent-execution.sqlite`. History remains Space-owned. The old `huabu.agentexecution` extension is neither read nor migrated: existing queues and schedules do not carry over. Execution state does not travel in Space bundles.

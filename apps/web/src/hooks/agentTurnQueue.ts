@@ -6,6 +6,7 @@ import { createId } from '@huabu/shared';
 import { ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import { i18n } from '@/i18n';
+import { canRetryQueuedTurn } from '@/store/chatDelivery';
 import {
   selectThreadQueuedTurns,
   selectThreadSettings,
@@ -31,6 +32,7 @@ import type {
   PreparedAgentTurn,
 } from './agentTurnController';
 import type { ChatSession } from '@/hooks/useChatSession';
+import type { ChatMessage } from '@/store/chatTypes';
 
 /**
  * Sends the queue's head. The controller registers it at load; keeping it out of
@@ -216,50 +218,61 @@ export function resumeAgentTurnQueue(session: ChatSession): void {
 // including a DELETE that committed but whose response hasn't arrived yet.
 const retryReservations = new Set<string>();
 
-export async function withRetryReservation<T>(
+type TranscriptRetry = {
+  message: Extract<ChatMessage, { role: 'user' }>;
+  send: () => Promise<void>;
+};
+
+export async function retryAgentTurn(
   session: ChatSession,
-  id: string,
-  retry: () => Promise<T>,
-): Promise<T | undefined> {
+  target: { queuedId: string } | TranscriptRetry,
+): Promise<void> {
+  if (
+    'message' in target &&
+    target.message.failedInboxCanvasId &&
+    target.message.failedInboxCanvasId !== session.ownerCanvasId
+  )
+    return;
+  const id = 'queuedId' in target ? target.queuedId : target.message.requestId;
+  if (!id) {
+    if ('send' in target) await target.send();
+    return;
+  }
   const key = `${turnKey(session.ownerCanvasId, session.threadId)}\0${id}`;
   if (retryReservations.has(key)) return;
   retryReservations.add(key);
   try {
-    return await retry();
+    if (
+      'message' in target &&
+      target.message.historyTurnId &&
+      target.message.delivery === 'undelivered' &&
+      hasServerInbox(session)
+    ) {
+      await reconcileHistoryRetry(session, id, target);
+    } else if ('queuedId' in target || target.message.failedInboxCanvasId) {
+      await replaceQueuedTurn(session, id);
+    } else await target.send();
   } finally {
     retryReservations.delete(key);
   }
-}
-
-export async function retryHistoryThroughInbox(
-  session: ChatSession,
-  requestId: string,
-  retryDirect?: () => Promise<void>,
-): Promise<boolean> {
-  const result = await withRetryReservation(session, requestId, async () => {
-    const handled = await reconcileHistoryRetry(session, requestId);
-    if (!handled) await retryDirect?.();
-    return handled;
-  });
-  return result ?? true;
 }
 
 /** Only a confirmed absence permits a history retry outside the Inbox. */
 async function reconcileHistoryRetry(
   session: ChatSession,
   requestId: string,
-): Promise<boolean> {
-  if (!hasServerInbox(session)) return false;
+  target: TranscriptRetry,
+): Promise<void> {
   const { threadId, ownerCanvasId } = session;
   const before = useChatStore.getState().threadsById[threadId];
-  if (!before || before.isStopping) return true;
+  if (!before || before.isStopping) return;
   if (before.retryHandoffs?.some((retry) => retry.replaces === requestId))
-    return true;
+    return;
   if (
     before.serverInboxCanvasId &&
     before.serverInboxCanvasId !== ownerCanvasId
   )
-    return true;
+    return;
   // History may be newer than the last poll. The UI projection also omits
   // active requests, so only the full response can prove absence.
   const snapshot = await refreshServerInbox(session, true);
@@ -272,28 +285,33 @@ async function reconcileHistoryRetry(
   )
     throw new Error(i18n.t('chat.historyRefreshFailed'));
   if (current.retryHandoffs?.some((retry) => retry.replaces === requestId))
-    return true;
+    return;
   const message = snapshot.messages.find((item) => item.id === requestId);
-  if (!message) return false;
+  if (!message) {
+    if (target.message.failedInboxCanvasId) {
+      // Remove may have committed before a failed refresh. Check the live row.
+      const row = current.messages.find(
+        (item) => item.id === target.message.id,
+      );
+      if (
+        row?.role !== 'user' ||
+        row.requestId !== requestId ||
+        row.delivery !== 'undelivered' ||
+        row.failedInboxCanvasId
+      )
+        throw new Error(i18n.t('chat.historyRefreshFailed'));
+    }
+    return target.send();
+  }
   if (
     message.threadId !== threadId ||
     !current.queuedTurns.some(
       (turn) =>
-        turn.id === requestId && turn.retryableInboxFailure && turn.inboxError,
+        turn.id === requestId && turn.serverOwned && canRetryQueuedTurn(turn),
     )
   )
     throw new Error(message.error || i18n.t('chat.historyRefreshFailed'));
   await replaceQueuedTurn(session, requestId);
-  return true;
-}
-
-export function retryQueuedTurn(
-  session: ChatSession,
-  id: string,
-): Promise<void> {
-  return withRetryReservation(session, id, () =>
-    replaceQueuedTurn(session, id),
-  );
 }
 
 async function replaceQueuedTurn(
@@ -305,7 +323,8 @@ async function replaceQueuedTurn(
   const thread = chat.threadsById[threadId];
   const turn = thread?.queuedTurns.find((item) => item.id === id);
   if (
-    !turn?.inboxError ||
+    !turn ||
+    !canRetryQueuedTurn(turn) ||
     thread.isStopping ||
     turn.prepared.session.ownerCanvasId !== ownerCanvasId
   )
@@ -317,7 +336,6 @@ async function replaceQueuedTurn(
   if (turn.serverOwned) {
     // Only one successful removal can authorize replacing a failed request.
     // An uncertain delivery is never eligible for this operation.
-    if (!turn.retryableInboxFailure) return;
     const removed = await agentInboxApi.remove(ownerCanvasId, threadId, id);
     const current = useChatStore.getState().threadsById[threadId];
     if (current?.serverInboxCanvasId !== ownerCanvasId) return;

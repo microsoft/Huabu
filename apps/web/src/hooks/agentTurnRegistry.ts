@@ -112,6 +112,43 @@ export async function reconcileAgentTurnAfterReconnect(
 
 export type TurnSessionKey = Pick<ChatSession, 'threadId' | 'ownerCanvasId'>;
 
+/** Only the live, scoped sink can supply a missing legacy request identity. */
+export function applyTurnAcceptance(
+  { ownerCanvasId, threadId }: TurnSessionKey,
+  accepted: AgentTurnAcceptance,
+  liveRequestId?: string,
+): boolean {
+  if ('threadId' in accepted && accepted.threadId !== threadId) return false;
+  const requestId = accepted.requestId ?? liveRequestId;
+  if (liveRequestId && liveRequestId !== requestId) return false;
+  const chat = useChatStore.getState();
+  const thread = chat.threadsById[threadId];
+  if (
+    !thread ||
+    (thread.serverInboxCanvasId && thread.serverInboxCanvasId !== ownerCanvasId)
+  )
+    return false;
+  let waiting = false;
+  for (const message of thread.messages) {
+    if (message.role !== 'user' || message.delivery !== 'confirming') continue;
+    waiting = true;
+    if (!requestId || message.requestId !== requestId) continue;
+    const owner = message.receivedInboxCanvasId ?? thread.serverInboxCanvasId;
+    if (owner === undefined ? !liveRequestId : owner !== ownerCanvasId)
+      return false;
+    chat.updateMessage(threadId, message.id, (current) => ({
+      ...current,
+      delivery: undefined,
+      deliveryError: undefined,
+      failedInboxCanvasId: undefined,
+      sendingSince: undefined,
+    }));
+    return true;
+  }
+  // A history-first reconnect can already have a canonical user row.
+  return !waiting;
+}
+
 /**
  * A turn is running or being sent for this thread: the store phase says so, or
  * a stream still holds the claim. The one answer to "is something in flight",

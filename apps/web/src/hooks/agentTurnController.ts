@@ -96,6 +96,7 @@ import {
   waitForQueueChange,
 } from './agentTurnQueue';
 import {
+  applyTurnAcceptance,
   deleteAcceptanceSink,
   deleteActiveRequest,
   deletePreparingCancel,
@@ -1415,7 +1416,7 @@ async function executePreparedAgentTurn(
       if (ended) removeThreadMessage(threadId, userMessageId);
       else {
         showMessage();
-        markDelivery();
+        applyTurnAcceptance(session, accepted, requestId);
       }
       if (isComposingQuestion && !serverSettingsConfirmed) {
         serverSettingsConfirmed = true;

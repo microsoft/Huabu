@@ -34,6 +34,7 @@ import { useInternalSlashCommands } from '@/hooks/useInternalSlashCommands';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
+import { transcriptDelivery } from '@/store/chatDelivery';
 import {
   selectThreadBinding,
   selectThreadIsStopping,
@@ -348,22 +349,11 @@ export const ChatPanel = ({
   const historyPages = useChatStore(
     (state) => state.threadsById[threadId]?.historyPages,
   );
-  const retryHandoffs = useChatStore((state) => {
-    const thread = state.threadsById[threadId];
-    return thread?.serverInboxCanvasId === ownerCanvasId
-      ? thread?.retryHandoffs
-      : undefined;
-  });
-  const steerRequestId = useChatStore((state) => {
-    const thread = state.threadsById[threadId];
-    if (!ownerCanvasId || !thread) return;
-    const turn =
-      thread.steerHandoffs?.[0] ??
-      thread.queuedTurns.find((item) => item.steer);
-    return turn?.prepared.session.ownerCanvasId === ownerCanvasId
-      ? turn.id
-      : undefined;
-  });
+  const { retryHandoffs, steerRequestId, waitingForQueueHead } = useChatStore(
+    useShallow((state) =>
+      transcriptDelivery(state.threadsById[threadId], ownerCanvasId),
+    ),
+  );
   const pendingPermission = useMemo(
     () => findPendingPermissionRequest(messages),
     [messages],
@@ -858,20 +848,6 @@ export const ChatPanel = ({
       ? 'wait'
       : undefined;
   const holdQueue = notReady !== undefined;
-  // Space-less queues use the streaming POST themselves. While the head
-  // waits for acceptance, the previous transcript turn is not streaming.
-  const waitingForQueueHead = useChatStore((state) => {
-    if (ownerCanvasId) return false;
-    const thread = state.threadsById[threadId];
-    const head = thread?.queuedTurns[0];
-    return (
-      head?.status === 'sending' &&
-      !thread.messages.some(
-        (message) =>
-          message.role === 'user' && message.queuedTurnId === head.id,
-      )
-    );
-  });
   useEffect(
     () =>
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,

@@ -2424,7 +2424,13 @@ describe('useChatHistory reconnect', () => {
         sendingSince: 123,
         receivedInboxCanvasId: scope === 'other Space' ? 'other' : CANVAS_ID,
       };
-      chat.setMessages(THREAD_ID, [bubble]);
+      const other = {
+        ...bubble,
+        id: 'earlier',
+        requestId: 'distinct',
+        sendingSince: 100,
+      };
+      chat.setMessages(THREAD_ID, [other, bubble]);
       apiMocks.fetchHistoryPage.mockResolvedValue({
         threadId: THREAD_ID,
         turns: [],
@@ -2437,7 +2443,7 @@ describe('useChatHistory reconnect', () => {
       const callbacks = apiMocks.reconnectStream.mock.calls[0][2];
       const current = () =>
         useChatStore.getState().threadsById[THREAD_ID].messages;
-      expect(current()).toEqual([bubble]);
+      expect(current()).toEqual([other, bubble]);
       expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
       act(() =>
         callbacks.onAccepted?.({
@@ -2453,11 +2459,12 @@ describe('useChatHistory reconnect', () => {
       );
       if (scope === 'match') {
         expect(current()).toMatchObject([
+          other,
           { id: 'local', delivery: undefined, sendingSince: undefined },
         ]);
         expect(loading).toHaveBeenCalledWith(THREAD_ID, true);
       } else {
-        expect(current()).toEqual([bubble]);
+        expect(current()).toEqual([other, bubble]);
         expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
       }
       await act(async () => done.resolve({ status: 'aborted' }));
