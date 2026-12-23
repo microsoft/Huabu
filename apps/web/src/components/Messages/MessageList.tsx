@@ -91,6 +91,7 @@ interface MessageListProps {
 const EMPTY_PAGES: ChatHistoryPage[] = [];
 /** How long the turn a conversation was opened on stays marked. */
 const TURN_MARK_MS = 2400;
+const WAITING_FOR_AI_DELAY_MS = 300;
 
 /** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
 function isOfTurn(messageId: string, turn: string): boolean {
@@ -124,12 +125,13 @@ const CONTENT_INSET =
 
 function WaitingForAIStatus({ since }: { since: number }) {
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(() => Date.now() - since >= 1000);
+  const deadline = since + WAITING_FOR_AI_DELAY_MS;
+  const [visible, setVisible] = useState(() => Date.now() >= deadline);
   useEffect(() => {
     if (visible) return;
-    const timer = setTimeout(() => setVisible(true), since + 1000 - Date.now());
+    const timer = setTimeout(() => setVisible(true), deadline - Date.now());
     return () => clearTimeout(timer);
-  }, [since, visible]);
+  }, [deadline, visible]);
   return visible ? (
     <span className="text-fg-muted inline-block text-sm" role="status">
       {t('chat.waitingForAI')}

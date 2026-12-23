@@ -129,13 +129,16 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function render(props: Partial<React.ComponentProps<typeof MessageList>> = {}) {
+function render(
+  props: Partial<React.ComponentProps<typeof MessageList>> = {},
+  elapsedMs = 600,
+) {
   act(() =>
     root.render(
       <MessageList messages={messages} isLoading={false} {...props} />,
     ),
   );
-  act(() => vi.advanceTimersByTime(600));
+  act(() => vi.advanceTimersByTime(elapsedMs));
 }
 
 function mockResizeObserver() {
@@ -598,18 +601,21 @@ describe('manual virtual chat', () => {
         get: () => (status() ? 1040 : 1000),
       });
       scroller.scrollTop = 500;
-      render({
-        messages: [
-          ...messages,
-          {
-            id: 'send',
-            role: 'user',
-            content: 'Next',
-            sendingSince: Date.now(),
-          },
-        ],
-        isLoading: true,
-      });
+      render(
+        {
+          messages: [
+            ...messages,
+            {
+              id: 'send',
+              role: 'user',
+              content: 'Next',
+              sendingSince: Date.now(),
+            },
+          ],
+          isLoading: true,
+        },
+        299,
+      );
       if (scrollUp) {
         act(() => {
           scroller.dispatchEvent(
@@ -619,7 +625,7 @@ describe('manual virtual chat', () => {
         scroller.scrollTop = 300;
       }
       const before = scroller.scrollTop;
-      act(() => vi.advanceTimersByTime(400));
+      act(() => vi.advanceTimersByTime(1));
       expect(status()).not.toBeNull();
       act(() => {
         for (const [element, resize] of observers)
@@ -1018,18 +1024,20 @@ describe('manual virtual chat', () => {
   });
 
   it.each([false, true])(
-    'delays Waiting for AI until one second and switches to Thinking on acceptance, fast=%s',
+    'waits 300 ms from preparation and switches to Thinking only on acceptance, fast=%s',
     (fast) => {
       const user = {
         id: 'optimistic',
         role: 'user' as const,
         content: 'Hello',
       };
-      render({
-        isLoading: true,
-        messages: [{ ...user, sendingSince: Date.now() }],
-      });
-      act(() => vi.advanceTimersByTime(399));
+      render(
+        {
+          isLoading: true,
+          messages: [{ ...user, sendingSince: Date.now() }],
+        },
+        299,
+      );
       expect(container.querySelector('[data-thinking]')).toBeNull();
       expect(container.textContent).not.toContain('chat.waitingForAI');
       let responseRow;
@@ -1061,13 +1069,30 @@ describe('manual virtual chat', () => {
     },
   );
 
-  it('shows delayed Waiting for AI during preparation and removes it when preparation fails', () => {
+  it('does not flash Waiting or Thinking when output arrives before the delay', () => {
+    const user = {
+      id: 'early',
+      role: 'user' as const,
+      content: 'Hello',
+      sendingSince: Date.now(),
+    };
+    render({ isLoading: true, messages: [user] }, 299);
+    render({ isLoading: true, messages: [user, messages[1]] }, 1);
+    expect(container.querySelector('[data-assistant]')).not.toBeNull();
+    expect(container.querySelector('[data-thinking]')).toBeNull();
+    expect(container.textContent).not.toContain('chat.waitingForAI');
+  });
+
+  it('counts elapsed preparation time before mounting and clears the wait on failure', () => {
     const user = { id: 'preparing', role: 'user' as const, content: 'Hello' };
-    render({
-      messages: [
-        { ...user, delivery: 'confirming', sendingSince: Date.now() - 1200 },
-      ],
-    });
+    render(
+      {
+        messages: [
+          { ...user, delivery: 'confirming', sendingSince: Date.now() - 300 },
+        ],
+      },
+      0,
+    );
     expect(container.textContent).toContain('chat.waitingForAI');
     expect(container.querySelector('[data-thinking]')).toBeNull();
     render({ messages: [{ ...user, delivery: 'undelivered' }] });
