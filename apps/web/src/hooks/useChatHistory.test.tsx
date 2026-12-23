@@ -641,6 +641,22 @@ describe('bounded history refill and completion', () => {
         role: 'assistant',
         segments: [{ kind: 'text', text: 'New answer' }],
       });
+      if (outcome === 'completed') {
+        useChatStore
+          .getState()
+          .addMessage(THREAD_ID, {
+            id: 'injected',
+            role: 'user',
+            content: 'More',
+          });
+        useChatStore
+          .getState()
+          .addMessage(THREAD_ID, {
+            id: 'after-steer',
+            role: 'assistant',
+            segments: [{ kind: 'text', text: 'New answer' }],
+          });
+      }
       const scrollRoot = document.createElement('div');
       const row = document.createElement('div');
       row.dataset.chatMessageId = 'live-answer';
@@ -683,7 +699,7 @@ describe('bounded history refill and completion', () => {
       await renderHarness();
       await act(async () => {
         if (outcome === 'completed')
-          useChatStore.getState().markTurnCompleted(THREAD_ID, 'live-answer');
+          useChatStore.getState().markTurnCompleted(THREAD_ID, 'after-steer');
         else
           useChatStore.getState().addMessage(THREAD_ID, {
             id: 'stopped',
@@ -720,6 +736,15 @@ describe('bounded history refill and completion', () => {
                 role: 'assistant',
                 parts: [{ kind: 'text', text: 'New answer' }],
               },
+              ...(outcome === 'completed'
+                ? [
+                    { role: 'user' as const, content: 'More' },
+                    {
+                      role: 'assistant' as const,
+                      parts: [{ kind: 'text' as const, text: 'New answer' }],
+                    },
+                  ]
+                : []),
             ],
           },
         ],
@@ -728,7 +753,7 @@ describe('bounded history refill and completion', () => {
       await act(async () => vi.advanceTimersByTimeAsync(500));
       expect(
         useChatStore.getState().threadsById[THREAD_ID]?.messages.at(-1)?.id,
-      ).toBe('completed:1');
+      ).toBe(outcome === 'completed' ? 'completed:3' : 'completed:1');
       expect(latestHistory.historyPageError).toBeUndefined();
       expect(readMessageListScrollBookmark(viewKey)).toEqual({
         messageId: 'completed:1',

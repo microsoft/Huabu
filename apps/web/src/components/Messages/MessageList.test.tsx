@@ -532,6 +532,30 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).not.toHaveBeenCalled();
   });
 
+  it('follows a manual retry with the same message ID but not a refresh of the failed attempt', () => {
+    const failed = {
+      id: 'stable',
+      role: 'user' as const,
+      content: 'Next',
+      requestId: 'original',
+      delivery: 'undelivered' as const,
+    };
+    render({ messages: [...messages, failed] });
+    virtual.jump.mockClear();
+    render({ messages: [...messages, { ...failed }] });
+    expect(virtual.jump).not.toHaveBeenCalled();
+    render({
+      messages: [
+        ...messages,
+        { ...failed, requestId: 'replacement', delivery: 'confirming' },
+      ],
+      isLoading: true,
+    });
+    expect(virtual.jump).toHaveBeenCalledWith(
+      expect.objectContaining({ index: 2, align: 'end' }),
+    );
+  });
+
   it('follows a new local send at bottom and stops immediately on upward input', () => {
     render();
     virtual.jump.mockClear();

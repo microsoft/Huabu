@@ -286,13 +286,8 @@ function VirtualMessageList({
   const following = useRef(false);
   const followingSteer = useRef<string | undefined>(undefined);
   const atBottom = useRef(true);
-  const latestUser = (() => {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      if (messages[index]?.role === 'user') return messages[index];
-    }
-    return undefined;
-  })();
-  const previousUserId = useRef(latestUser?.id);
+  const latestUser = messages.findLast((message) => message.role === 'user');
+  const previousUser = useRef(latestUser);
   const historyWasReady = useRef(isHistoryReady && !isHistoryLoading);
   const placementRequest = useRef(false);
   const targetIndex = useRef(0);
@@ -555,8 +550,12 @@ function VirtualMessageList({
   );
 
   useLayoutEffect(() => {
-    const newUser = latestUser?.id !== previousUserId.current;
-    previousUserId.current = latestUser?.id;
+    const newUser =
+      latestUser?.id !== previousUser.current?.id ||
+      (latestUser &&
+        !latestUser.historyTurnId &&
+        latestUser.requestId !== previousUser.current?.requestId);
+    previousUser.current = latestUser;
     const wasReady = historyWasReady.current;
     historyWasReady.current = isHistoryReady && !isHistoryLoading;
     if (!isActive || search || localFind) {
@@ -570,7 +569,7 @@ function VirtualMessageList({
     if (!historyWasReady.current) return;
     const resumedSteer =
       followingSteer.current &&
-      latestUser?.role === 'user' &&
+      latestUser &&
       latestUser.historyTurnId &&
       latestUser.requestId === followingSteer.current;
     if (resumedSteer || !steerRequestId) followingSteer.current = undefined;

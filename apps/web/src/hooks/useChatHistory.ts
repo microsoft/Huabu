@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import deepEqual from 'fast-deep-equal';
 import {
   useCallback,
   useEffect,
@@ -363,14 +364,23 @@ function applyLatestHistoryWindow(
     useChatStore.getState(),
     window.response.threadId,
   );
-  // Only remap the scroll bookmark, never user identity, by rendered output.
-  const last = current.findLast((item) => item.role === 'assistant');
-  const answer = incoming.findLast((item) => item.role === 'assistant');
-  if (last && !last.historyTurnId && answer)
-    remapMessageListScrollAnchor(
-      messageListViewKey(canvasId, window.response.threadId),
-      new Map([[last.id, answer.id]]),
-    );
+  // Steer can split identical answers. Pair the assistant tail once, newest
+  // first, for scroll restoration only; never infer user identity from output.
+  const aliases = new Map<string, string>();
+  const answers = incoming.filter((item) => item.role === 'assistant');
+  for (let i = current.length - 1; i >= 0; i--) {
+    const local = current[i];
+    if (local?.historyTurnId) break;
+    if (local?.role !== 'assistant') continue;
+    const saved = answers.pop();
+    if (!saved) break;
+    if (deepEqual(saved.segments, local.segments))
+      aliases.set(local.id, saved.id);
+  }
+  remapMessageListScrollAnchor(
+    messageListViewKey(canvasId, window.response.threadId),
+    aliases,
+  );
   if (window.hadCachedHistory && window.overlapsCache) {
     const state = useChatStore.getState();
     const pages =
