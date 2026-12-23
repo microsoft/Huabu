@@ -300,16 +300,12 @@ describe('useNodePresentation', () => {
       expect(result.mode).toBe(mode);
     }
   });
-  it('uses the shared zoom band even for short Notes', () => {
+  it('hands off short Notes when native body text reaches 12px in either direction', () => {
     fixture.node.style = { width: 400, height: 80 };
     for (const [zoom, expected] of [
-      [0.5, 'overview'],
-      [0.25, 'overview'],
-      [0.249, 'minimal'],
-      [0.25, 'minimal'],
-      [0.279, 'minimal'],
-      [0.28, 'overview'],
-      [0.26, 'overview'],
+      [0.5, 'minimal'],
+      [2 / 3, 'overview'],
+      [0.66, 'minimal'],
     ] as const) {
       fixture.viewport.zoom = zoom;
       render('note');
@@ -319,7 +315,7 @@ describe('useNodePresentation', () => {
     expect(result.mode).toBe('overview');
   });
 
-  it.each(['note', 'pdf', 'web', 'office'])(
+  it.each(['pdf', 'web', 'office'])(
     'uses the shared 25/28 percent band for %s',
     (type) => {
       for (const [zoom, expected] of [

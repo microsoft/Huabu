@@ -38,9 +38,12 @@ import { Loading } from '@/components/Common/Loading';
 import { AudioNode } from '@/components/Nodes/audio/AudioNode';
 import { DataNode } from '@/components/Nodes/data/DataNode';
 import { FileReferenceNode } from '@/components/Nodes/fileReference/FileReferenceNode';
+import { frameSelectionChanges } from '@/components/Nodes/frame/frameZoom';
 import {
+  createFrameZoomStore,
+  FrameZoomContext,
   FrameZoomController,
-  FrameZoomProvider,
+  useFrameHitTargets,
 } from '@/components/Nodes/frame/FrameZoomContext';
 import { ImageNode } from '@/components/Nodes/image/ImageNode';
 import {
@@ -96,7 +99,7 @@ import {
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { anchorViewportCentre } from '@/utils/canvasViewport';
+import { anchorViewportCentre, fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
 
@@ -111,6 +114,7 @@ import {
   canStartRetainedSelectionMove,
   canDirectlyManipulateWithPointer,
   closestNodeElement,
+  frameDoubleClickTarget,
   isLassoStartTarget,
   isPanelTarget,
   resolveNodeDraggable,
@@ -501,6 +505,36 @@ const CanvasContent: React.FC<CanvasProps> = ({
   useCanvasFocusEscape(wrapperRef);
   const suppressNextPaneClickRef = useRef(false);
   const rfInstanceRef = useRef<ReactFlowInstance | null>(null);
+  const [frameZoom] = useState(createFrameZoomStore);
+  const getSuppressedNodes = useCallback(
+    () => frameZoom.getState().suppressed,
+    [frameZoom],
+  );
+  useEffect(() => {
+    const reconcile = (previouslyCovered?: ReadonlySet<string>) => {
+      const next = frameZoom.getState();
+      if (!next.suppressed.size) return;
+      const ink = useGesturePreviewStore.getState();
+      const { changes, clearLasso } = frameSelectionChanges(
+        useCanvasStore.getState().nodes,
+        Object.keys(ink.sketchStrokeSelection),
+        next,
+        previouslyCovered,
+      );
+      if (
+        clearLasso &&
+        (ink.sketchSelectionPolygon ||
+          Object.keys(ink.sketchStrokeSelection).length)
+      )
+        ink.clearSketchStrokeSelection();
+      if (changes.length) onNodesChange(changes);
+    };
+    reconcile();
+    return frameZoom.subscribe((next, previous) => {
+      if (next.suppressed !== previous.suppressed)
+        reconcile(previous.suppressed);
+    });
+  }, [frameZoom, onNodesChange]);
   const lastDropRef = useRef<{ key: string; at: number } | null>(null);
   const mousePositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const {
@@ -526,6 +560,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     },
     {
       disabled: shortcutsDisabled,
+      getSuppressedNodes,
     },
   );
   const readToolPolicy = useCallback(() => {
@@ -767,6 +802,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
   // active (the SketchOverlay owns all pointer input then) or while
   // box-selecting, where ReactFlow needs the default selection box.
   useSketchHoverRouting(wrapperRef, rfInstanceRef, {
+    getSuppressedNodes,
     enabled:
       pendingNodeType !== 'sketch' && tool !== 'lasso' && !isBoxSelecting,
   });
@@ -948,7 +984,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     nodesById,
   ]);
 
-  const visibleNodes = displayNodes;
+  const visibleNodes = useFrameHitTargets(displayNodes, frameZoom);
   // Upload cards join the nodes React Flow renders, and only those: routing
   // and everything that reads the store keep seeing stored nodes alone.
   const flow = useImportPlaceholderFlow(canvasId, visibleNodes, isNotMouse, {
@@ -1409,8 +1445,32 @@ const CanvasContent: React.FC<CanvasProps> = ({
       }}
     >
       <StepEdgeRoutingProvider nodes={visibleNodes} edges={visibleEdges}>
-        <FrameZoomProvider>
+        <FrameZoomContext.Provider value={frameZoom}>
           <ReactFlow
+            onDoubleClickCapture={(event) => {
+              const instance = rfInstanceRef.current;
+              if (
+                !instance ||
+                event.defaultPrevented ||
+                pendingNodeType ||
+                tool === 'lasso' ||
+                tool === 'annotate'
+              )
+                return;
+              const id = frameDoubleClickTarget(
+                event.target,
+                frameZoom.getState().regionByNode,
+              );
+              if (!id) return;
+              // Preempt both native pane zoom and the hidden child's preview.
+              event.stopPropagation();
+              const duration = window.matchMedia(
+                '(prefers-reduced-motion: reduce)',
+              ).matches
+                ? 0
+                : 300;
+              void fitNodesOnCanvas(instance, [id], 0.1, MAX_ZOOM, duration);
+            }}
             className={cn(
               isInitialViewportPending ? 'invisible' : 'space-canvas-enter',
               isStructuredReflowing && 'structured-reflow',
@@ -1656,10 +1716,13 @@ const CanvasContent: React.FC<CanvasProps> = ({
 
             {/* Sketch overlay inside ReactFlow so it shares stacking context with Panel */}
             {pendingNodeType === 'sketch' && (
-              <SketchOverlay rfInstance={rfInstanceRef.current} />
+              <SketchOverlay
+                rfInstance={rfInstanceRef.current}
+                getSuppressedNodes={getSuppressedNodes}
+              />
             )}
           </ReactFlow>
-        </FrameZoomProvider>
+        </FrameZoomContext.Provider>
       </StepEdgeRoutingProvider>
 
       {isInitialViewportPending && (

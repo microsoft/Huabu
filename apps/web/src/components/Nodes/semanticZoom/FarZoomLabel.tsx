@@ -5,16 +5,20 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 import { FarZoomText } from './FarZoomText';
 import { subscribeToFontChanges } from './fontObservation';
+import { NoteExcerpt } from './NoteExcerpt';
 import {
   FAR_ZOOM_DESIGN,
   farDescriptionLines,
   type FarZoomDesign,
 } from '../design/farZoomDesign';
 
+import type { SemanticLabel } from '../SemanticPlaceholder';
+
 /** Lay out text in screen pixels; only the outer transform cancels canvas zoom. */
 export function FarZoomLabel({
   title,
   description,
+  excerpt,
   descriptionDivider = false,
   width,
   height,
@@ -24,9 +28,7 @@ export function FarZoomLabel({
   design = FAR_ZOOM_DESIGN,
   verticalInset = design.labelInset,
   horizontalInset = design.labelInsetInline ?? design.labelInset,
-}: {
-  title: string;
-  description?: string;
+}: SemanticLabel & {
   descriptionDivider?: boolean;
   width: number;
   height: number;
@@ -68,7 +70,9 @@ export function FarZoomLabel({
   }, [visible]);
 
   const descriptionLines =
-    visible && description?.trim() && description.trim() !== title.trim()
+    visible &&
+    (excerpt?.length ||
+      (description?.trim() && description.trim() !== title.trim()))
       ? farDescriptionLines(width, height, titleHeight, lines, design)
       : 0;
 
@@ -145,7 +149,11 @@ export function FarZoomLabel({
               wordBreak: 'normal',
             }}
           >
-            <FarZoomText text={description ?? ''} />
+            {excerpt?.length ? (
+              <NoteExcerpt rows={excerpt} lines={descriptionLines} />
+            ) : (
+              <FarZoomText text={description ?? ''} />
+            )}
           </p>
         </>
       )}

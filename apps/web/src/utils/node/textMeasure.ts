@@ -56,6 +56,16 @@ function getProbeCtx(): CanvasRenderingContext2D | null {
   return probeCtx;
 }
 
+export function measureSingleLine(
+  text: string,
+  font: string,
+): number | undefined {
+  const ctx = getProbeCtx();
+  if (!ctx) return undefined;
+  ctx.font = font;
+  return ctx.measureText(text).width;
+}
+
 /**
  * Memoised per family stack.
  *

@@ -68,6 +68,10 @@ export function frameVisualMetricsForSize(width: number, height: number) {
 
 export type FrameVisualMetrics = ReturnType<typeof frameVisualMetricsForSize>;
 
+export function overviewRadius(radius: number, zoom: number) {
+  return Math.max(radius, 10 / zoom);
+}
+
 export function frameSurfaceStyle(accent: string | null): CSSProperties {
   const appearance = FRAME_DESIGN_CONFIG.appearance;
   const resolvedAccent = accent || appearance.defaultAccent;

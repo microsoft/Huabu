@@ -56,7 +56,10 @@ function applySelection(nodeIds: string[], edgeIds: string[]) {
 }
 
 /** Live changes never create history; commit records once, cancellation restores the snapshot. */
-export function createAreaSelectionSession(strokeLevel = false) {
+export function createAreaSelectionSession(
+  strokeLevel = false,
+  isCovered?: (id: string) => boolean,
+) {
   const initial = useCanvasStore.getState();
   const initialInk = useGesturePreviewStore.getState();
   const nodeIds = initial.nodes
@@ -79,7 +82,9 @@ export function createAreaSelectionSession(strokeLevel = false) {
       // Keep ancestors in the geometry resolver, even when their Sketch ink is selected separately.
       const hits = area ? nodesInSelection(state.nodes, area) : [];
       const eligible = new Set(candidates.map((node) => node.id));
-      const selected = hits.filter((id) => eligible.has(id));
+      const selected = hits.filter(
+        (id) => eligible.has(id) && !isCovered?.(id),
+      );
       const selectedSet = new Set(selected);
       applySelection(
         selected,
@@ -97,7 +102,7 @@ export function createAreaSelectionSession(strokeLevel = false) {
         preview.clearSketchStrokeHighlight();
         preview.setSketchStrokeSelection(
           area?.kind === 'polygon'
-            ? findSketchStrokesInPolygon(area.points)
+            ? findSketchStrokesInPolygon(area.points, isCovered)
             : {},
         );
         preview.setSketchSelectionPolygon(null);
@@ -123,8 +128,20 @@ export function createAreaSelectionSession(strokeLevel = false) {
     },
     cancel() {
       if (!changed || !sameCanvas()) return;
-      applySelection(nodeIds, edgeIds);
+      applySelection(
+        nodeIds.filter((id) => !isCovered?.(id)),
+        edgeIds,
+      );
       if (strokeLevel) {
+        if (
+          nodeIds.some((id) => isCovered?.(id)) ||
+          Object.keys(initialInk.sketchStrokeSelection).some((id) =>
+            isCovered?.(id),
+          )
+        ) {
+          useGesturePreviewStore.getState().clearSketchStrokeSelection();
+          return;
+        }
         useGesturePreviewStore.setState({
           sketchStrokeSelection: initialInk.sketchStrokeSelection,
           sketchSelectionPolygon: initialInk.sketchSelectionPolygon,

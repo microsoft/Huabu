@@ -2,27 +2,37 @@
 // Licensed under the MIT license.
 
 import { useStore } from '@xyflow/react';
-import { memo, useRef } from 'react';
+import { memo } from 'react';
 
 import { NODE_TYPE_LABEL } from '@/config/nodeIcons';
 import { resolveFarLabelLayout } from '@/config/semanticZoom';
 
+import { notePreviewDesign } from './design/farZoomDesign';
 import { NODE_BORDER_WIDTH } from './design/nodeBoundary';
 import { FarZoomLabel } from './semanticZoom/FarZoomLabel';
+import { useZoomFade } from './semanticZoom/useZoomFade';
 
 import type { CanvasNodeType, NodeData } from './types';
+import type { MarkdownExcerptRow } from '@huabu/shared/canvas-engine';
+
+export interface SemanticLabel {
+  title: string;
+  description?: string;
+  excerpt?: readonly MarkdownExcerptRow[];
+}
 
 interface SemanticPlaceholderProps {
   type: CanvasNodeType;
   data: NodeData;
   /** Whether minimal LOD is currently active. */
   active: boolean;
+  paintPreview?: boolean;
   /** Canvas-space width of the node. */
   width: number;
   /** Canvas-space height of the node. */
   height: number;
   zoom: number;
-  label?: { title: string; description?: string };
+  label?: SemanticLabel;
   borderRadius?: number;
 }
 
@@ -31,8 +41,14 @@ export const ViewportSemanticPlaceholder = memo(
   function ViewportSemanticPlaceholder(
     props: Omit<SemanticPlaceholderProps, 'zoom'>,
   ) {
-    const zoom = useStore((state) => (props.active ? state.transform[2] : 1));
-    return <SemanticPlaceholder {...props} zoom={zoom} />;
+    const retained = useZoomFade(
+      props.type === 'note' && props.active ? true : null,
+    );
+    const paintPreview = props.active || retained !== null;
+    const zoom = useStore((state) => (paintPreview ? state.transform[2] : 1));
+    return (
+      <SemanticPlaceholder {...props} paintPreview={paintPreview} zoom={zoom} />
+    );
   },
 );
 
@@ -41,6 +57,7 @@ export function SemanticPlaceholder({
   type,
   data,
   active,
+  paintPreview = active,
   width,
   height,
   zoom,
@@ -54,13 +71,12 @@ export function SemanticPlaceholder({
     NODE_TYPE_LABEL[type] ||
     type;
 
-  const previousRetained = useRef<boolean | undefined>(undefined);
+  const design = type === 'note' ? notePreviewDesign(zoom) : undefined;
   const layout = resolveFarLabelLayout(
     Math.max(0, width - NODE_BORDER_WIDTH * 2) * zoom,
     Math.max(0, height - NODE_BORDER_WIDTH * 2) * zoom,
-    previousRetained.current,
+    design,
   );
-  previousRetained.current = layout.labelRetained;
 
   return (
     <div
@@ -71,6 +87,8 @@ export function SemanticPlaceholder({
     >
       <FarZoomLabel
         title={rawLabel}
+        excerpt={label?.excerpt}
+        design={design}
         description={label?.description}
         width={layout.availableWidth}
         height={layout.availableHeight}
@@ -78,7 +96,7 @@ export function SemanticPlaceholder({
         verticalInset={layout.verticalInset}
         horizontalInset={layout.horizontalInset}
         zoom={zoom}
-        visible={active && layout.labelRetained}
+        visible={paintPreview && layout.labelRetained}
       />
     </div>
   );

@@ -51,6 +51,7 @@ vi.mock('@/hooks/useNodePresentation', () => ({
   useNodePresentation: () => ({ mode: mocks.mode, zoom: 1 }),
 }));
 vi.mock('./frame/FrameZoomContext', () => ({
+  useFrameRegionVisible: () => false,
   useFrameSuppressed: () => mocks.suppressed,
 }));
 vi.mock('react-i18next', () => ({
@@ -143,6 +144,19 @@ describe('NodeWrapper radius contract', () => {
     return { shell, content };
   }
 
+  it('keeps a minimal Note visible when focus enters a connection control', () => {
+    mocks.mode = 'minimal';
+    const { shell } = render({
+      type: 'note',
+      data: { type: 'note', content: '# Title' },
+    });
+    const port = document.createElement('button');
+    shell.append(port);
+    act(() => port.focus());
+    expect(document.activeElement).toBe(port);
+    expect(shell.dataset.lod).toBe('minimal');
+  });
+
   it.each(['question', 'text', 'spacePreview'] as const)(
     'asks for the stored box of a %s to be checked when it mounts',
     (type) => {
@@ -176,7 +190,7 @@ describe('NodeWrapper radius contract', () => {
           renderMark,
           fontSize: 42,
           forceCollapsed: suppressed,
-          suppressed: false,
+          suppressed,
         }),
         undefined,
       );

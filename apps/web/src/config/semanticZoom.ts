@@ -3,9 +3,11 @@
 
 import {
   FAR_ZOOM_DESIGN,
+  MIN_BODY_FONT,
   farLabelContentBox,
   type FarZoomDesign,
 } from '@/components/Nodes/design/farZoomDesign';
+import { NODE_TYPOGRAPHY } from '@/components/Nodes/design/nodeTypography';
 
 /**
  * Semantic Zoom configuration.
@@ -113,10 +115,15 @@ export interface SemanticZoomConfig {
   nodeLOD: Record<string, Partial<Record<ZoomLOD, LODRenderMode>>>;
 }
 
+export const NOTE_NATIVE_ZOOM = MIN_BODY_FONT / NODE_TYPOGRAPHY.noteBody.size;
+
 export const SEMANTIC_ZOOM_CONFIG: SemanticZoomConfig = {
   minimalZoom: { enter: 0.25, exit: 0.28 },
   // Video keeps its poster; this band gates playback, not text labels.
-  minimalZoomByType: { video: { enter: 0.2, exit: 0.24 } },
+  minimalZoomByType: {
+    note: { enter: NOTE_NATIVE_ZOOM, exit: NOTE_NATIVE_ZOOM },
+    video: { enter: 0.2, exit: 0.24 },
+  },
 
   nodeLOD: {
     // Only heavy node types — all others default to 'full' at every level.
@@ -140,7 +147,6 @@ export const SEMANTIC_ZOOM_CONFIG: SemanticZoomConfig = {
 export function resolveFarLabelLayout(
   screenWidth: number,
   screenHeight: number,
-  _previousRetained?: boolean,
   design: FarZoomDesign = FAR_ZOOM_DESIGN,
 ) {
   const { labelInset, labelLine, labelFont } = design;

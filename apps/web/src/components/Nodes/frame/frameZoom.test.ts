@@ -7,8 +7,11 @@ import { frameVisualMetricsForSize } from './frameDesign';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics';
 import {
   farFrameRegionPresentation,
+  frameRevealZoom,
+  frameSelectionChanges,
   frameRegionContentBox,
   FRAME_ZOOM_THRESHOLDS,
+  prepareFrameLayout,
   resolveFrameZoom,
 } from './frameZoom';
 
@@ -35,6 +38,398 @@ const AT_EXIT = FRAME_ZOOM_THRESHOLDS.exit;
 const RETAINED_ZOOM = AT_EXIT - 0.001;
 
 describe('Frame region takeover', () => {
+  it('stops at the exposed parent when an outer Frame is in its retention band', () => {
+    const nodes = [
+      node('outer', 'frame', 1000, 800),
+      node('inner', 'frame', 300, 300, 'outer'),
+      {
+        ...node('leaf', 'note', 400, 200, 'inner'),
+        domAttributes: { inert: true },
+      },
+    ];
+    const area = { width: 1600, height: 900 };
+    expect(frameRevealZoom(nodes, ['inner', 'leaf'], area)).toBeCloseTo(
+      130 / 400 / 0.85,
+    );
+    expect(frameRevealZoom(nodes, ['inner'], area)).toBe(0);
+  });
+
+  it('includes empty root Frames in outside heading collision checks', () => {
+    const empty = node('empty', 'frame', 500, 300);
+    const obstacle = {
+      ...node('note', 'note', 500, 100),
+      position: { x: 20, y: -40 },
+    };
+    const state = resolveFrameZoom([empty, obstacle], 0.2, undefined, {
+      width: 1600,
+      height: 900,
+    });
+    expect(state.stages.get('empty')).toBe('expanded');
+    expect(state.headingObstacles.get('empty')).toEqual([
+      { left: 0, right: 500 },
+    ]);
+  });
+
+  it('selects the visible owner once for covered nodes and retained strokes', () => {
+    const nodes = [
+      node('root', 'frame', 900, 700),
+      node('inner', 'frame', 400, 320, 'root'),
+      { ...node('note', 'note', 200, 180, 'inner'), selected: true },
+      node('ink', 'sketch', 200, 180, 'inner'),
+      { ...node('outside', 'note', 200, 180), selected: true },
+    ];
+    const state = resolveFrameZoom(nodes, 0.1, undefined, {
+      width: 1600,
+      height: 900,
+    });
+    expect(frameSelectionChanges(nodes, ['ink'], state)).toEqual({
+      changes: [
+        { type: 'select', id: 'note', selected: false },
+        { type: 'select', id: 'root', selected: true },
+      ],
+      clearLasso: true,
+    });
+    expect(
+      frameSelectionChanges(
+        nodes.filter((n) => !n.selected),
+        ['ink'],
+        state,
+      ),
+    ).toEqual({
+      changes: [{ type: 'select', id: 'root', selected: true }],
+      clearLasso: true,
+    });
+  });
+
+  it('exposes neighboring branches together', () => {
+    const nodes = [
+      node('a', 'frame', 920, 400),
+      node('first', 'note', 430, 320, 'a'),
+      { ...node('b', 'frame', 920, 400), position: { x: 960, y: 64 } },
+      node('second', 'note', 430, 320, 'b'),
+    ];
+    const viewport = { width: 1631, height: 867 };
+    const first = resolveFrameZoom(nodes, 0.55, undefined, viewport);
+    expect(first.suppressed.size).toBe(0);
+    expect(first.stages.get('a')).toBe('expanded');
+    expect(first.stages.get('b')).toBe('expanded');
+  });
+
+  it('reuses the child size budget across camera changes and refreshes it on resize', () => {
+    const nodes = [
+      node('topic', 'frame', 1200, 600),
+      node('note', 'note', 430, 320, 'topic'),
+    ];
+    const area = { width: 2000, height: 1200 };
+    const layout = prepareFrameLayout(nodes);
+    const far = resolveFrameZoom(nodes, 0.32, undefined, area, layout);
+    expect(far.visible.has('topic')).toBe(true);
+    const near = resolveFrameZoom(nodes, 0.36, far, area, layout);
+    expect(near.suppressed.has('note')).toBe(false);
+    const resized = [
+      nodes[0],
+      { ...nodes[1], measured: { width: 240, height: 320 } },
+    ];
+    expect(
+      resolveFrameZoom(resized, 0.52, near, area).visible.has('topic'),
+    ).toBe(true);
+  });
+
+  it('keeps readable grandchildren collected until their parent becomes the reading layer', () => {
+    const nodes = [
+      node('research', 'frame', 2600, 1000),
+      node('orca', 'frame', 1900, 900, 'research'),
+      node('communication', 'frame', 924, 404, 'orca'),
+      node('inbox', 'note', 430, 320, 'communication'),
+    ];
+    const area = { width: 1440, height: 900 };
+    const research = resolveFrameZoom(nodes, 0.13, undefined, area);
+    expect(research.regionByNode.get('inbox')).toBe('orca');
+    expect(research.stages.get('orca')).toBe('overview');
+    const orca = resolveFrameZoom(nodes, 0.28, research, area);
+    expect(orca.stages.get('research')).toBe('expanded');
+    expect(orca.regionByNode.get('inbox')).toBe('communication');
+    expect(orca.stages.get('communication')).toBe('overview');
+    const communication = resolveFrameZoom(nodes, 1.4, orca, area);
+    expect(communication.suppressed.has('inbox')).toBe(false);
+    expect(resolveFrameZoom(nodes, 0.13, communication, area).visible).toEqual(
+      research.visible,
+    );
+  });
+
+  it('reveals four modules together and uses spare height for wrapped summaries', () => {
+    const nodes = [
+      node('research', 'frame', 2612, 976),
+      node('orca', 'frame', 1912, 892, 'research'),
+      ...Array.from({ length: 4 }, (_, i) => [
+        node(`module-${i}`, 'frame', 924, 404, 'orca'),
+        node(`note-${i}`, 'note', 430, 320, `module-${i}`),
+      ]).flat(),
+      node('inbox', 'frame', 430, 320, 'module-2'),
+      node('report', 'note', 183, 230, 'inbox'),
+      node('other', 'frame', 1228, 314),
+      node('other-note', 'note', 380, 230, 'other'),
+    ];
+    const state = resolveFrameZoom(nodes, 0.28, undefined, {
+      width: 1628,
+      height: 800,
+    });
+    expect(state.stages.get('orca')).toBe('expanded');
+    expect(state.stages.get('research')).toBe('expanded');
+    const modules = ['module-0', 'module-1', 'module-2', 'module-3'];
+    expect(state.stages.get('other')).toBe('overview');
+    const closer = resolveFrameZoom(nodes, 0.52, state, {
+      width: 1639,
+      height: 800,
+    });
+    const preview = resolveFrameZoom(nodes, 0.83, closer, {
+      width: 1631,
+      height: 867,
+    });
+    const expanded = resolveFrameZoom(nodes, 1.45, preview, {
+      width: 1639,
+      height: 800,
+    });
+    for (const id of modules) {
+      expect(state.visible.has(id)).toBe(true);
+      expect(closer.stages.get(id)).toBe('expanded');
+      expect(preview.stages.get(id)).toBe('expanded');
+      expect(expanded.stages.get(id)).toBe('expanded');
+    }
+    expect(closer.suppressed.has('note-1')).toBe(false);
+    expect(closer.regionByNode.get('report')).toBe('inbox');
+    expect(preview.suppressed.has('note-1')).toBe(false);
+    expect(preview.regionByNode.get('report')).toBe('inbox');
+    expect(expanded.suppressed.has('note-1')).toBe(false);
+    expect(state.regionByNode.get('note-0')).toBe('module-0');
+    expect(state.stages.get('module-0')).toBe('overview');
+  });
+
+  it('keeps a visible directory when zooming into a larger sibling', () => {
+    const nodes = [
+      node('topic', 'frame', 2800, 1200),
+      node('large', 'frame', 1500, 1000, 'topic'),
+      node('large-note', 'note', 700, 600, 'large'),
+      {
+        ...node('small', 'frame', 790, 900, 'topic'),
+        position: { x: 1600, y: 64 },
+      },
+      node('small-note', 'note', 320, 300, 'small'),
+    ];
+    const area = { width: 1200, height: 800 };
+    const before = resolveFrameZoom(nodes, 0.25, undefined, area);
+    expect(before.visible.has('small')).toBe(true);
+    expect(before.stages.get('small')).toBe('overview');
+    const after = resolveFrameZoom(nodes, 0.3, before, area);
+    expect(after.stages.get('large')).toBe('expanded');
+    expect(after.visible.has('small')).toBe(true);
+    expect(after.regionByNode.get('small-note')).toBe('small');
+    expect(after.stages.get('small')).toBe('overview');
+  });
+
+  it('stops at each overview and resolves unequal siblings locally in either direction', () => {
+    const nodes = [
+      node('tiny-note', 'note', 120, 80, 'small'),
+      node('large-note', 'note', 400, 240, 'large'),
+      node('large', 'frame', 900, 500, 'root'),
+      node('small', 'frame', 450, 300, 'root'),
+      node('root', 'frame', 1500, 800),
+    ];
+    const area = { width: 1600, height: 900 };
+    const far = resolveFrameZoom(nodes, 0.1, undefined, area);
+    expect([...far.stages]).toEqual([['root', 'overview']]);
+    expect(far.regionByNode.get('tiny-note')).toBe('root');
+    const mid = resolveFrameZoom(nodes, 0.55, far, area);
+    expect(mid.stages.get('large')).toBe('expanded');
+    expect(mid.stages.get('small')).toBe('overview');
+    expect(mid.regionByNode.get('tiny-note')).toBe('small');
+    expect(mid.suppressed.has('large-note')).toBe(false);
+    const near = resolveFrameZoom(nodes, 1.8, mid, area);
+    expect(near.visible.size).toBe(0);
+    expect(resolveFrameZoom(nodes, 0.55, near, area).visible).toEqual(
+      mid.visible,
+    );
+    expect(resolveFrameZoom(nodes, 0.1, near, area).stages).toEqual(far.stages);
+  });
+
+  it('advances the two open levels independently of neighbouring topics', () => {
+    const nodes = [
+      node('research', 'frame', 2600, 1000),
+      node('orca', 'frame', 1900, 900, 'research'),
+      node('communication', 'frame', 924, 404, 'orca'),
+      node('inbox', 'frame', 430, 320, 'communication'),
+      node('report', 'note', 183, 236, 'inbox'),
+      { ...node('other', 'frame', 1000, 400), position: { x: 2800, y: 0 } },
+      node('other-note', 'note', 380, 230, 'other'),
+    ];
+    const area = { width: 1440, height: 900 };
+    const modules = resolveFrameZoom(nodes, 0.3, undefined, area);
+    expect(modules.stages.get('research')).toBe('expanded');
+    expect(modules.stages.get('orca')).toBe('expanded');
+    expect(modules.visible.has('communication')).toBe(true);
+    expect(modules.regionByNode.get('report')).toBe('communication');
+    expect(modules.regionByNode.get('other-note')).toBe('other');
+    const inbox = resolveFrameZoom(nodes, 1.2, modules, area);
+    expect(inbox.stages.get('communication')).toBe('expanded');
+    expect(inbox.stages.get('inbox')).toBe('expanded');
+    expect(inbox.suppressed.has('report')).toBe(false);
+    expect(resolveFrameZoom(nodes, 0.28, inbox, area).stages).toEqual(
+      modules.stages,
+    );
+  });
+
+  it('keeps small Notes readable when a large sibling Frame opens', () => {
+    const nodes = [
+      node('research', 'frame', 2600, 1000),
+      node('orca', 'frame', 1900, 900, 'research'),
+      node('module', 'frame', 924, 404, 'orca'),
+      node('comparison', 'note', 540, 360, 'research'),
+      node('idea', 'note', 420, 310, 'research'),
+    ];
+    const area = { width: 1440, height: 900 };
+    const far = resolveFrameZoom(nodes, 0.23, undefined, area);
+    expect(far.stages.get('research')).toBe('expanded');
+    expect(far.suppressed.has('comparison')).toBe(false);
+    expect(far.suppressed.has('idea')).toBe(false);
+    const mid = resolveFrameZoom(nodes, 0.4, far, area);
+    expect(mid.suppressed.has('comparison')).toBe(false);
+    expect(mid.suppressed.has('idea')).toBe(false);
+  });
+
+  it('only collects obstacles while the expanded root heading is outside', () => {
+    const area = { width: 1400, height: 900 };
+    const frame = node('topic', 'frame', 1000, 400);
+    const child = node('child', 'note', 600, 420, 'topic');
+    const neighbour = {
+      ...node('loose', 'note', 500, 220),
+      position: { x: 100, y: -178 },
+    };
+    const free = {
+      ...node('other', 'frame', 1000, 400),
+      position: { x: 1200, y: 64 },
+    };
+    const nodes = [
+      frame,
+      child,
+      neighbour,
+      free,
+      node('second', 'note', 600, 420, 'other'),
+    ];
+    const before = JSON.stringify(nodes);
+    const map = resolveFrameZoom(nodes, 0.34, undefined, area);
+    expect(map.visible.size).toBe(0);
+    expect(map.suppressed.has('child')).toBe(false);
+    expect(map.suppressed.has('second')).toBe(false);
+    expect(map.headingObstacles.get('topic')).toEqual([
+      { left: 80, right: 580 },
+    ]);
+    expect(map.headingObstacles.has('other')).toBe(false);
+    const focused = resolveFrameZoom(nodes, 0.34, map, {
+      width: 400,
+      height: 900,
+    });
+    expect(focused.suppressed.has('child')).toBe(false);
+    expect(focused.headingObstacles.get('topic')).toBe(
+      map.headingObstacles.get('topic'),
+    );
+    expect(resolveFrameZoom(nodes, 0.42, map, area).headingObstacles.size).toBe(
+      0,
+    );
+    expect(
+      resolveFrameZoom(
+        nodes.map((n) => (n === neighbour ? { ...n, hidden: true } : n)),
+        0.34,
+        map,
+        area,
+      ).headingObstacles.size,
+    ).toBe(0);
+    expect(JSON.stringify(nodes)).toBe(before);
+  });
+
+  it('shows the parent, then module names, then cards as each level becomes readable', () => {
+    const nodes = [
+      node('Harness', 'frame', 1800, 1200),
+      node('Context', 'frame', 640, 500, 'Harness'),
+      node('Compaction', 'note', 400, 300, 'Context'),
+      node('Tools', 'frame', 640, 500, 'Harness'),
+      node('Search', 'note', 400, 300, 'Tools'),
+      node('Other', 'frame', 1200, 800),
+      node('Wide', 'note', 900, 600, 'Other'),
+    ];
+    const area = { width: 1400, height: 900 };
+    const far = resolveFrameZoom(nodes, 0.13, undefined, area);
+    expect(far.regionByNode.get('Compaction')).toBe('Harness');
+    const middle = resolveFrameZoom(nodes, 0.32, far, area);
+    expect([...middle.visible]).toEqual(['Context', 'Tools']);
+    expect(middle.suppressed.has('Wide')).toBe(false);
+    expect(middle.regionByNode.get('Compaction')).toBe('Context');
+    expect(middle.stages.get('Context')).toBe('overview');
+    const summary = resolveFrameZoom(nodes, 0.42, middle, area);
+    expect(summary.stages.get('Context')).toBe('expanded');
+    expect(summary.suppressed.has('Compaction')).toBe(false);
+    const near = resolveFrameZoom(nodes, 0.55, summary, area);
+    expect(near.suppressed.size).toBe(0);
+    expect(resolveFrameZoom(nodes, 0.32, near, area).visible).toEqual(
+      middle.visible,
+    );
+  });
+
+  it('opens when a majority fits one title row without space for a description', () => {
+    const nodes = [
+      node('topic', 'frame', 1600, 500),
+      node('wide', 'note', 600, 200, 'topic'),
+      node('short', 'note', 400, 120, 'topic'),
+      node('narrow', 'note', 200, 200, 'topic'),
+    ];
+    const area = { width: 2400, height: 1200 };
+    const far = resolveFrameZoom(nodes, 0.36, undefined, area);
+    expect(far.visible.has('topic')).toBe(true);
+    const open = resolveFrameZoom(nodes, 0.4, far, area);
+    expect(open.suppressed.size).toBe(0);
+    expect(resolveFrameZoom(nodes, 0.36, open, area).visible.size).toBe(0);
+    expect(resolveFrameZoom(nodes, 0.31, open, area).visible.has('topic')).toBe(
+      true,
+    );
+  });
+
+  it('moves uneven siblings together and retains each level across small reversals', () => {
+    const nodes = [
+      node('topic', 'frame', 2200, 800),
+      node('small', 'note', 300, 300, 'topic'),
+      node('typical', 'note', 400, 300, 'topic'),
+      node('large', 'note', 800, 300, 'topic'),
+    ];
+    const area = { width: 3000, height: 1500 };
+    let state = resolveFrameZoom(nodes, 0.24, undefined, area);
+    expect(state.visible.has('topic')).toBe(true);
+    for (const zoom of [0.52, 0.43, 1.2, 1.1, 0.8, 0.55]) {
+      state = resolveFrameZoom(nodes, zoom, state, area);
+      expect(state.stages.get('topic')).toBe('expanded');
+      for (const child of nodes.slice(1)) {
+        expect(state.suppressed.has(child.id)).toBe(false);
+      }
+    }
+  });
+
+  it('reveals fitted large Frames below 10% without exposing smaller sibling regions', () => {
+    const nodes = [
+      node('large', 'frame', 10000, 5000),
+      node('child', 'note', 400, 300, 'large'),
+      node('small', 'frame', 1500, 900),
+      node('other', 'note', 400, 300, 'small'),
+    ];
+    const area = { width: 1000, height: 700 };
+    const far = resolveFrameZoom(nodes, 0.06, undefined, area);
+    expect(far.suppressed.has('child')).toBe(true);
+    const fit = resolveFrameZoom(nodes, 0.09, far, area);
+    expect([...fit.suppressed]).toEqual(['other']);
+    const retained = resolveFrameZoom(nodes, 0.075, fit, area);
+    expect(retained.suppressed.has('child')).toBe(false);
+    expect(
+      resolveFrameZoom(nodes, 0.065, retained, area).suppressed.has('child'),
+    ).toBe(true);
+  });
+
   it('uses the configured 10% entry and 12% exit band', () => {
     expect(FRAME_ZOOM_THRESHOLDS).toMatchObject({
       enter: 0.1,

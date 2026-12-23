@@ -93,6 +93,7 @@
     "all": "全部 {{count}} 个对话"
   },
   "unseenChanges": {
+    "openFrame": "{{count}} 个节点有未读变更 · 点击放大分组",
     "create": "{{conversation}} · 新建",
     "update": "{{conversation}} · 改过",
     "open": "点击查看对话",

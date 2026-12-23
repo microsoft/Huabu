@@ -22,6 +22,7 @@ async function mountFrames(
   page: Page,
   {
     nested = false,
+    headingObstacle = false,
     narrow = false,
     narrowHeight = 728,
     narrowChildCount = 1,
@@ -52,6 +53,7 @@ async function mountFrames(
   await page.evaluate(
     async ({
       nested,
+      headingObstacle,
       narrow,
       narrowHeight,
       narrowChildCount,
@@ -94,7 +96,16 @@ async function mountFrames(
       const { TextNode } = await import(textPath);
       const { QuestionNode } = await import(questionPath);
       const { LabelledEdge } = await import(edgePath);
-      const { FrameZoomProvider, FrameZoomController } = await import(zoomPath);
+      const {
+        FrameZoomContext,
+        createFrameZoomStore,
+        useFrameHitTargets,
+        FrameZoomController,
+      } = await import(zoomPath);
+      const frameZoom = createFrameZoomStore();
+      const marksPath =
+        '/src/components/Panels/Canvas/attention/UnseenNodeMarks.tsx';
+      const { UnseenNodeMarks } = await import(marksPath);
       const flowPath = performance
         .getEntriesByType('resource')
         .map((entry) => entry.name)
@@ -122,7 +133,10 @@ async function mountFrames(
           layoutMode: 'free',
           style: { accent },
           ...(type === 'note'
-            ? { content: `# ${id}\n\nExisting body text.`, heightMode: 'fixed' }
+            ? {
+                content: `# ${id}\n\nExisting body text.\n\n- **Resume** with \`attach\``,
+                heightMode: 'fixed',
+              }
             : {}),
           ...(type === 'office'
             ? { format: 'docx', src: '', summary: 'Existing summary' }
@@ -153,7 +167,15 @@ async function mountFrames(
               },
             ]
           : [
-              makeNode('outer', 'frame', 1400, 700, 0, 0),
+              // Keep the Question's own text threshold within the open Frame range.
+              makeNode(
+                'outer',
+                'frame',
+                question ? (conversation ? 5600 : 4800) : 1400,
+                700,
+                0,
+                0,
+              ),
               makeNode(
                 'note',
                 'note',
@@ -166,6 +188,9 @@ async function mountFrames(
               makeNode('office', 'office', 200, 200, 600, 300, 'outer'),
               makeNode('empty', 'frame', 400, 300, 1500, 0),
             ];
+      if (headingObstacle) {
+        nodes.push(makeNode('obstacle', 'frame', 440, 100, 300, -120));
+      }
       if (narrow) {
         for (let index = 1; index < narrowChildCount; index++) {
           nodes.push(
@@ -174,7 +199,7 @@ async function mountFrames(
         }
       }
       if (structure) {
-        nodes.push(makeNode('text', 'text', 300, 100, 450, 64, 'outer'));
+        nodes.push(makeNode('text', 'text', 400, 320, 450, 64, 'outer'));
         nodes.push(makeNode('other', 'frame', 1000, 700, 2000, 0));
         nodes.push(makeNode('other-note', 'note', 400, 320, 20, 64, 'other'));
       }
@@ -246,13 +271,14 @@ async function mountFrames(
       document.body.append(host);
       function Fixture() {
         const liveNodes = store((state) => state.nodes);
+        const targets = useFrameHitTargets(liveNodes, frameZoom);
         return h(
-          FrameZoomProvider,
-          null,
+          FrameZoomContext.Provider,
+          { value: frameZoom },
           h(
             ReactFlow,
             {
-              nodes: liveNodes,
+              nodes: targets,
               edges,
               nodeTypes: {
                 frame: FrameNode,
@@ -284,6 +310,7 @@ async function mountFrames(
               },
             },
             h(FrameZoomController),
+            h(UnseenNodeMarks),
           ),
         );
       }
@@ -291,6 +318,7 @@ async function mountFrames(
     },
     {
       nested,
+      headingObstacle,
       narrow,
       narrowHeight,
       narrowChildCount,
@@ -307,7 +335,7 @@ async function mountFrames(
   );
   await expect(
     page.locator('#frame-zoom-fixture [data-frame-header]').first(),
-  ).toBeVisible();
+  ).toBeAttached();
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -337,9 +365,301 @@ async function zoomTo(page: Page, zoom: number) {
   }, zoom);
 }
 
-test('neutral Frame count uses the existing opaque hover surface in both themes', async ({
+test('a link opens only the required ancestor levels and a second reveal keeps zoom', async ({
   page,
 }) => {
+  await mountFrames(page, { nested: true, initialZoom: 0.08 });
+  const leaf = page.locator(
+    '#frame-zoom-fixture .react-flow__node[data-id="leaf"]',
+  );
+  await expect(leaf).toHaveAttribute('inert', '');
+  const reveal = () =>
+    page.evaluate(async () => {
+      const path = '/src/utils/canvasViewport.ts';
+      const { revealNodesOnCanvas } = await import(path);
+      const host = document.getElementById('frame-zoom-fixture');
+      if (!host) throw new Error('Missing canvas');
+      revealNodesOnCanvas(window.frameZoomFixture.rf, host, ['leaf'], 100);
+    });
+  await reveal();
+  await expect(leaf).not.toHaveAttribute('inert', '');
+  await expect(leaf).toBeInViewport();
+  const zoom = () => page.evaluate(() => window.frameZoomFixture.rf.getZoom());
+  await expect.poll(zoom).toBeCloseTo(130 / 200 / 0.85, 4);
+  await zoomTo(page, 1.2);
+  await reveal();
+  await expect(leaf).toBeInViewport();
+  expect(await zoom()).toBeCloseTo(1.2);
+});
+
+test('expanded frame headings scale above the readability floor', async ({
+  page,
+}) => {
+  await mountFrames(page, { nested: true });
+  for (const zoom of [0.5, 0.75, 1]) {
+    await zoomTo(page, zoom);
+    const input = shell(page, 'outer').locator('[data-frame-header] input');
+    await expect(input).toBeVisible();
+    await expect(input).toHaveCSS('font-size', `${Math.max(14 / zoom, 24)}px`);
+  }
+});
+
+test('zoom fades reverse in place and settle after the last input', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { narrow: true, initialZoom: 0.5 });
+  const note = shell(page, 'note');
+  const preview = note.locator('.semantic-lod-placeholder');
+  const body = note.locator('.semantic-lod-content');
+  const overview = region(page, 'outer');
+  await expect(preview).toHaveCSS('opacity', '1');
+  const during = await preview.evaluate(async (el) => {
+    const rf = window.frameZoomFixture.rf;
+    await rf.setViewport({ x: 60, y: 60, zoom: 0.75 });
+    for (let i = 0; i < 12; i++) {
+      await new Promise(requestAnimationFrame);
+      const opacity = Number(getComputedStyle(el).opacity);
+      if (opacity > 0 && opacity < 1) {
+        const label = el.querySelector('[data-study-label]');
+        const painted = label && getComputedStyle(label).opacity;
+        await rf.setViewport({ x: 60, y: 60, zoom: 0.5 });
+        return painted;
+      }
+    }
+    return null;
+  });
+  expect(during).toBe('1');
+  await expect(preview).toHaveCSS('opacity', '1');
+  await expect(body).toHaveCSS('visibility', 'hidden');
+  await zoomTo(page, 0.2);
+  await expect(overview).toHaveCSS('opacity', '1');
+  await expect(preview).toHaveCSS('visibility', 'hidden');
+  await zoomTo(page, 0.8);
+  await expect(overview).toHaveCount(0);
+  await expect(body).toHaveCSS('opacity', '1');
+  await expect(preview).toHaveCSS('visibility', 'hidden');
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
+});
+
+test('reduced motion removes the outgoing overview immediately', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mountFrames(page, { narrow: true, initialZoom: 0.2 });
+  await expect(region(page, 'outer')).toBeVisible();
+  await zoomTo(page, 0.8);
+  const body = shell(page, 'note').locator('.semantic-lod-content');
+  await expect(body).toHaveCSS('transition-duration', '0s');
+  await expect(body).toHaveCSS('opacity', '1');
+  expect(await region(page, 'outer').count()).toBe(0);
+});
+
+test('grouped and standalone Notes keep the same illustrated preview', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { narrow: true });
+  await page.route(
+    '**/api/canvas/e2e-frame-zoom-memory/artifact/map.svg',
+    (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="teal"/></svg>',
+      }),
+  );
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: store } = (await import(path)) as typeof StoreModule;
+    const nodes = store.getState().nodes.map((node) =>
+      node.id === 'note'
+        ? {
+            ...node,
+            data: {
+              ...node.data,
+              content:
+                '# Map\n\n[![Route diagram](map.svg)](https://example.com)\n\nDetails',
+            },
+          }
+        : node,
+    );
+    const note = nodes.find((node) => node.id === 'note');
+    if (!note) throw new Error('Missing grouped Note');
+    store.setState({
+      nodes: [
+        ...nodes,
+        {
+          ...note,
+          id: 'loose',
+          parentId: undefined,
+          position: { x: 500, y: 64 },
+        },
+      ],
+    });
+  });
+  for (const zoom of [0.5, 0.64, 0.55]) {
+    await zoomTo(page, zoom);
+    for (const id of ['note', 'loose']) {
+      const preview = shell(page, id).locator('.semantic-lod-placeholder');
+      await expect(preview.locator('[data-study-title]')).toHaveCSS(
+        'font-size',
+        `${Math.max(14, 24 * zoom)}px`,
+      );
+      await expect(preview.locator('[data-study-description]')).toHaveCSS(
+        'font-size',
+        '12px',
+      );
+      const image = preview.locator('img');
+      await expect(image).toHaveAccessibleName('Route diagram');
+      await expect(image).toBeInViewport();
+      await expect
+        .poll(() =>
+          image.evaluate((el) => (el as HTMLImageElement).naturalWidth),
+        )
+        .toBe(240);
+      const picture = await image.boundingBox();
+      const body = await preview
+        .locator('[data-note-excerpt-row]')
+        .boundingBox();
+      if (!picture || !body) throw new Error('Missing preview geometry');
+      expect(body.y).toBeGreaterThanOrEqual(picture.y + picture.height - 1);
+    }
+  }
+  await page.route('**/artifact/tall.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="480"><rect width="120" height="480" fill="teal"/></svg>',
+    }),
+  );
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: store } = (await import(path)) as typeof StoreModule;
+    store.setState({
+      nodes: store.getState().nodes.map((node) =>
+        node.id === 'note'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                content: '# Map\n\nIntro\n\n![Tall][pic]\n\n> [pic]: tall.svg',
+              },
+            }
+          : node,
+      ),
+    });
+  });
+  const excerpt = shell(page, 'note').locator('[data-study-description]');
+  const tall = excerpt.getByRole('img', { name: 'Tall' });
+  await expect
+    .poll(() => tall.evaluate((el) => (el as HTMLImageElement).naturalHeight))
+    .toBe(480);
+  const imageBox = await tall.boundingBox();
+  const clip = await excerpt.boundingBox();
+  if (!imageBox || !clip) throw new Error('Missing tall image');
+  expect(imageBox.width).toBeCloseTo(clip.width, 0);
+  expect(imageBox.height).toBeCloseTo(imageBox.width * 4, 0);
+  expect(imageBox.height).toBeGreaterThan(clip.height);
+  await expect(excerpt).toHaveCSS('overflow', 'hidden');
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
+});
+
+test('opening another branch does not shrink the GenUI title', async ({
+  page,
+}) => {
+  await mountFrames(page, {
+    structure: true,
+    regionTitle: 'GenUI',
+    contentSize: { width: 100, height: 100 },
+  });
+  const title = region(page, 'outer').locator('[data-frame-region-title]');
+  await expect(region(page, 'other')).toBeVisible();
+  await expect(title).toHaveCSS('font-size', '14px');
+  await zoomTo(page, 0.52);
+  await expect(region(page, 'other')).toHaveCount(0);
+  await expect(title).toHaveCSS('font-size', '14px');
+});
+
+test('short directories center as one block while entries stay left aligned', async ({
+  page,
+}) => {
+  await mountFrames(page, { regionTitle: 'GenUI' });
+  const owner = region(page, 'outer');
+  const title = owner.locator('[data-frame-region-title]');
+  const summary = owner.locator('[data-frame-region-summary]');
+  await expect(summary).toBeVisible();
+  const [frame, block, heading, entries] = await Promise.all([
+    owner.boundingBox(),
+    title.locator('..').boundingBox(),
+    title.boundingBox(),
+    summary.boundingBox(),
+  ]);
+  if (!frame || !block || !heading || !entries)
+    throw new Error('Missing directory');
+  expect(block.width).toBeLessThan(frame.width / 2);
+  expect(block.x + block.width / 2).toBeCloseTo(frame.x + frame.width / 2, 0);
+  expect(block.y + block.height / 2).toBeCloseTo(frame.y + frame.height / 2, 0);
+  expect(heading.x).toBeCloseTo(entries.x, 0);
+});
+
+test('a partial obstacle leaves the GenUI heading visible through the move inside', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, {
+    nested: true,
+    regionTitle: 'GenUI',
+    headingObstacle: true,
+  });
+  const input = shell(page, 'outer').locator('[data-frame-header] input');
+  for (const zoom of [0.3, 0.34, 0.42]) {
+    await zoomTo(page, zoom);
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue('GenUI');
+    const heading = await input.boundingBox();
+    const obstacle = await shell(page, 'obstacle').boundingBox();
+    if (!heading || !obstacle) throw new Error('Missing heading geometry');
+    expect(heading.x + heading.width).toBeLessThan(obstacle.x);
+  }
+  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
+    audit.snapshot,
+  );
+});
+
+test('a single-row overview drops the count before clipping a long title', async ({
+  page,
+}) => {
+  await mountFrames(page, {
+    narrow: true,
+    narrowHeight: 90,
+    initialZoom: 0.3,
+    regionTitle: 'A very long title which cannot fit in one row',
+  });
+  const owner = region(page, 'outer');
+  await expect(owner.locator('[data-frame-region-title]')).toBeVisible();
+  await expect(owner.locator('[data-frame-region-count]')).toHaveCount(0);
+});
+
+test('an empty nested Frame uses its interior when the header band is too small', async ({
+  page,
+}) => {
+  await mountFrames(page, { nested: true, initialZoom: 0.25 });
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: store } = (await import(path)) as typeof StoreModule;
+    store.setState({
+      nodes: store.getState().nodes.filter((n) => n.id !== 'leaf'),
+    });
+  });
+  const inner = shell(page, 'inner');
+  const input = inner.locator('[data-frame-header] input');
+  await expect(input).toBeVisible();
+  const box = await inner.boundingBox();
+  const title = await input.boundingBox();
+  if (!box || !title) throw new Error('Missing nested heading');
+  expect(title.y).toBeGreaterThanOrEqual(box.y);
+  expect(title.y + title.height).toBeLessThanOrEqual(box.y + box.height);
+});
+
+test('neutral Frame count uses muted text in both themes', async ({ page }) => {
   const audit = await mountFrames(page, {
     accent: 'white',
     regionTitle: 'Project notes',
@@ -382,72 +702,107 @@ test('neutral Frame count uses the existing opaque hover surface in both themes'
   expect(audit.errors).toEqual([]);
 });
 
-for (const contentSize of [
-  { width: 100, height: 80 },
-  { width: 1000, height: 600 },
-]) {
-  test(`Frame takeover uses scale for ${contentSize.width}px content and preserves the node-title stage`, async ({
+for (const [regionTitle, narrowChildCount] of [
+  ['Agent', 1],
+  ['终端基础设施', 12],
+  ['Long title that wraps across multiple rows', 120],
+] as const) {
+  test(`overview keeps ${narrowChildCount} beside the title and clips within the Frame`, async ({
     page,
   }) => {
-    const audit = await mountFrames(page, { contentSize });
-    await zoomTo(page, 0.19);
-    await expect(region(page, 'outer')).toHaveCount(0);
-    await expect(shell(page, 'office').locator('[data-study-label]')).toHaveCSS(
-      'opacity',
-      '1',
+    await mountFrames(page, { narrow: true, narrowChildCount, regionTitle });
+    await zoomTo(page, 0.32);
+    const label = region(page, 'outer').locator('[data-frame-region-label]');
+    await expect(label.locator('[data-frame-region-title]')).toHaveText(
+      regionTitle,
     );
-    await zoomTo(page, 0.12);
-    await expect(region(page, 'outer')).toHaveCount(0);
-    await zoomTo(page, 0.1);
-    await expect(region(page, 'outer')).toHaveCount(0);
-    await zoomTo(page, 0.099);
-    await expect(region(page, 'outer')).toBeVisible();
-    await expect(shell(page, 'note')).toHaveCSS('opacity', '1');
-    await zoomTo(page, 0.119);
-    await expect(region(page, 'outer')).toBeVisible();
-    await zoomTo(page, 0.12);
-    await expect(region(page, 'outer')).toHaveCount(0);
-    await expect(shell(page, 'office').locator('[data-study-label]')).toHaveCSS(
-      'opacity',
-      '1',
+    await expect(label.locator('[data-frame-region-count]')).toHaveText(
+      String(narrowChildCount),
     );
+    const badge = label.locator('[data-frame-region-count]');
+    await expect(badge).toBeInViewport({ ratio: 1 });
     expect(
-      await page.evaluate(() => window.frameZoomFixture.snapshot()),
-    ).toEqual(audit.snapshot);
-    expect(audit.writes).toEqual([]);
-    expect(audit.errors).toEqual([]);
+      await badge.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const block = el.parentElement?.getBoundingClientRect();
+        return (
+          !!block &&
+          box.top >= block.top &&
+          box.bottom <= block.bottom &&
+          box.left >= block.left &&
+          box.right <= block.right
+        );
+      }),
+    ).toBe(true);
+    await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    if (narrowChildCount === 1) {
+      const box = await badge.boundingBox();
+      expect(box?.width).toBe(16);
+      expect(box?.height).toBe(16);
+    }
+    expect(
+      await label.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+    ).toBe(true);
   });
 }
 
-test('Frame uses 10/12 percent hysteresis without a dense Note title gap', async ({
+test('adjacent open Frames keep both Note previews when the camera pans', async ({
   page,
 }) => {
-  const audit = await mountFrames(page, {
-    contentSize: { width: 240, height: 180 },
-    initialZoom: 0.13,
-  });
-  for (const [zoom, active] of [
-    [0.12, false],
-    [0.11, false],
-    [0.1, false],
-    [0.0999, true],
+  await page.setViewportSize({ width: 3400, height: 900 });
+  const audit = await mountFrames(page, { structure: true, initialZoom: 1 });
+  for (const x of [1200, 2050]) {
+    await page.evaluate(async (x) => {
+      await window.frameZoomFixture.rf.setCenter(x, 350, { zoom: 0.54 });
+    }, x);
+    for (const id of ['note', 'other-note']) {
+      const preview = shell(page, id).locator('.semantic-lod-placeholder');
+      await expect(preview).toBeInViewport();
+      await expect(preview).toContainText('Existing body text.');
+      await expect(preview.locator('strong')).toHaveText('Resume');
+      await expect(preview.locator('code')).toHaveText('attach');
+      const rows = preview.locator('[data-note-excerpt-row]');
+      const intro = await rows.first().boundingBox();
+      const step = await preview.locator('strong').boundingBox();
+      if (!intro || !step) throw new Error('Missing Note excerpt geometry');
+      expect(step.y).toBeGreaterThan(intro.y + intro.height);
+    }
+  }
+  await zoomTo(page, 0.67);
+  for (const id of ['note', 'other-note']) {
+    await expect(shell(page, id)).toHaveAttribute('data-lod', 'full');
+    await expect(
+      shell(page, id).locator('.semantic-lod-content'),
+    ).toBeVisible();
+  }
+  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
+    audit.snapshot,
+  );
+  expect(audit.writes).toEqual([]);
+});
+
+test('single-column overview opens when a title fits before a full preview', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { narrow: true });
+  for (const [zoom, collapsed] of [
     [0.1, true],
-    [0.1199, true],
-    [0.12, false],
-    [0.11, false],
-    [0.0999, true],
+    [0.36, true],
+    [0.4, false],
+    [0.36, false],
+    [0.32, true],
   ] as const) {
     await zoomTo(page, zoom);
-    const owner = region(page, 'outer');
-    if (active) {
-      await expect(owner).toBeVisible();
-      await expect(owner.locator('[data-frame-region-title]')).toBeVisible();
+    if (collapsed) {
+      await expect(
+        region(page, 'outer').locator('[data-frame-region-title]'),
+      ).toBeVisible();
     } else {
-      await expect(owner).toHaveCount(0);
-      await expect(shell(page, 'note').locator('[data-study-label]')).toHaveCSS(
-        'opacity',
-        '1',
-      );
+      await expect(region(page, 'outer')).toHaveCount(0);
       await expect(
         shell(page, 'note').locator('[data-study-title]'),
       ).toBeVisible();
@@ -456,14 +811,158 @@ test('Frame uses 10/12 percent hysteresis without a dense Note title gap', async
   expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
     audit.snapshot,
   );
+});
+
+test('narrow overviews wrap the title and show more than four child names in complete rows', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, {
+    narrow: true,
+    narrowChildCount: 24,
+    narrowHeight: 1200,
+    regionTitle: '研究资料与工作笔记的整理计划',
+    initialZoom: 1,
+  });
+  await zoomTo(page, 0.3);
+  const owner = region(page, 'outer');
+  await expect(owner.locator('[data-frame-region-summary]')).toContainText(
+    'extra-23',
+  );
+  await expect(owner.locator('[data-frame-region-title]')).toHaveCSS(
+    'font-size',
+    '14px',
+  );
+  await expect(owner.locator('[data-frame-region-title]')).toHaveCSS(
+    'font-weight',
+    '500',
+  );
+  await expect(owner.locator('[data-frame-region-summary]')).toHaveCSS(
+    'text-align',
+    'left',
+  );
+  const layout = await owner
+    .locator('[data-frame-region-title]')
+    .evaluate((title) => {
+      const block = title.parentElement!;
+      const line = parseFloat(getComputedStyle(block).lineHeight);
+      return {
+        wrapped: title.getClientRects().length > 1,
+        rows: block.getBoundingClientRect().height / line,
+        limit: Number(getComputedStyle(block).webkitLineClamp),
+      };
+    });
+  expect(layout.wrapped).toBe(true);
+  expect(layout.rows).toBeCloseTo(layout.limit, 1);
+  expect(layout.rows).toBeGreaterThan(5);
+  expect(audit.writes).toEqual([]);
+});
+
+test('default Frame overview uses remaining height and keeps screen insets and corners', async ({
+  page,
+}) => {
+  await mountFrames(page, {
+    narrow: true,
+    narrowChildCount: 24,
+    narrowHeight: 1200,
+    regionTitle: 'GenUI',
+    initialZoom: 1,
+  });
+  await zoomTo(page, 0.2);
+  const owner = region(page, 'outer');
+  const summary = owner.locator('[data-frame-region-summary]');
+  await expect(summary).toBeVisible();
+  await expect(summary).toHaveCSS('white-space', 'pre-line');
+  const title = owner.locator('[data-frame-region-title]');
+  await expect(title).toHaveCSS('font-size', '14px');
+  await expect(title).toHaveCSS('font-weight', '500');
+  await expect(summary).toHaveCSS('text-align', 'left');
+  const bounds = await owner.boundingBox();
+  const text = await summary.boundingBox();
+  if (!bounds || !text) throw new Error('Missing overview geometry');
+  expect((await title.boundingBox())?.x).toBeCloseTo(text.x, 0);
+  expect(text.height).toBeGreaterThan(2 * 16);
+  expect(text.x - bounds.x).toBeGreaterThan(9);
+  expect(bounds.x + bounds.width - text.x - text.width).toBeGreaterThan(9);
+  for (const surface of [
+    owner.locator('[data-frame-region-veil]'),
+    shell(page, 'outer'),
+  ]) {
+    await expect(surface).toHaveCSS('border-top-left-radius', '50px');
+  }
+});
+
+test('collapsed marks zoom into the Frame without consuming child notifications', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { initialZoom: 1 });
+  await page.evaluate(async () => {
+    const path = '/src/store/acpThreadChangesStore.ts';
+    const { useAcpThreadChangesStore } = await import(path);
+    useAcpThreadChangesStore.setState({
+      byThread: {
+        review: ['note', 'office'].map((nodeId) => ({
+          id: nodeId,
+          nodeId,
+          kind: 'create',
+          label: nodeId,
+          revertDeltas: [],
+        })),
+      },
+    });
+  });
+  const dots = page.locator('#frame-zoom-fixture [data-unseen-mark]');
+  await expect(dots).toHaveCount(2);
+  await zoomTo(page, 0.15);
+  await expect(dots).toHaveCount(1);
+  await expect(dots).toHaveAttribute('data-unseen-mark', 'outer');
+  await dots.click();
+  await expect(dots).toHaveCount(2);
+  await expect(page.locator('[data-unseen-mark="note"]')).toBeVisible();
+  await expect(page.locator('[data-unseen-mark="office"]')).toBeVisible();
   expect(audit.writes).toEqual([]);
   expect(audit.errors).toEqual([]);
 });
 
-test('Frame takeover retains the Question mark without restoring its card shell', async ({
+test('Product Hunt overview receives clicks over nested notes until expanded', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/playground/frame-zoom?view=product-hunt');
+  await expect(page.locator('.react-flow__node-frame')).toHaveCount(73);
+  await expect(page.locator('.react-flow__node-note')).toHaveCount(105);
+  const note = page.getByTestId('rf__node-ph-3-1-1-reply');
+  await expect(note).toHaveAttribute('inert', '');
+  const bounds = await note.boundingBox();
+  if (!bounds) throw new Error('Missing covered note geometry');
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  const owner = await page.evaluate(
+    ({ x, y }) =>
+      document
+        .elementFromPoint(x, y)
+        ?.closest('.react-flow__node-frame')
+        ?.getAttribute('data-id'),
+    { x, y },
+  );
+  expect(owner).toBeTruthy();
+  const title = await page
+    .locator(`[data-frame-region-owner="${owner}"] [data-frame-region-title]`)
+    .innerText();
+  await page.mouse.click(x, y);
+  await expect(page.getByText(`选中：${title}`, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '用户反馈', exact: true }).click();
+  await expect(note).not.toHaveAttribute('inert', '');
+  await note.click();
+  await expect(page.getByText('选中：用户反馈', { exact: true })).toBeVisible();
+});
+
+test('Frame takeover hides the Question portal until the overview opens', async ({
   page,
 }, testInfo) => {
-  const audit = await mountFrames(page, { question: true });
+  const audit = await mountFrames(page, {
+    question: true,
+    contentSize: { width: 550, height: 320 },
+  });
   const questionShell = shell(page, 'question');
   const mark = page.locator(
     '#frame-zoom-fixture [data-takeover-node="question"]',
@@ -476,16 +975,16 @@ test('Frame takeover retains the Question mark without restoring its card shell'
   const geometry = await page.evaluate(() =>
     window.frameZoomFixture.snapshot(),
   );
-  // Frame takeover enters below 10% and holds until 12%.
+  // Fit opens at 85% of the viewport width and retains another 15% on exit.
   for (const [zoom, readable, suppressed] of [
     [0.24, true, false],
     [0.2, false, false],
-    [0.14, false, false],
-    [0.1, false, false],
+    [0.14, false, true],
+    [0.1, false, true],
     [0.099, false, true],
     [0.119, false, true],
-    [0.12, false, false],
-    [0.22, false, false],
+    [0.12, false, true],
+    [0.22, false, true],
     [5.5 / 24, true, false],
   ] as const) {
     await zoomTo(page, zoom);
@@ -497,21 +996,7 @@ test('Frame takeover retains the Question mark without restoring its card shell'
         'true',
       );
       await expect(shell(page, 'note')).toHaveCSS('opacity', '1');
-      await expect(dot).toBeVisible();
-      await expect(dot).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-      expect(
-        await dot.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return parseFloat(style.borderRadius) >= parseFloat(style.width) / 2;
-        }),
-      ).toBe(true);
-      await expect(mark.locator('[data-question-takeover-avatar]')).toHaveCount(
-        0,
-      );
-      await expect(mark.locator('svg')).toHaveCount(0);
-      const bounds = await dot.boundingBox();
-      expect(bounds?.width).toBeCloseTo(180 * 0.75 * zoom, 1);
-      expect(bounds?.height).toBeCloseTo(180 * 0.75 * zoom, 1);
+      await expect(mark).toHaveCount(0);
     } else {
       await expect(region(page, 'outer')).toHaveCount(0);
       await expect(dot).toHaveCount(0);
@@ -521,8 +1006,9 @@ test('Frame takeover retains the Question mark without restoring its card shell'
         ).toBeVisible();
       }
     }
-    await expect(mark).toHaveCSS('opacity', readable ? '0' : '1');
-    if (!readable) {
+    if (!suppressed)
+      await expect(mark).toHaveCSS('opacity', readable ? '0' : '1');
+    if (!readable && !suppressed) {
       await expect(mark).toBeVisible();
       const markBody = mark.locator(':scope > .nopan');
       await expect(markBody).toHaveCSS('pointer-events', 'auto');
@@ -542,7 +1028,7 @@ test('Frame takeover retains the Question mark without restoring its card shell'
     });
     if (zoom === 0.099) {
       await page.evaluate(() => document.documentElement.classList.add('dark'));
-      await expect(dot).toHaveCSS('background-color', 'oklch(0.87 0 0)');
+      await expect(mark).toHaveCount(0);
       await page.screenshot({
         path: testInfo.outputPath('question-frame-dark.png'),
       });
@@ -653,18 +1139,14 @@ test('Question large titles stay readable until Frame suppression takes over', a
     'font-size',
     '48px',
   );
-  await zoomTo(page, 0.2);
+  // The Frame closes even though the Question is still readable.
+  await zoomTo(page, 0.22);
   await expect(card).toHaveCSS('opacity', '1');
   await expect(portal).toHaveCSS('opacity', '0');
-  // 48px stays above the 5px screen-font floor down to the Frame threshold.
-  await zoomTo(page, 0.105);
-  await expect(card).toHaveCSS('opacity', '1');
-  await expect(portal).toHaveCSS('opacity', '0');
-  await zoomTo(page, 0.099);
+  await zoomTo(page, 0.18);
   await expect(card).toHaveCSS('opacity', '0');
-  await expect(portal).toHaveCSS('opacity', '1');
-  await expect(portal.locator('[data-question-takeover-dot]')).toBeVisible();
-  await zoomTo(page, 0.12);
+  await expect(portal).toHaveCount(0);
+  await zoomTo(page, 0.3);
   await expect(card).toHaveCSS('opacity', '1');
   await expect(portal).toHaveCSS('opacity', '0');
   expect(audit.writes).toEqual([]);
@@ -674,7 +1156,7 @@ test('Question large titles stay readable until Frame suppression takes over', a
 test('region takeover preserves same-accent Text and Note structure and dims only internal edges', async ({
   page,
 }, testInfo) => {
-  const audit = await mountFrames(page, { structure: true });
+  const audit = await mountFrames(page, { structure: true, initialZoom: 1 });
   const internal = page.locator(
     '#frame-zoom-fixture .react-flow__edge[data-id="text-edge"]',
   );
@@ -718,7 +1200,7 @@ test('region takeover preserves same-accent Text and Note structure and dims onl
   ).toBeHidden();
   await expect(page.getByText('Cross region', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('frame-structure.png') });
-  await zoomTo(page, 0.2);
+  await zoomTo(page, 1);
   await expect(shell(page, 'text').locator('.semantic-lod-content')).toHaveCSS(
     'visibility',
     'visible',
@@ -727,419 +1209,6 @@ test('region takeover preserves same-accent Text and Note structure and dims onl
   await expect(
     page.getByText('Internal relation', { exact: true }),
   ).toBeVisible();
-  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
-    audit.snapshot,
-  );
-  expect(audit.writes).toEqual([]);
-  expect(audit.errors).toEqual([]);
-});
-
-for (const accent of ['white', 'teal']) {
-  test(`far Frame ${accent} keeps a top-centered block with a trailing count badge`, async ({
-    page,
-  }, testInfo) => {
-    const audit = await mountFrames(page, { narrow: true, accent });
-    for (const dark of [false, true]) {
-      await page.evaluate(
-        (dark) => document.documentElement.classList.toggle('dark', dark),
-        dark,
-      );
-      for (const zoom of [0.07, 0.09, 0.06]) {
-        await zoomTo(page, zoom);
-        const owner = region(page, 'outer');
-        const count = owner.locator('[data-frame-region-count]');
-        const title = owner.locator('[data-frame-region-title]');
-        await expect(count).toHaveText('1');
-        await expect(count).toHaveCSS('align-items', 'center');
-        await expect(count).toHaveCSS('height', '10px');
-        await expect(count).toHaveCSS('width', '10px');
-        await expect(owner.locator('[data-frame-region-marker]')).toHaveCount(
-          0,
-        );
-        await expect(title).toHaveCSS('text-align', 'left');
-        await expect(title).toHaveCSS('font-size', '12px');
-        await expect(title).toHaveCSS('line-height', '16px');
-        await expect(title).toHaveCSS('font-weight', '500');
-        const veil = owner.locator('[data-frame-region-veil]');
-        await expect(veil).toHaveCSS('opacity', '0.6');
-        await expect(veil).toHaveCSS('pointer-events', 'none');
-        await expect(owner.locator('[data-frame-region-label]')).toHaveCSS(
-          'opacity',
-          '1',
-        );
-        const frameBox = await owner.boundingBox();
-        const veilBox = await veil.boundingBox();
-        expect(veilBox).toEqual(frameBox);
-        const labelBox = await owner
-          .locator('[data-frame-region-label]')
-          .boundingBox();
-        const titleBox = await title.boundingBox();
-        if (!frameBox || !labelBox || !titleBox)
-          throw new Error('Missing region geometry');
-        const countBox = await count.boundingBox();
-        if (!countBox) throw new Error('Missing count badge');
-        if ((await owner.locator('[data-frame-region-inline]').count()) === 0) {
-          expect(countBox.y).toBeGreaterThanOrEqual(
-            titleBox.y + titleBox.height - 0.1,
-          );
-        }
-        expect(countBox.x).toBeGreaterThanOrEqual(labelBox.x - 0.1);
-        expect(countBox.x + countBox.width).toBeLessThanOrEqual(
-          labelBox.x + labelBox.width + 0.1,
-        );
-        expect(countBox.y + countBox.height).toBeLessThanOrEqual(
-          frameBox.y + frameBox.height - 8 * zoom + 0.1,
-        );
-        expect(labelBox.x).toBeGreaterThan(frameBox.x);
-        expect(labelBox.y).toBeGreaterThanOrEqual(frameBox.y);
-        expect(titleBox.x).toBeGreaterThanOrEqual(labelBox.x - 0.1);
-        expect(titleBox.y).toBeCloseTo(labelBox.y, 1);
-        const headerPosition = await shell(page, 'outer')
-          .locator('[data-frame-header] > div')
-          .evaluate((element) => {
-            const style = getComputedStyle(element);
-            return {
-              left: Number.parseFloat(style.left),
-              top: Number.parseFloat(style.top),
-              width: Number.parseFloat(style.maxWidth),
-            };
-          });
-        expect(labelBox.x + labelBox.width / 2).toBeCloseTo(
-          frameBox.x + frameBox.width / 2,
-          1,
-        );
-        expect(labelBox.y - frameBox.y).toBeCloseTo(
-          headerPosition.top * zoom,
-          1,
-        );
-        expect(labelBox.width).toBeCloseTo(headerPosition.width * zoom, 1);
-        await page.screenshot({
-          path: testInfo.outputPath(
-            `${accent}-${dark ? 'dark' : 'light'}-${zoom}.png`,
-          ),
-        });
-      }
-    }
-    expect(audit.writes).toEqual([]);
-    expect(audit.errors).toEqual([]);
-  });
-}
-
-test('Agent title starts on the first line before the count badge', async ({
-  page,
-}, testInfo) => {
-  const audit = await mountFrames(page, {
-    narrow: true,
-    narrowHeight: 816,
-    regionTitle: 'Agent 任务编排 IDE',
-  });
-  await zoomTo(page, 0.07);
-  for (const zoom of [0.095, 0.09, 0.085, 0.08, 0.079, 0.09]) {
-    await zoomTo(page, zoom);
-    const owner = region(page, 'outer');
-    const title = owner.locator('[data-frame-region-title]');
-    const result = await title.evaluate((element) => {
-      const word = element.querySelector('[data-study-word]');
-      const label = element.closest('[data-frame-region-label]');
-      if (!word || !label) throw new Error('Missing Frame title');
-      const bounds = element.getBoundingClientRect();
-      const probe = document.createElement('span');
-      probe.textContent = word.textContent;
-      probe.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${getComputedStyle(element).font}`;
-      label.append(probe);
-      const wordWidth = probe.getBoundingClientRect().width;
-      probe.remove();
-      return {
-        wordWidth,
-        height: bounds.height,
-        availableHeight: Number.parseFloat(getComputedStyle(label).maxHeight),
-        wordRects: [...word.getClientRects()].map((rect) => ({
-          top: rect.top - bounds.top,
-          bottom: rect.bottom - bounds.top,
-          left: rect.left - bounds.left,
-          width: rect.width,
-        })),
-        width: bounds.width,
-        lines: Number(getComputedStyle(element).webkitLineClamp),
-        inline: !!element.closest('[data-frame-region-inline]'),
-      };
-    });
-    if (!result.inline)
-      expect(result.lines).toBe(Math.floor(result.availableHeight / 16) - 1);
-    expect(result.height).toBeLessThanOrEqual(result.availableHeight);
-    // A fitting Latin word wraps intact; only an overwide one may break.
-    if (result.wordWidth <= result.width)
-      expect(result.wordRects).toHaveLength(1);
-    else expect(result.wordRects.length).toBeGreaterThan(1);
-    for (const rect of result.wordRects) {
-      expect(rect.width).toBeLessThanOrEqual(result.width + 0.1);
-      expect(rect.bottom).toBeLessThanOrEqual(result.height + 0.1);
-    }
-    expect(result.wordRects[0].top).toBeLessThan(16);
-    expect(result.wordRects[0].left).toBeCloseTo(0, 1);
-    await expect(owner.locator('[data-frame-region-count]')).toHaveText('1');
-    await owner.screenshot({ path: testInfo.outputPath(`agent-${zoom}.png`) });
-  }
-  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
-    audit.snapshot,
-  );
-  expect(audit.writes).toEqual([]);
-  expect(audit.errors).toEqual([]);
-});
-
-for (const [titleText, childCount, mobile] of [
-  ['AI', 6, false],
-  ['产品研究资料 AI', 7, false],
-  [
-    'A very long Frame title with research notes and supporting documents',
-    12,
-    true,
-  ],
-  ['很长的分组标题需要省略但数量徽章必须始终保持完整可见', 120, false],
-] as const) {
-  test(`trailing badge ${childCount} stays visible after short or clipped titles`, async ({
-    page,
-  }, testInfo) => {
-    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
-    const audit = await mountFrames(page, {
-      narrow: true,
-      regionTitle: titleText,
-      narrowChildCount: childCount,
-    });
-    for (const zoom of [0.07, 0.09, 0.06, 0.09, 0.07]) {
-      await zoomTo(page, zoom);
-      const owner = region(page, 'outer');
-      const count = owner.locator('[data-frame-region-count]');
-      await expect(count).toHaveText(String(childCount));
-      await expect(count).toHaveCSS('font-size', '7px');
-      await expect(count).toHaveCSS('height', '10px');
-      if (childCount < 10) await expect(count).toHaveCSS('width', '10px');
-      const bounds = await owner.evaluate((element) => {
-        const title = element.querySelector('[data-frame-region-title]');
-        const count = element.querySelector('[data-frame-region-count]');
-        const label = element.querySelector('[data-frame-region-label]');
-        if (!title || !count || !label)
-          throw new Error('Missing trailing count layout');
-        const range = document.createRange();
-        range.selectNodeContents(count);
-        const titleRange = document.createRange();
-        titleRange.selectNodeContents(title);
-        const lastTitleFragment = [...titleRange.getClientRects()]
-          .filter((rect) => rect.width > 0)
-          .at(-1);
-        if (!lastTitleFragment) throw new Error('Missing title text');
-        return {
-          title: title.getBoundingClientRect().toJSON(),
-          count: count.getBoundingClientRect().toJSON(),
-          digits: range.getBoundingClientRect().toJSON(),
-          label: label.getBoundingClientRect().toJSON(),
-          frame: element.getBoundingClientRect().toJSON(),
-          fullTitleHeight: title.scrollHeight,
-          lastTitleFragment: lastTitleFragment.toJSON(),
-          inline: !!element.querySelector('[data-frame-region-inline]'),
-        };
-      });
-      expect(bounds.count.right).toBeLessThanOrEqual(bounds.label.right + 0.1);
-      expect(bounds.count.bottom).toBeLessThanOrEqual(
-        bounds.frame.bottom - 8 * zoom + 0.1,
-      );
-      expect(bounds.digits.left).toBeGreaterThanOrEqual(bounds.count.left);
-      expect(bounds.digits.right).toBeLessThanOrEqual(bounds.count.right);
-      expect(bounds.digits.bottom).toBeLessThanOrEqual(
-        bounds.count.bottom + 0.1,
-      );
-      if ((childCount === 6 || childCount === 7) && zoom >= 0.09) {
-        expect(bounds.inline, JSON.stringify(bounds)).toBe(true);
-        if (childCount === 7) expect(bounds.title.height).toBeGreaterThan(16);
-      }
-      if (bounds.inline) {
-        expect(
-          Math.abs(
-            (bounds.count.top + bounds.count.bottom) / 2 -
-              (bounds.lastTitleFragment.top + bounds.lastTitleFragment.bottom) /
-                2,
-          ),
-        ).toBeLessThanOrEqual(1);
-        expect(bounds.count.left - bounds.lastTitleFragment.right).toBeCloseTo(
-          3,
-          1,
-        );
-      } else {
-        expect(bounds.count.top).toBeGreaterThanOrEqual(
-          bounds.title.bottom - 0.1,
-        );
-        expect(bounds.count.left).toBeCloseTo(bounds.title.left, 1);
-      }
-      if (childCount >= 12 && zoom <= 0.1)
-        expect(bounds.fullTitleHeight).toBeGreaterThan(bounds.title.height);
-      await owner.screenshot({
-        path: testInfo.outputPath(`count-${childCount}-${zoom}.png`),
-      });
-    }
-    expect(
-      await page.evaluate(() => window.frameZoomFixture.snapshot()),
-    ).toEqual(audit.snapshot);
-    expect(audit.writes).toEqual([]);
-    expect(audit.errors).toEqual([]);
-  });
-}
-
-for (const [titleText, narrow, height, count] of [
-  ['AI', false, 728, 1],
-  ['终端基础研究资料', true, 728, 1],
-  ['GenUI: HCI 论文与交互研究', false, 728, 6],
-  ['Research notes and supporting documents', true, 728, 120],
-  ['只能显示数量的分组', true, 360, 7],
-] as const) {
-  test(`centered Frame block: ${titleText}`, async ({ page }, testInfo) => {
-    const audit = await mountFrames(page, {
-      narrow,
-      narrowHeight: height,
-      narrowChildCount: count,
-      regionTitle: titleText,
-    });
-    for (const zoom of [0.07, 0.06, 0.075, 0.09]) {
-      await zoomTo(page, zoom);
-      const owner = region(page, 'outer');
-      await expect(owner.locator('[data-frame-region-count]')).toBeVisible();
-      await expect
-        .poll(() =>
-          owner.evaluate((frame) => {
-            const title = frame.querySelector<HTMLElement>(
-              '[data-frame-region-title]',
-            );
-            const badge = frame.querySelector('[data-frame-region-count]');
-            const label = frame.querySelector('[data-frame-region-label]');
-            if (!title || !badge || !label)
-              throw new Error('Missing Frame label content');
-            const frameBox = frame.getBoundingClientRect();
-            const titleBox = title.getBoundingClientRect();
-            const labelBox = label.getBoundingClientRect();
-            const range = document.createRange();
-            range.selectNodeContents(title);
-            const rects = [...range.getClientRects()].filter(
-              (rect) =>
-                rect.width > 0 &&
-                rect.bottom > titleBox.top &&
-                rect.top < titleBox.bottom,
-            );
-            const last = rects.at(-1);
-            if (last && title.scrollHeight > title.clientHeight) {
-              const ellipsis = frame.querySelector(
-                '[data-frame-region-ellipsis]',
-              );
-              if (!ellipsis) throw new Error('Missing ellipsis measurement');
-              rects.push(
-                new DOMRect(
-                  last.right,
-                  last.top,
-                  Math.min(
-                    ellipsis.getBoundingClientRect().width,
-                    titleBox.right - last.right,
-                  ),
-                  last.height,
-                ),
-              );
-            }
-            rects.push(badge.getBoundingClientRect());
-            const left = Math.min(...rects.map((rect) => rect.left));
-            const right = Math.max(
-              ...rects.map((rect) => Math.min(rect.right, labelBox.right)),
-            );
-            return Math.abs(
-              (left + right) / 2 - (frameBox.left + frameBox.width / 2),
-            );
-          }),
-        )
-        .toBeLessThan(0.15);
-      const badge = await owner
-        .locator('[data-frame-region-count]')
-        .boundingBox();
-      const frame = await owner.boundingBox();
-      if (!badge || !frame) throw new Error('Missing centered badge bounds');
-      expect(badge.x).toBeGreaterThanOrEqual(frame.x);
-      expect(badge.x + badge.width).toBeLessThanOrEqual(
-        frame.x + frame.width + 0.1,
-      );
-      await expect(owner.locator('[data-frame-region-title]')).toHaveCSS(
-        'text-align',
-        'left',
-      );
-      if (height === 360 && zoom === 0.06)
-        await expect(owner.locator('[data-frame-region-title]')).toBeHidden();
-      await owner.screenshot({
-        path: testInfo.outputPath(`centered-${zoom}.png`),
-        scale: 'css',
-      });
-    }
-    await zoomTo(page, 0.12);
-    await expect(region(page, 'outer')).toHaveCount(0);
-    expect(
-      await page.evaluate(() => window.frameZoomFixture.snapshot()),
-    ).toEqual(audit.snapshot);
-    expect(audit.writes).toEqual([]);
-    expect(audit.errors).toEqual([]);
-  });
-}
-
-test('centers the painted CJK ellipsis without clipping it', async ({
-  page,
-}) => {
-  const audit = await mountFrames(page, {
-    narrow: true,
-    regionTitle: '终端基础研究资料',
-  });
-  await zoomTo(page, 0.07);
-  const owner = region(page, 'outer');
-  await expect(owner.locator('[data-frame-region-title]')).toBeVisible();
-  // Pick the zoom whose label width holds exactly two glyphs plus the ellipsis,
-  // so the clamped line is the widest painted line whatever the system font.
-  const zoom = await owner.evaluate((frame) => {
-    const title = frame.querySelector('[data-frame-region-title]');
-    const label = frame.querySelector<HTMLElement>('[data-frame-region-label]');
-    if (!title || !label) throw new Error('Missing Frame title');
-    const reference = document.createElement('span');
-    reference.textContent = '基础\u2026';
-    reference.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${getComputedStyle(title).font}`;
-    label.append(reference);
-    const paintedWidth = reference.getBoundingClientRect().width;
-    reference.remove();
-    return (paintedWidth + 0.3) / (Number.parseFloat(label.style.width) / 0.07);
-  });
-  expect(zoom).toBeGreaterThan(0.07);
-  expect(zoom).toBeLessThan(0.1);
-  await zoomTo(page, zoom);
-  await expect(owner.locator('[data-frame-region-title]')).toBeVisible();
-  await expect
-    .poll(() =>
-      owner.evaluate((frame) => {
-        const title = frame.querySelector<HTMLElement>(
-          '[data-frame-region-title]',
-        );
-        const label = frame.querySelector('[data-frame-region-label]');
-        if (!title || !label) throw new Error('Missing clamped Frame title');
-        if (title.scrollHeight <= title.clientHeight)
-          throw new Error('Expected an overflowing title');
-        const reference = document.createElement('span');
-        reference.textContent = '基础\u2026';
-        reference.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${getComputedStyle(title).font}`;
-        label.append(reference);
-        const paintedWidth = reference.getBoundingClientRect().width;
-        reference.remove();
-        const titleBox = title.getBoundingClientRect();
-        const frameBox = frame.getBoundingClientRect();
-        const labelBox = label.getBoundingClientRect();
-        return Math.max(
-          Math.abs(
-            titleBox.left +
-              paintedWidth / 2 -
-              (frameBox.left + frameBox.width / 2),
-          ),
-          titleBox.left + paintedWidth - labelBox.right,
-        );
-      }),
-    )
-    .toBeLessThan(0.15);
   expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
     audit.snapshot,
   );
@@ -1160,14 +1229,14 @@ test('blank-gap regression: root Frame fallback uses the rendered label area at 
     shell(page, 'outer').boundingBox(),
   ]);
   if (!labelBox || !frameBox) throw new Error('Missing fallback geometry');
-  expect(labelBox.width).toBeCloseTo(24.72, 1);
+  expect(labelBox.width).toBeCloseTo(frameBox.width, 1);
   expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(
     frameBox.x + frameBox.width + 0.1,
   );
   expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(
     frameBox.y + frameBox.height + 0.1,
   );
-  await zoomTo(page, 0.12);
+  await zoomTo(page, 0.52);
   await expect(region(page, 'outer')).toHaveCount(0);
   expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
     audit.snapshot,
@@ -1202,68 +1271,17 @@ test('blank-gap regression: standalone playground Frames share root fallback', a
     await expect(region).toHaveAttribute('aria-hidden', 'true');
 });
 
-test('single-column 440px Frames visibly take over before shrinking below readable bounds', async ({
-  page,
-}) => {
-  const audit = await mountFrames(page, { narrow: true });
-  await zoomTo(page, 0.18);
-  await expect(region(page, 'outer')).toHaveCount(0);
-  await zoomTo(page, 0.1);
-  await expect(region(page, 'outer')).toHaveCount(0);
-  for (const zoom of [0.099, 0.09, 0.08, 0.07]) {
-    await zoomTo(page, zoom);
-    const label = region(page, 'outer').locator('[data-frame-region-label]');
-    await expect(label).toBeVisible();
-    await expect(label).toHaveCSS('font-size', '12px');
-    const availableHeight = await label.evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).maxHeight),
-    );
-    await expect(label.locator('[data-frame-region-title]')).toHaveCSS(
-      '-webkit-line-clamp',
-      (await label.locator('[data-frame-region-inline]').count()) > 0
-        ? 'none'
-        : String(Math.floor(availableHeight / 16) - 1),
-    );
-    await expect(label.locator('[data-frame-region-count]')).toBeVisible();
-    await expect(shell(page, 'note')).toHaveCSS('opacity', '1');
-    const frameBounds = await shell(page, 'outer').boundingBox();
-    const labelBounds = await label.boundingBox();
-    if (!frameBounds || !labelBounds)
-      throw new Error('Missing region geometry');
-    // The title owns the complete centered width.
-    expect(labelBounds.width).toBeGreaterThanOrEqual(24);
-    expect(labelBounds.y).toBeGreaterThan(frameBounds.y);
-    expect(labelBounds.y + labelBounds.height).toBeLessThanOrEqual(
-      frameBounds.y + frameBounds.height - 8 * zoom + 0.1,
-    );
-    expect(labelBounds.x).toBeGreaterThan(frameBounds.x);
-    expect(labelBounds.x + labelBounds.width).toBeLessThanOrEqual(
-      frameBounds.x + frameBounds.width - 8 * zoom + 0.1,
-    );
-  }
-  await zoomTo(page, 0.06);
-  await expect(region(page, 'outer')).toBeVisible();
-  // Below one title line even the best-effort root label is released.
-  await zoomTo(page, 0.02);
-  await expect(region(page, 'outer')).toHaveCount(0);
-  await expect(shell(page, 'note')).toHaveCSS('opacity', '1');
-  await zoomTo(page, 0.119);
-  await expect(region(page, 'outer')).toBeVisible();
-  await zoomTo(page, 0.12);
-  await expect(region(page, 'outer')).toHaveCount(0);
-  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
-    audit.snapshot,
-  );
-  expect(audit.writes).toEqual([]);
-  expect(audit.errors).toEqual([]);
-});
-
 test('Frame region replaces mixed child content, retains footprints and edges, and restores with hysteresis', async ({
   page,
 }, testInfo) => {
   const audit = await mountFrames(page);
-  await zoomTo(page, 0.1);
+  await zoomTo(page, 1);
   await expect(region(page, 'outer')).toHaveCount(0);
+  // A narrow Office card used to be forced into a summary even at 100%.
+  await expect(shell(page, 'office')).toHaveAttribute('data-lod', 'full');
+  await expect(
+    shell(page, 'office').locator('[data-office-content]'),
+  ).toBeVisible();
   await zoomTo(page, 0.099);
   await expect(region(page, 'outer')).toBeVisible();
   await expect(
@@ -1306,8 +1324,14 @@ test('Frame region replaces mixed child content, retains footprints and edges, a
     }
   });
   expect(paintedOnTop).toBe('outer');
-  await expect(label).toHaveCSS('font-size', '12px');
-  await expect(label).toHaveCSS('line-height', '16px');
+  await expect(label.locator('[data-frame-region-title]')).toHaveCSS(
+    'font-size',
+    '14px',
+  );
+  await expect(label.locator('[data-frame-region-title]')).toHaveCSS(
+    'line-height',
+    '18px',
+  );
   await expect(
     region(page, 'outer').locator('[data-frame-region-count]'),
   ).toHaveCount(1);
@@ -1316,7 +1340,7 @@ test('Frame region replaces mixed child content, retains footprints and edges, a
       .querySelector('#frame-zoom-fixture .react-flow__node[data-id="outer"]')
       ?.getBoundingClientRect();
     const label = document
-      .querySelector('#frame-zoom-fixture [data-frame-region-label]')
+      .querySelector('#frame-zoom-fixture [data-frame-region-title]')
       ?.getBoundingClientRect();
     if (!frame || !label) throw new Error('Missing label');
     return {
@@ -1332,7 +1356,7 @@ test('Frame region replaces mixed child content, retains footprints and edges, a
   await page.screenshot({ path: testInfo.outputPath('frame-region.png') });
   await zoomTo(page, 0.119);
   await expect(region(page, 'outer')).toBeVisible();
-  await zoomTo(page, 0.12);
+  await zoomTo(page, 1);
   await expect(region(page, 'outer')).toHaveCount(0);
   await expect(shell(page, 'note')).toHaveCSS('opacity', '1');
   await expect(
@@ -1353,7 +1377,7 @@ for (const innerSize of [
     page,
   }) => {
     const audit = await mountFrames(page, { nested: true, innerSize });
-    // Enter below 10%, sweep to 6%, then climb back through the 12% exit band.
+    // Sweep through the far zoom range in both directions.
     const down = Array.from({ length: 40 }, (_, i) => (99 - i) / 1000);
     const up = Array.from({ length: 60 }, (_, i) => (60 + i) / 1000);
     for (const zoom of [...down, ...up]) {
@@ -1363,10 +1387,10 @@ for (const innerSize of [
       );
       await expect(owners).toHaveCount(1);
       await expect(owners).toBeVisible();
-      const title = owners.locator('[data-frame-region-label]');
-      await expect(title).toHaveCSS('font-size', '12px');
+      const title = owners.locator('[data-frame-region-title]');
+      await expect(title).toHaveCSS('font-size', '14px');
       expect(
-        await title.evaluate((el) => {
+        await owners.locator('[data-frame-region-label]').evaluate((el) => {
           el.style.pointerEvents = 'auto';
           try {
             const box = el.getBoundingClientRect();
@@ -1392,14 +1416,14 @@ for (const innerSize of [
   });
 }
 
-test('visible outer Frame owns nested labels; too-small regions release descendants', async ({
+test('visible outer Frame owns nested labels; a smaller scale keeps the parent overview', async ({
   page,
 }) => {
   const audit = await mountFrames(page, { nested: true });
-  await zoomTo(page, 0.099);
+  await zoomTo(page, 0.32);
   await expect(region(page, 'inner')).toBeVisible();
   await expect(region(page, 'outer')).toHaveCount(0);
-  await zoomTo(page, 0.1);
+  await zoomTo(page, 0.28);
   await expect(region(page, 'inner')).toBeVisible();
   await expect(region(page, 'outer')).toHaveCount(0);
   await zoomTo(page, 0.08);
@@ -1412,7 +1436,7 @@ test('visible outer Frame owns nested labels; too-small regions release descenda
   await expect(region(page, 'inner')).toHaveCount(0);
   await expect(shell(page, 'inner')).toHaveCSS('opacity', '1');
   await expect(shell(page, 'leaf')).toHaveCSS('opacity', '1');
-  await zoomTo(page, 0.119);
+  await zoomTo(page, 0.32);
   await expect(region(page, 'inner')).toBeVisible();
   await expect(region(page, 'outer')).toHaveCount(0);
   // With no fitting ancestor left, the root keeps a best-effort label while

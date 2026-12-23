@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { RangeSlider } from '@/components/Common/RangeSlider';
 import {
@@ -70,14 +70,11 @@ function Specimen({
   zoom: number;
   design: FarZoomDesign;
 }) {
-  const previous = useRef<boolean | undefined>(undefined);
   const layout = resolveFarLabelLayout(
     (sample.width - 2 * NODE_BORDER_WIDTH) * zoom,
     (sample.height - 2 * NODE_BORDER_WIDTH) * zoom,
-    previous.current,
     design,
   );
-  previous.current = layout.labelRetained;
   const accent = sample.accent;
   const radius = nodeMetricsForSize(sample.width, sample.height).radius;
   return (

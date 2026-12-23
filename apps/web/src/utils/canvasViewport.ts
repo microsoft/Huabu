@@ -7,6 +7,7 @@ import {
   type Viewport,
 } from '@xyflow/react';
 
+import { frameRevealZoom } from '@/components/Nodes/frame/frameZoom';
 import { MAX_ZOOM, MIN_ZOOM } from '@/config/canvas';
 
 type NodeBounds = {
@@ -178,6 +179,7 @@ export const fitNodesOnCanvas = (
   nodeIds: string[],
   padding = 0.15,
   maxZoom = MAX_ZOOM,
+  duration = 0,
 ): Promise<boolean> => {
   const bounds = getReliableNodeBounds(rfInstance, nodeIds);
   if (!bounds) return Promise.resolve(false);
@@ -194,12 +196,18 @@ export const fitNodesOnCanvas = (
       maxZoom,
       padding,
     );
-    return rfInstance.setViewport({
+    const target = {
       ...viewport,
       x: viewport.x + area.x,
-    });
+    };
+    return duration
+      ? rfInstance.setViewport(target, { duration, interpolate: 'linear' })
+      : rfInstance.setViewport(target);
   }
-  return rfInstance.fitBounds(bounds, { padding });
+  return rfInstance.fitBounds(bounds, {
+    padding,
+    ...(duration && { duration, interpolate: 'linear' as const }),
+  });
 };
 
 export const fitCanvasContent = (
@@ -236,14 +244,34 @@ export const revealNodesOnCanvas = (
     const area = getCanvasVisibleArea(canvasWrapper);
     if (area.width <= 0 || area.height <= 0) return;
     const currentViewport = rfInstance.getViewport();
+    const covered = targets.filter(
+      (id) => rfInstance.getInternalNode(id)?.domAttributes?.inert,
+    );
+    const requiredZoom = covered.length
+      ? Math.min(
+          MAX_ZOOM,
+          Math.max(
+            MIN_ZOOM,
+            frameRevealZoom(rfInstance.getNodes(), covered, area),
+          ),
+        )
+      : MIN_ZOOM;
     let nextViewport = revealBoundsInViewport(currentViewport, area, bounds);
-    if (currentViewport.zoom < minimumZoom) {
+    if (currentViewport.zoom < Math.max(minimumZoom, requiredZoom)) {
+      // Widely separated edge endpoints can otherwise center the camera on empty space.
+      const focusFirst =
+        targets.length > 1 &&
+        covered.length > 0 &&
+        (bounds.width * requiredZoom > area.width ||
+          bounds.height * requiredZoom > area.height);
       const focusedViewport = getViewportForBounds(
-        bounds,
+        focusFirst
+          ? (getReliableNodeBounds(rfInstance, [covered[0]]) ?? bounds)
+          : bounds,
         area.width,
         area.height,
-        MIN_ZOOM,
-        minimumZoom,
+        requiredZoom,
+        Math.max(minimumZoom, requiredZoom),
         0.15,
       );
       if (focusedViewport.zoom > currentViewport.zoom) {
@@ -256,7 +284,9 @@ export const revealNodesOnCanvas = (
     }
     if (nextViewport === currentViewport) return;
     void rfInstance.setViewport(nextViewport, {
-      duration,
+      duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? 0
+        : duration,
       interpolate: 'linear',
       ease: (progress) => (1 - Math.cos(Math.PI * progress)) / 2,
     });

@@ -23,9 +23,9 @@ function render(data: NodeData, active = true) {
 
 describe('Text-only minimal layer', () => {
   it.each(['中文标题', 'Long English title'])(
-    'renders %s within reduced horizontal insets at 9.5%%',
+    'renders %s within reduced horizontal insets at 10.8%%',
     (title) => {
-      const zoom = 0.095;
+      const zoom = 0.108;
       const container = document.createElement('div');
       container.innerHTML = renderToStaticMarkup(
         <SemanticPlaceholder
@@ -43,7 +43,7 @@ describe('Text-only minimal layer', () => {
       const width = parseFloat(label.style.width);
       expect(label.getAttribute('aria-hidden')).toBe('false');
       expect(left).toBeLessThan(6);
-      expect(width).toBeGreaterThanOrEqual(12);
+      expect(width).toBeGreaterThanOrEqual(14);
       expect(left * 2 + width).toBeCloseTo((240 - 2) * zoom);
       expect(container.querySelector('[data-study-title]')?.textContent).toBe(
         title,
@@ -51,7 +51,7 @@ describe('Text-only minimal layer', () => {
     },
   );
 
-  it('renders a 12px title with 16px lines before measuring the Note description', () => {
+  it('renders a 14px title with 19px lines before measuring the Note description', () => {
     const html = renderToStaticMarkup(
       <SemanticPlaceholder
         type="note"
@@ -63,18 +63,17 @@ describe('Text-only minimal layer', () => {
         zoom={0.19}
       />,
     );
-    expect(html).toContain('font-size:12px');
-    expect(html).toContain('line-height:16px');
+    expect(html).toContain('font-size:14px');
+    expect(html).toContain('line-height:19px');
     expect(html).not.toContain('data-study-description');
     expect(html).not.toContain('Existing body');
   });
 
   it.each([
-    [96, 3.75, true],
-    [88, 2.75, true],
-    [72, 0.75, true],
-    [66, 0, true],
-    [65, 0, false],
+    [96, 2.25, true],
+    [88, 1.25, true],
+    [78, 0, true],
+    [77, 0, false],
   ])(
     'uses reduced screen-space vertical inset for a %spx high Note',
     (height, inset, visible) => {
