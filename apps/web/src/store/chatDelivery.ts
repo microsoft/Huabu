@@ -86,7 +86,7 @@ export function queueActions(
       !turn.inboxError &&
       controls.streaming &&
       !controls.stopping,
-    remove: pending,
+    remove: pending && !(turn.serverOwned && controls.stopping),
   };
 }
 

@@ -1205,6 +1205,7 @@ function VirtualMessageList({
                 onRetry={
                   failure?.retry && onRetry ? () => onRetry(message) : undefined
                 }
+                removeDisabled={stopping}
                 onRemove={
                   onRemoveFailed && remove
                     ? () => onRemoveFailed(...remove)

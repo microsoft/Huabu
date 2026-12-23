@@ -71,20 +71,15 @@ vi.mock('./UserMessage', () => ({
     </div>
   ),
 }));
-vi.mock('./StatusMessage', () => ({
-  StatusMessage: ({ onRetry }: { onRetry?: () => void }) => (
-    <div data-status>
-      {onRetry ? <button data-status-retry onClick={onRetry} /> : null}
-    </div>
-  ),
-}));
 vi.mock('../Common/Button', () => ({
   Button: ({
     children,
     onClick,
+    disabled,
+    title,
     'aria-label': label,
   }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button onClick={onClick} aria-label={label}>
+    <button onClick={onClick} disabled={disabled} aria-label={label ?? title}>
       {children}
     </button>
   ),
@@ -1077,11 +1072,7 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-thinking]')).toBeNull();
     render({ messages: [{ ...user, delivery: 'undelivered' }] });
     expect(container.textContent).not.toContain('chat.waitingForAI');
-    expect(
-      container.querySelector(
-        '[data-chat-message-id="preparing"] [data-status]',
-      ),
-    ).not.toBeNull();
+    expect(container.textContent).toContain('chat.sendNotDelivered');
   });
 
   it('reads as stopped while a Stop is unconfirmed', () => {
@@ -1231,6 +1222,32 @@ describe('manual virtual chat', () => {
     expect(retry).toHaveBeenCalledExactlyOnceWith(failed);
   });
 
+  it('disables failed Inbox removal only while Stop is pending', () => {
+    const remove = vi.fn();
+    const failed = {
+      id: 'failed',
+      role: 'user' as const,
+      content: 'Failed earlier',
+      requestId: 'r',
+      delivery: 'undelivered' as const,
+      failedInboxCanvasId: 'space',
+    };
+    const show = (stopping: boolean) => {
+      render({ messages: [failed], stopping, onRemoveFailed: remove });
+      return container.querySelector<HTMLButtonElement>(
+        '[aria-label="chat.removeFromQueue"]',
+      );
+    };
+    expect(show(false)?.disabled).toBe(false);
+    const pending = show(true);
+    expect(pending?.disabled).toBe(true);
+    act(() => pending?.click());
+    expect(remove).not.toHaveBeenCalled();
+    const restored = show(false);
+    act(() => restored?.click());
+    expect(remove).toHaveBeenCalledExactlyOnceWith('space', 'r');
+  });
+
   it('offers a resend under an undelivered message and nothing under one being confirmed', () => {
     const retry = vi.fn();
     const undelivered = {
@@ -1252,12 +1269,12 @@ describe('manual virtual chat', () => {
       onRetry: retry,
     });
     expect(
-      container.querySelector('[data-chat-message-id="waiting"] [data-status]'),
-    ).toBeNull();
+      container.querySelector('[data-chat-message-id="waiting"]')?.textContent,
+    ).not.toContain('chat.sendNotDelivered');
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
-          '[data-chat-message-id="not-sent"] [data-status-retry]',
+          '[data-chat-message-id="not-sent"] [aria-label="messages.retry"]',
         )
         ?.click(),
     );

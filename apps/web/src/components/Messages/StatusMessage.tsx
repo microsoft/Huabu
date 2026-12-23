@@ -14,6 +14,7 @@ interface StatusMessageProps {
   detail?: string;
   onRetry?: () => void;
   onRemove?: () => void;
+  removeDisabled?: boolean;
 }
 
 /**
@@ -38,6 +39,7 @@ export const StatusMessage = ({
   detail,
   onRetry,
   onRemove,
+  removeDisabled,
 }: StatusMessageProps) => {
   const { t } = useTranslation();
   const config = STATUS_CONFIG[status];
@@ -76,6 +78,7 @@ export const StatusMessage = ({
             iconOnly
             size="sm"
             onClick={onRemove}
+            disabled={removeDisabled}
             className="shrink-0"
             title={t('chat.removeFromQueue')}
           >

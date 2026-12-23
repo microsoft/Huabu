@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { agentApi } from '@/api/agent';
 import { agentInboxApi } from '@/api/agentInbox';
 import * as turnController from '@/hooks/agentTurnController';
 import { refreshServerInbox } from '@/hooks/serverInbox';
@@ -18,6 +19,7 @@ import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/api/agentInbox', () => ({
   agentInboxApi: {
+    remove: vi.fn(),
     get: vi.fn(async () => ({ paused: false, messages: [] })),
     steer: vi.fn(async () => ({ outcome: 'queued' })),
   },
@@ -193,6 +195,9 @@ describe('ThreadChatInput', () => {
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
+    act(() => chat.setThreadStopping(session.threadId, true));
+    expect(removeButton()?.disabled).toBe(false);
+    act(() => chat.setThreadStopping(session.threadId, false));
     // Once the turn being sent is in the conversation it is not listed twice.
     act(() => {
       chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'sending');
@@ -427,6 +432,81 @@ describe('ThreadChatInput', () => {
     );
     expect(container.textContent?.match(/Same text/g)).toHaveLength(2);
   });
+
+  it.each(['confirmed', 'failed'])(
+    'restores server removal after Stop is %s',
+    async (outcome) => {
+      const session = {
+        threadId: 'thread-test',
+        canvasId: 'canvas-test',
+        ownerCanvasId: 'canvas-test',
+        conversationView: null,
+      };
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(session.threadId, true);
+      const stop =
+        Promise.withResolvers<
+          Awaited<ReturnType<typeof agentApi.stopThread>>
+        >();
+      vi.spyOn(agentApi, 'stopThread').mockReturnValueOnce(stop.promise);
+      const remove = vi
+        .mocked(agentInboxApi.remove)
+        .mockClear()
+        .mockResolvedValueOnce({ revision: 2, paused: true, messages: [] });
+      vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+        revision: 1,
+        paused: false,
+        messages: [
+          {
+            id: 'queued',
+            threadId: session.threadId,
+            source: 'chat',
+            status: 'pending',
+            sequence: 1,
+            createdAt: 1,
+            content: 'Follow up',
+          },
+        ],
+      });
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () =>
+        root?.render(
+          <ChatSessionProvider value={session}>
+            <ThreadChatInput
+              onSubmit={vi.fn()}
+              onStop={vi.fn()}
+              mode="operate"
+              isStreaming
+            />
+          </ChatSessionProvider>,
+        ),
+      );
+      const button = () =>
+        container?.querySelector<HTMLButtonElement>(
+          '[aria-label="chat.removeFromQueue"]',
+        );
+      expect(button()?.disabled).toBe(false);
+      act(() => turnController.stopAgentTurn(session));
+      expect(button()?.disabled).toBe(true);
+      act(() => button()?.click());
+      expect(remove).not.toHaveBeenCalled();
+      await act(async () => {
+        if (outcome === 'confirmed')
+          stop.resolve({ stopped: true, acceptance: null });
+        else stop.reject(new Error('Stop unavailable'));
+      });
+      expect(button()?.disabled).toBe(false);
+      await act(async () => button()?.click());
+      expect(remove).toHaveBeenCalledExactlyOnceWith(
+        session.ownerCanvasId,
+        session.threadId,
+        'queued',
+      );
+      expect(button()).toBeNull();
+    },
+  );
 
   it('keeps a departed Steer read-only until its own history arrives', async () => {
     const session = {
