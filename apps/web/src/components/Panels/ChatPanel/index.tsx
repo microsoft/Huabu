@@ -28,7 +28,11 @@ import { useAcpSessionMeta } from '@/hooks/useAcpSessionMeta';
 import { useAcpSlashCommands } from '@/hooks/useAcpSlashCommands';
 import { useActivelyViewingQuestionNode } from '@/hooks/useActivelyViewingQuestion';
 import { useBuiltinThreadSettings } from '@/hooks/useBuiltinThreadSettings';
-import { ChatSessionProvider, type ChatSession } from '@/hooks/useChatSession';
+import {
+  ChatComposeModeProvider,
+  ChatSessionProvider,
+  type ChatSession,
+} from '@/hooks/useChatSession';
 import { useInternalSlashCommands } from '@/hooks/useInternalSlashCommands';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
@@ -1064,6 +1068,7 @@ export const ChatPanel = ({
     previewTabId,
     ownerCanvasId,
     workingDirectoryOverride,
+    conversationOwnerSource?.agentLaunchOverrides,
     preparation.pending,
     preparation.ready,
   ]);
@@ -1172,42 +1177,46 @@ export const ChatPanel = ({
               }}
             />
           )}
-          <MessageList
-            onLatestVisibleChange={setIsLatestVisible}
-            messages={messages}
-            historyPages={historyPages}
-            onLoadHistoryPage={historyWindow?.loadHistoryPage}
-            onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
-            historyPageError={
-              historyError && !ownerUnavailable
-                ? t('chat.historyLoadFailed')
-                : historyWindow?.historyPageError
-            }
-            onRetryHistory={historyWindow?.retryHistory}
-            activationId={activationId}
-            threadId={threadId}
-            isLoading={isLoading || sendingWhenReady || confirmingDelivery}
-            stopping={stopping}
-            isHistoryLoading={
-              !ownerUnavailable && !isHistoryLoaded && !historyError
-            }
-            isHistoryReady={isHistoryLoaded}
-            hasOlderHistory={historyPage.hasOlderHistory}
-            isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
-            olderHistoryError={historyPage.olderHistoryError ?? undefined}
-            onLoadOlderHistory={loadOlderHistory}
-            viewKey={messageListViewKey(ownerCanvasId, threadId)}
-            isActive={isActive && !isCollapsed}
-            openPosition={
-              pendingPermission
-                ? 'bottom'
-                : (openPositionRequest?.position ?? 'bottom')
-            }
-            openTurn={pendingPermission ? undefined : openPositionRequest?.turn}
-            openPositionRequestNonce={openPositionRequest?.nonce}
-            onOpenPositionHandled={onOpenPositionHandled}
-            onRetry={handleRetry}
-          />
+          <ChatComposeModeProvider value={mode}>
+            <MessageList
+              onLatestVisibleChange={setIsLatestVisible}
+              messages={messages}
+              historyPages={historyPages}
+              onLoadHistoryPage={historyWindow?.loadHistoryPage}
+              onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
+              historyPageError={
+                historyError && !ownerUnavailable
+                  ? t('chat.historyLoadFailed')
+                  : historyWindow?.historyPageError
+              }
+              onRetryHistory={historyWindow?.retryHistory}
+              activationId={activationId}
+              threadId={threadId}
+              isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+              stopping={stopping}
+              isHistoryLoading={
+                !ownerUnavailable && !isHistoryLoaded && !historyError
+              }
+              isHistoryReady={isHistoryLoaded}
+              hasOlderHistory={historyPage.hasOlderHistory}
+              isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
+              olderHistoryError={historyPage.olderHistoryError ?? undefined}
+              onLoadOlderHistory={loadOlderHistory}
+              viewKey={messageListViewKey(ownerCanvasId, threadId)}
+              isActive={isActive && !isCollapsed}
+              openPosition={
+                pendingPermission
+                  ? 'bottom'
+                  : (openPositionRequest?.position ?? 'bottom')
+              }
+              openTurn={
+                pendingPermission ? undefined : openPositionRequest?.turn
+              }
+              openPositionRequestNonce={openPositionRequest?.nonce}
+              onOpenPositionHandled={onOpenPositionHandled}
+              onRetry={handleRetry}
+            />
+          </ChatComposeModeProvider>
 
           <div className="min-w-0 px-3 pb-2">
             {pendingPermission ? (

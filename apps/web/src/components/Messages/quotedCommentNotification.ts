@@ -11,6 +11,7 @@ import {
   settleAgentTurnQueue,
   mustQueueNewSend,
 } from '@/hooks/agentTurnController';
+import { sendNotReady } from '@/hooks/agentTurnQueue';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { selectThreadQuotedComments, useChatStore } from '@/store/chatStore';
@@ -363,10 +364,17 @@ export async function sendQuotedCommentDirect({
   };
   let restored = false;
   const restoreToInput = () => {
-    if (restored) return;
+    if (restored) return false;
     restored = true;
     useChatStore.getState().addQuotedComment(session.threadId, cleanComment);
     if (destination) revealQuotedCommentDraft(destination);
+    else usePanelStore.getState().requestFocusChatInput(session.threadId);
+    return true;
+  };
+  const reportRejectedSend = () => {
+    if (restoreToInput() && !destination) {
+      toast(i18n.t('messages.commentSendFailedStaged'), { tone: 'warning' });
+    }
   };
 
   let prepared;
@@ -395,7 +403,7 @@ export async function sendQuotedCommentDirect({
   }
 
   const chat = useChatStore.getState();
-  if (mustQueueNewSend(session)) {
+  const queueTurn = () => {
     chat.enqueueTurn(session.threadId, {
       id: createId('queued-turn'),
       prepared,
@@ -403,6 +411,9 @@ export async function sendQuotedCommentDirect({
     });
     settleAgentTurnQueue(session);
     if (destination) revealSentQuotedComment(destination);
+  };
+  if (mustQueueNewSend(session) || sendNotReady(session)) {
+    queueTurn();
     return;
   }
 
@@ -410,14 +421,10 @@ export async function sendQuotedCommentDirect({
   if (destination) revealSentQuotedComment(destination);
   const result = await dispatchAgentTurn(prepared, {
     waitUntilReady: true,
-    onAcceptanceRejected: restoreToInput,
+    onAcceptanceRejected: reportRejectedSend,
   });
-  if (
-    !result.accepted &&
-    (result.status === 'rejected' ||
-      result.status === 'busy' ||
-      result.status === 'stopped')
-  ) {
-    restoreToInput();
-  }
+  if (result.accepted) return;
+  if (result.status === 'busy') queueTurn();
+  else if (result.status === 'rejected' || result.status === 'stopped')
+    reportRejectedSend();
 }

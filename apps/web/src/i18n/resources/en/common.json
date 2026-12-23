@@ -1707,6 +1707,7 @@
     "commentDestinationFailed": "Could not load the recent conversation. Retry or choose a destination.",
     "commentRetry": "Retry",
     "commentStaged": "Comment added to {{title}} input.",
+    "commentSendFailedStaged": "Comment was not sent. It is back in the chat input.",
     "viewCommentInput": "View input",
     "commentSent": "Comment sent to {{title}}.",
     "viewCommentConversation": "View conversation",

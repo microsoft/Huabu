@@ -1707,6 +1707,7 @@
     "commentDestinationFailed": "无法加载最近对话，请重试或手动选择目标。",
     "commentRetry": "重试",
     "commentStaged": "评论已加入 {{title}} 的输入框。",
+    "commentSendFailedStaged": "评论未发送，已放回聊天输入框。",
     "viewCommentInput": "查看输入",
     "commentSent": "评论已发送至 {{title}}。",
     "viewCommentConversation": "查看对话",

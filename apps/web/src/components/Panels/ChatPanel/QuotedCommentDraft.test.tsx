@@ -14,12 +14,14 @@ let host: HTMLDivElement;
 const onChange = vi.fn();
 const onRemove = vi.fn();
 const onKeyboardEditEnd = vi.fn();
+const onKeyboardSend = vi.fn();
 
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   onChange.mockClear();
   onRemove.mockClear();
   onKeyboardEditEnd.mockClear();
+  onKeyboardSend.mockClear();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -40,6 +42,7 @@ beforeEach(async () => {
         }}
         onRemove={onRemove}
         onKeyboardEditEnd={onKeyboardEditEnd}
+        onKeyboardSend={onKeyboardSend}
       />
     );
   }
@@ -75,13 +78,21 @@ function type(text: string) {
   });
 }
 
-function key(value: string, isComposing = false, shiftKey = false) {
+function key(
+  value: string,
+  isComposing = false,
+  shiftKey = false,
+  ctrlKey = false,
+  metaKey = false,
+) {
   const event = new KeyboardEvent('keydown', {
     key: value,
     bubbles: true,
     cancelable: true,
     isComposing,
     shiftKey,
+    ctrlKey,
+    metaKey,
   });
   act(() => input().dispatchEvent(event));
   return event;
@@ -145,6 +156,26 @@ describe('quoted comment draft presentation', () => {
     key('Enter');
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(onKeyboardEditEnd).not.toHaveBeenCalled();
+    expect(host.querySelector('textarea')).not.toBeNull();
+  });
+
+  it.each([
+    ['Ctrl', true, false],
+    ['Command', false, true],
+  ])('sends a valid edited draft with %s+Enter', (_name, ctrl, meta) => {
+    begin();
+    type('Updated comment');
+    expect(key('Enter', false, false, ctrl, meta).defaultPrevented).toBe(true);
+    expect(onKeyboardSend).toHaveBeenCalledOnce();
+    expect(onKeyboardEditEnd).not.toHaveBeenCalled();
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
+  it('keeps an empty draft open on Ctrl+Enter', () => {
+    begin();
+    type(' ');
+    key('Enter', false, false, true);
+    expect(onKeyboardSend).not.toHaveBeenCalled();
     expect(host.querySelector('textarea')).not.toBeNull();
   });
 

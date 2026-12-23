@@ -277,6 +277,30 @@ async function stageDraft(page: Page, quote: string, comment: string) {
   );
 }
 
+test('Ctrl/Cmd+Enter sends an edited quoted comment through the Chat form', async ({
+  page,
+}) => {
+  await stageDraft(page, 'Selected passage', 'Original comment');
+  const form = page.locator('form').filter({
+    has: page.locator('[data-chat-input-surface]'),
+  });
+  await expect(
+    form.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
+  await form.evaluate((element) => {
+    element.addEventListener('submit', () => {
+      element.dataset.shortcutSubmits = String(
+        Number(element.dataset.shortcutSubmits ?? 0) + 1,
+      );
+    });
+  });
+  await form.getByRole('button', { name: 'Edit comment' }).click();
+  const editor = form.getByRole('textbox', { name: 'Comment', exact: true });
+  await editor.fill('Updated comment');
+  await editor.press('ControlOrMeta+Enter');
+  await expect(form).toHaveAttribute('data-shortcut-submits', '1');
+});
+
 test('stages, edits and removes a quoted comment without exposing a prompt template', async ({
   page,
 }, testInfo) => {
