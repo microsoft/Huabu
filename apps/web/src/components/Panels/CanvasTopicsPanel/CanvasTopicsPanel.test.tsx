@@ -155,6 +155,127 @@ describe('CanvasTopicsPanel', () => {
     container = null;
   });
 
+  it('expands shared direct attachments in spatial order and refreshes without reopening the Space', async () => {
+    const nodes: Node[] = [
+      {
+        id: 'a',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: { label: 'Agent A', threadId: 'ta', lastActivityAt: 200 },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 1000, y: 0 },
+        data: { label: 'Agent B', threadId: 'tb', lastActivityAt: 100 },
+      },
+      {
+        id: 'shared',
+        type: 'note',
+        position: { x: 0, y: 100 },
+        data: { label: 'Shared', content: 'Shared content' },
+      },
+      {
+        id: 'other',
+        type: 'note',
+        position: { x: 0, y: 200 },
+        data: { label: 'Other', content: 'Other content' },
+      },
+    ];
+    const edges: Edge[] = [
+      { id: 'a-shared', source: 'a', target: 'shared' },
+      { id: 'b-shared', source: 'shared', target: 'b' },
+      { id: 'a-other', source: 'a', target: 'other' },
+    ];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const rows = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>('[data-topic-row]') ?? [],
+      );
+    const ids = () =>
+      rows().map((row) => row.dataset.testid?.replace('topic-node-', ''));
+    expect(ids()).toEqual(['a', 'shared', 'other', 'b', 'shared']);
+    const shared = rows().filter(
+      (row) => row.dataset.testid === 'topic-node-shared',
+    );
+    expect(shared[0].dataset.topicRow).not.toBe(shared[1].dataset.topicRow);
+    act(() => {
+      shared[1].focus();
+      shared[1].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+      );
+    });
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'topic-node-b',
+    );
+    act(() => {
+      rows()[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      );
+    });
+    expect(ids()).toEqual(['a', 'b', 'shared']);
+    act(() => {
+      rows()[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      );
+      shared[1].click();
+    });
+    expect(ids()).toEqual(['a', 'shared', 'other', 'b', 'shared']);
+    act(() => {
+      rows()[4].click();
+      rows()[2].dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(new Set(useSidebarSelectionStore.getState().selectedIds)).toEqual(
+      new Set(['other', 'b', 'shared']),
+    );
+    act(() => rows()[1].click());
+    expect(
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs).filter(
+        (tab) => tab.target.kind === 'node' && tab.target.nodeId === 'shared',
+      ),
+    ).toHaveLength(1);
+    act(() => {
+      useCanvasStore.setState({
+        nodes: nodes.map((node) =>
+          node.id === 'other' ? { ...node, position: { x: 0, y: 50 } } : node,
+        ),
+      });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(ids()).toEqual(['a', 'other', 'shared', 'b', 'shared']);
+    act(() => {
+      rows()
+        .find((row) => row.dataset.testid === 'topic-node-b')
+        ?.focus();
+      useCanvasStore.setState({
+        edges: edges.filter((edge) => edge.id !== 'b-shared'),
+      });
+    });
+    expect(ids().filter((id) => id === 'shared')).toHaveLength(1);
+    expect(
+      rows()
+        .find((row) => row.dataset.testid === 'topic-node-b')
+        ?.getAttribute('aria-expanded'),
+    ).toBeNull();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'topic-node-b',
+    );
+    expect(useCanvasStore.getState().nodes.some((node) => node.selected)).toBe(
+      false,
+    );
+    expect(
+      useCanvasStore.getState().nodes.every((node) => !node.parentId),
+    ).toBe(true);
+  });
+
   it('renders topic clusters, standalone Agents, and unclustered nodes and opens previews on click', () => {
     const nodes: Node[] = [
       {
@@ -880,7 +1001,7 @@ describe('CanvasTopicsPanel', () => {
         {
           id: 'node-space-preview',
           type: 'spacePreview',
-          position: { x: 400, y: 0 },
+          position: { x: 4000, y: 0 },
           data: { label: '', targetCanvasId: 'child-space-1' },
         },
       ],
@@ -1111,8 +1232,8 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'prompt-frame',
         type: 'frame',
-        position: { x: 300, y: 0 },
-        data: { label: 'prompt: hidden rules' },
+        position: { x: 3000, y: 0 },
+        data: { label: 'prompt: hidden rules', labelSource: 'user' },
       },
       {
         id: 'prompt-note',
@@ -1124,13 +1245,13 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'note-4',
         type: 'note',
-        position: { x: 600, y: 80 },
+        position: { x: 6000, y: 4000 },
         data: { label: 'Note 4', content: '# 4' },
       },
       {
         id: 'note-3',
         type: 'note',
-        position: { x: 600, y: 0 },
+        position: { x: 6000, y: 0 },
         data: { label: 'Note 3', content: '# 3' },
       },
     ];
@@ -1937,7 +2058,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-unread-old',
         type: 'question',
-        position: { x: 0, y: 200 },
+        position: { x: 0, y: 2000 },
         data: {
           label: 'Older unread Agent',
           threadId: 'studio-thread-old',
@@ -1949,7 +2070,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-viewed-agent',
         type: 'question',
-        position: { x: 0, y: 400 },
+        position: { x: 0, y: 4000 },
         data: {
           label: 'Recently active Agent',
           threadId: 'studio-thread-viewed',
@@ -1961,7 +2082,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-note',
         type: 'note',
-        position: { x: 300, y: 0 },
+        position: { x: 3000, y: 0 },
         data: { label: 'Workspace note', content: 'Notes' },
       },
     ];

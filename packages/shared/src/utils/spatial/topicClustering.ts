@@ -40,6 +40,11 @@ export interface TopicClusterableEdge {
   target: string;
 }
 
+/** Computed navigation relationships, never persisted as Canvas edges. */
+export type TopicNavigationRelation =
+  | { kind: 'affinity'; source: string; target: string }
+  | { kind: 'attachment'; source: string; target: string };
+
 export interface TopicCluster {
   /** Stable cluster identifier derived from the anchor node (`topic:<anchorNodeId>`). */
   id: string;
@@ -67,6 +72,8 @@ export type TopicWorkingItem =
     };
 
 export interface TopicClusteringResult {
+  /** Directed Agent -> content references, independent of Topic membership. */
+  attachmentsByAgent: ReadonlyMap<string, readonly string[]>;
   /** Working and instruction topic clusters containing related nodes. */
   clusters: TopicCluster[];
   /**
@@ -90,6 +97,8 @@ export interface TopicClusteringResult {
 }
 
 export interface ComputeTopicClustersOptions {
+  /** Affinities are symmetric; attachment source must be an Agent. */
+  virtualRelations?: readonly TopicNavigationRelation[];
   /** Include freehand `sketch` nodes in topic clustering. Defaults to `false`. */
   includeSketches?: boolean;
   /**
@@ -165,11 +174,12 @@ function lookupActivityOverride(
 }
 
 /**
- * Baseline connection-based topic clustering (Milestone 1).
+ * Connection-based navigation topic clustering.
  *
  * Groups visible Space nodes into connected topic clusters using:
  * - Explicit canvas edges (remapping PDF companion `noteNodeId` endpoints to their PDF node)
  * - Parent Frame membership (`parentId`)
+ * - Optional computed affinities (attachment references remain independent)
  *
  * Prompt and Skill instruction Frames (`classifySpaceInstructionFrame`) keep their own
  * child notes grouped together (`isInstruction: true`), while scoping edges between an
@@ -217,6 +227,7 @@ export function computeTopicClusters(
       standaloneAgentIds: [],
       standaloneAgentsAttentionStatus: 'idle',
       unclusteredNodeIds: [],
+      attachmentsByAgent: new Map(),
     };
   }
 
@@ -306,9 +317,34 @@ export function computeTopicClusters(
     }
   }
 
-  // 2. Connect nodes linked by non-scoping edges.
+  const attachmentsByAgent = new Map<string, Set<string>>();
+  const addAttachment = (agentId: string, contentId: string) => {
+    if (
+      candidateById.get(agentId)?.type !== 'question' ||
+      candidateById.get(contentId)?.type === 'question' ||
+      candidateById.get(contentId)?.type === 'frame'
+    ) {
+      return;
+    }
+    let attachments = attachmentsByAgent.get(agentId);
+    if (!attachments) {
+      attachments = new Set();
+      attachmentsByAgent.set(agentId, attachments);
+    }
+    attachments.add(contentId);
+  };
+
+  // 2. Connect nodes linked by non-scoping edges or computed affinities.
   const seenUndirectedEdges = new Set<string>();
-  for (const edge of edges) {
+  const relations: Array<{
+    source: string;
+    target: string;
+    kind: 'edge' | TopicNavigationRelation['kind'];
+  }> = [
+    ...edges.map((edge) => ({ ...edge, kind: 'edge' as const })),
+    ...(options?.virtualRelations ?? []),
+  ];
+  for (const edge of relations) {
     const s = ownedPdfNoteToPdf.get(edge.source) ?? edge.source;
     const t = ownedPdfNoteToPdf.get(edge.target) ?? edge.target;
     if (s === t) continue;
@@ -320,13 +356,24 @@ export function computeTopicClusters(
     const ownerT = instructionOwnerById.get(t) ?? null;
     if (ownerS !== ownerT) continue;
 
+    if (edge.kind === 'attachment') {
+      addAttachment(s, t);
+      continue;
+    }
+    if (edge.kind === 'edge') {
+      addAttachment(s, t);
+      addAttachment(t, s);
+    }
+
     const pairKey = s < t ? `${s}\0${t}` : `${t}\0${s}`;
     if (seenUndirectedEdges.has(pairKey)) continue;
     seenUndirectedEdges.add(pairKey);
 
     union(s, t);
-    degree.set(s, (degree.get(s) ?? 0) + 1);
-    degree.set(t, (degree.get(t) ?? 0) + 1);
+    if (edge.kind === 'edge') {
+      degree.set(s, (degree.get(s) ?? 0) + 1);
+      degree.set(t, (degree.get(t) ?? 0) + 1);
+    }
   }
 
   // Group candidate nodes by connected component.
@@ -614,6 +661,12 @@ export function computeTopicClusters(
   );
 
   return {
+    attachmentsByAgent: new Map(
+      Array.from(attachmentsByAgent, ([id, attachments]) => [
+        id,
+        Array.from(attachments),
+      ]),
+    ),
     clusters: [
       ...workingClusters.map((entry) => entry.cluster),
       ...orderedInstructionClusters,

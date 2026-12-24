@@ -6,6 +6,74 @@ import { describe, expect, it } from 'vitest';
 import { computeTopicClusters } from '../topicClustering.js';
 
 describe('computeTopicClusters', () => {
+  it('keeps affinities symmetric and directed attachment references independent of membership', () => {
+    const nodes = [
+      { id: 'a', type: 'question', data: { label: 'A' } },
+      { id: 'b', type: 'question', data: { label: 'B' } },
+      { id: 'n', type: 'note', data: { label: 'Note' } },
+    ];
+    const result = computeTopicClusters(nodes, [], {
+      virtualRelations: [
+        { kind: 'affinity', source: 'n', target: 'b' },
+        { kind: 'attachment', source: 'a', target: 'n' },
+      ],
+    });
+    expect(result.standaloneAgentIds).toEqual(['a']);
+    expect(result.clusters[0].nodeIds).toEqual(['b', 'n']);
+    expect(result.attachmentsByAgent.get('a')).toEqual(['n']);
+    expect(result.attachmentsByAgent.has('b')).toBe(false);
+  });
+
+  it('deduplicates reversed/shared attachment edges and keeps references with another source', () => {
+    const nodes = [
+      { id: 'a', type: 'question', data: {} },
+      { id: 'b', type: 'question', data: {} },
+      { id: 'pdf', type: 'pdf', data: { noteNodeId: 'owned' } },
+      { id: 'owned', type: 'note', data: {} },
+    ];
+    const result = computeTopicClusters(nodes, [
+      { source: 'owned', target: 'a' },
+      { source: 'a', target: 'pdf' },
+      { source: 'pdf', target: 'b' },
+      { source: 'a', target: 'b' },
+    ]);
+    expect(result.attachmentsByAgent.get('a')).toEqual(['pdf']);
+    expect(result.attachmentsByAgent.get('b')).toEqual(['pdf']);
+    const removed = computeTopicClusters(
+      nodes,
+      [{ source: 'pdf', target: 'b' }],
+      {
+        virtualRelations: [{ kind: 'attachment', source: 'a', target: 'pdf' }],
+      },
+    );
+    expect(removed.attachmentsByAgent.get('a')).toEqual(['pdf']);
+    expect(removed.attachmentsByAgent.get('b')).toEqual(['pdf']);
+  });
+
+  it('applies instruction boundary rules to virtual relations as well as explicit edges', () => {
+    const result = computeTopicClusters(
+      [
+        {
+          id: 'p',
+          type: 'frame',
+          data: { label: 'prompt: instructions', labelSource: 'user' },
+        },
+        { id: 'n', type: 'note', parentId: 'p', data: {} },
+        { id: 'a', type: 'question', data: {} },
+      ],
+      [{ source: 'n', target: 'a' }],
+      {
+        virtualRelations: [
+          { kind: 'affinity', source: 'a', target: 'n' },
+          { kind: 'attachment', source: 'a', target: 'n' },
+        ],
+      },
+    );
+    expect(result.standaloneAgentIds).toEqual(['a']);
+    expect(result.attachmentsByAgent.size).toBe(0);
+    expect(result.instructionClusters[0].nodeIds).toEqual(['n']);
+  });
+
   it('groups edge-connected nodes around their Agent anchor and separates standalone Agents and unclustered content', () => {
     const result = computeTopicClusters(
       [
