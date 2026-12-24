@@ -151,7 +151,7 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
           />
           {isWhiteAccent(
             accent || FRAME_DESIGN_CONFIG.appearance.defaultAccent,
-          ) && <CardOutline radius={radius} />}
+          ) && <CardOutline />}
         </div>
         <LayerLabel
           title={title}

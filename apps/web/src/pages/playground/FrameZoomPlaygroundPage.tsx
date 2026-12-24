@@ -316,7 +316,7 @@ function Card({ id, data }: NodeProps) {
       className="bg-surface text-fg-default relative h-full w-full p-6"
       style={{ ...noteSurfaceStyle(accent), borderRadius: radius }}
     >
-      {isWhiteAccent(accent) && <CardOutline radius={radius} />}
+      {isWhiteAccent(accent) && <CardOutline />}
       <ViewportSemanticPlaceholder
         active
         type="note"

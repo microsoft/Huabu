@@ -80,6 +80,9 @@ import type { TakeoverState } from '@/config/nodeTakeover';
 import type { ComponentPropsWithoutRef } from 'react';
 
 interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
+  nativeRadius: number;
+  borderInset: number;
+  scaleRadius: boolean;
   frameAppearance?: {
     frameId: string;
     accent: string | null;
@@ -88,12 +91,25 @@ interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
 }
 
 const SurfaceRoot = forwardRef<HTMLDivElement, SurfaceRootProps>(
-  ({ frameAppearance, ...props }, ref) =>
-    frameAppearance ? (
-      <CanvasFrameSurface ref={ref} {...frameAppearance} {...props} />
-    ) : (
-      <div ref={ref} {...props} />
-    ),
+  (
+    { frameAppearance, nativeRadius, borderInset, scaleRadius, ...props },
+    ref,
+  ) => {
+    const radius = useStore((state) =>
+      scaleRadius
+        ? canvasRadius(nativeRadius, state.transform[2])
+        : nativeRadius,
+    );
+    if (frameAppearance)
+      return <CanvasFrameSurface ref={ref} {...frameAppearance} {...props} />;
+    const style = {
+      ...props.style,
+      borderRadius: radius,
+      '--node-shell-radius': `${radius}px`,
+      '--node-inner-radius': `${Math.max(0, radius - borderInset)}px`,
+    };
+    return <div ref={ref} {...props} style={style} />;
+  },
 );
 SurfaceRoot.displayName = 'SurfaceRoot';
 
@@ -712,12 +728,6 @@ export const NodeWrapper = memo(
       type !== 'sketch' &&
       type !== 'question' &&
       type !== 'frame';
-    const shellRadius = useStore((state) =>
-      hasCardSurface
-        ? canvasRadius(nativeRadius, state.transform[2])
-        : nativeRadius,
-    );
-    const innerRadius = Math.max(0, shellRadius - borderInset);
     const isDocumentReading =
       (type === 'pdf' || type === 'web') && presentation.mode === 'reading';
     const paintsCardChrome = hasCardSurface && !isDocumentReading;
@@ -806,6 +816,9 @@ export const NodeWrapper = memo(
 
         <SurfaceRoot
           ref={setNodeRoot}
+          nativeRadius={nativeRadius}
+          borderInset={borderInset}
+          scaleRadius={hasCardSurface && !frameSuppressed}
           data-node-surface={id}
           onKeyDown={handleCanvasFocusEscape}
           frameAppearance={
@@ -902,10 +915,6 @@ export const NodeWrapper = memo(
             ...(isDocumentReading && {
               backgroundColor: 'transparent',
             }),
-            ...(type !== 'frame' && {
-              borderRadius: shellRadius,
-              '--node-shell-radius': `${shellRadius}px`,
-            }),
           }}
           data-lod={renderMode}
           data-frame-suppressed={frameSuppressed || undefined}
@@ -928,7 +937,7 @@ export const NodeWrapper = memo(
               width={nodeWidth}
               height={nodeHeight}
               label={farLabel}
-              borderRadius={innerRadius}
+              borderRadius="var(--node-inner-radius)"
             />
           )}
 
@@ -963,14 +972,10 @@ export const NodeWrapper = memo(
 
               allowOverflow ? 'overflow-visible' : 'overflow-hidden',
             )}
-            style={
-              type === 'frame'
-                ? { borderRadius: 'inherit' }
-                : ({
-                    borderRadius: innerRadius,
-                    '--node-inner-radius': `${innerRadius}px`,
-                  } as React.CSSProperties)
-            }
+            style={{
+              borderRadius:
+                type === 'frame' ? 'inherit' : 'var(--node-inner-radius)',
+            }}
           >
             {children}
           </div>
@@ -978,9 +983,7 @@ export const NodeWrapper = memo(
           {hasCardSurface &&
             !hasMediaBorderOverlay &&
             accent &&
-            isWhiteAccent(accent) && (
-              <CardOutline radius={shellRadius} inset={borderInset} />
-            )}
+            isWhiteAccent(accent) && <CardOutline inset={borderInset} />}
           {/* Paint media borders above the content without shrinking its aspect-ratio box. */}
           {hasMediaBorderOverlay && (
             <div

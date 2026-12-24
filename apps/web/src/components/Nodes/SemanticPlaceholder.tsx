@@ -37,7 +37,7 @@ interface SemanticPlaceholderProps {
   height: number;
   zoom: number;
   label?: SemanticLabel;
-  borderRadius?: number;
+  borderRadius?: number | string;
 }
 
 /** Keep continuous zoom updates inside the lightweight visible label layer. */

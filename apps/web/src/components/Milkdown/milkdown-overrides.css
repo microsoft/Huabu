@@ -175,6 +175,10 @@
   color: var(--fg-muted);
 }
 
+.huabu-note-content-host .ProseMirror :is(strong, b) {
+  font-weight: 600;
+}
+
 .huabu-note-content-host
   .ProseMirror
   :is(h1, h2, h3, h4, h5, h6, strong, b):not(
@@ -419,6 +423,11 @@
 .milkdown .milkdown-table-block th,
 .milkdown .milkdown-table-block td {
   border-color: var(--edge-default);
+}
+
+/* Read-only canvas Notes render native tables without Crepe's table block. */
+.huabu-note-content-host .ProseMirror table :is(th, td) {
+  border: 1px solid var(--edge-default);
 }
 
 /* Shared navigation affordance for Chat and expanded Notes. */

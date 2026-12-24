@@ -74,7 +74,7 @@ export const CanvasFrameSurface = forwardRef<
         {!overview &&
           isWhiteAccent(
             props.accent || FRAME_DESIGN_CONFIG.appearance.defaultAccent,
-          ) && <CardOutline radius={radius} />}
+          ) && <CardOutline />}
       </FrameSurface>
     );
   },

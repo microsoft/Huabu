@@ -674,23 +674,26 @@ test('white Frame and Note boundaries scale with the canvas across takeover', as
   const frame = shell(page, 'outer');
   const note = shell(page, 'note');
   for (const surface of [frame, note]) {
-    await expect(surface.locator('[data-card-outline] rect')).toHaveAttribute(
-      'stroke',
-      'var(--edge-default)',
-    );
+    const outline = surface.locator('[data-card-outline]');
+    expect(
+      await outline.evaluate((el) => (el as HTMLElement).style.borderColor),
+    ).toBe('var(--edge-default)');
   }
   await zoomTo(page, 0.1);
   const veil = region(page, 'outer').locator('[data-frame-region-veil]');
-  for (const surface of [veil, frame, note]) {
+  for (const surface of [veil, frame]) {
     await expect(surface).toHaveCSS('border-top-left-radius', '80px');
   }
-  for (const surface of [veil, note]) {
-    await expect(surface.locator('[data-card-outline] rect')).toHaveCSS(
-      'stroke-width',
-      '2px',
-    );
-  }
+  await expect(veil.locator('[data-card-outline]')).toHaveCSS(
+    'border-top-width',
+    '1px',
+  );
   await expect(frame.locator('[data-card-outline]')).toHaveCount(0);
+  // The 28 × 14 screen box forces CSS to clamp both corner axes together.
+  await zoomTo(page, 0.02);
+  const edge = veil.locator('[data-card-outline]');
+  await expect(edge).toHaveCSS('border-radius', '400px');
+  expect(await edge.boundingBox()).toEqual(await veil.boundingBox());
 });
 
 test('neutral Frame count uses muted text in both themes', async ({ page }) => {

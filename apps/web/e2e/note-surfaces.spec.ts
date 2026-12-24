@@ -140,9 +140,8 @@ test('Notes share a weaker accent surface across zoom inside and outside Frames'
             hostBackground: getComputedStyle(host).backgroundColor,
             frameBackground: getComputedStyle(frame).backgroundColor,
             fade: getComputedStyle(fade).backgroundImage,
-            outline: shell
-              .querySelector('[data-card-outline] rect')
-              ?.getAttribute('stroke'),
+            outline: shell.querySelector<HTMLElement>('[data-card-outline]')
+              ?.style.borderColor,
             borderWidth: style.borderWidth,
             width: shell.offsetWidth,
             height: shell.offsetHeight,

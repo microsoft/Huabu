@@ -227,8 +227,8 @@ describe('NodeWrapper radius contract', () => {
       expect(shell.style.getPropertyValue('--node-shell-radius')).toBe(
         `${radius}px`,
       );
-      expect(content.style.borderRadius).toBe(`${inner}px`);
-      expect(content.style.getPropertyValue('--node-inner-radius')).toBe(
+      expect(content.style.borderRadius).toBe('var(--node-inner-radius)');
+      expect(shell.style.getPropertyValue('--node-inner-radius')).toBe(
         `${inner}px`,
       );
       expect(content.classList.contains('overflow-hidden')).toBe(true);
@@ -236,7 +236,7 @@ describe('NodeWrapper radius contract', () => {
         '.semantic-lod-placeholder',
       );
       if (placeholder)
-        expect(placeholder.style.borderRadius).toBe(`${inner}px`);
+        expect(placeholder.style.borderRadius).toBe('var(--node-inner-radius)');
     }
   });
 
@@ -341,9 +341,9 @@ describe('NodeWrapper radius contract', () => {
     'honors custom and square %s corners',
     (type) => {
       for (const radius of [31, 0]) {
-        const { shell, content } = render({ type, borderRadius: radius });
+        const { shell } = render({ type, borderRadius: radius });
         expect(shell.style.borderRadius).toBe(`${radius}px`);
-        expect(content.style.borderRadius).toBe(
+        expect(shell.style.getPropertyValue('--node-inner-radius')).toBe(
           `${Math.max(0, radius - (type === 'image' || type === 'video' ? 0 : 1))}px`,
         );
       }
@@ -365,7 +365,10 @@ describe('NodeWrapper radius contract', () => {
         );
         expect(shell.classList.contains('border-3')).toBe(false);
         expect(content.classList.contains('p-0')).toBe(true);
-        expect(content.style.borderRadius).toBe(shell.style.borderRadius);
+        expect(content.style.borderRadius).toBe('var(--node-inner-radius)');
+        expect(shell.style.getPropertyValue('--node-inner-radius')).toBe(
+          shell.style.borderRadius,
+        );
         expect(border?.parentElement).toBe(shell);
         expect(border?.getAttribute('aria-hidden')).toBe('true');
         for (const name of [
@@ -401,7 +404,10 @@ describe('NodeWrapper radius contract', () => {
       expect(border?.parentElement).toBe(shell);
       expect(border?.style.borderWidth).toBe('1px');
       expect(border?.hasAttribute('data-node-image-border')).toBe(false);
-      expect(content.style.borderRadius).toBe(shell.style.borderRadius);
+      expect(content.style.borderRadius).toBe('var(--node-inner-radius)');
+      expect(shell.style.getPropertyValue('--node-inner-radius')).toBe(
+        shell.style.borderRadius,
+      );
       // The colour is the Note boundary's, whatever the accent.
       expect(nodeBoundaryOverlays('web', { src })).toBe(true);
       expect(nodeLayoutBorderInset('web', { src })).toBe(0);
@@ -444,8 +450,6 @@ describe('NodeWrapper radius contract', () => {
   ] as const)(
     'paints only white %s boundaries in every presentation',
     (type) => {
-      // Happy DOM drops modern CSS color values; assert the assigned CSS here
-      // and verify computed colors and overlay inheritance in Chromium.
       const borderColor = spyOnAssignedStyle('border-color');
       for (const accent of ['teal', 'white', '#008080', undefined]) {
         const resolved = nodeAccentToken(type, accent);
@@ -464,7 +468,8 @@ describe('NodeWrapper radius contract', () => {
                 typeof NodeWrapper
               >['data'],
             });
-            expect(borderColor).toHaveBeenLastCalledWith(
+            const assignment = borderColor.mock.contexts.lastIndexOf(shell);
+            expect(borderColor.mock.calls[assignment]?.[0]).toBe(
               suppressed
                 ? frameRegionSurfaceStyle(resolved, color).borderColor
                 : color,
@@ -500,9 +505,8 @@ describe('NodeWrapper radius contract', () => {
       const { shell: reading } = render({ type });
       expect(reading.style.backgroundColor).toBe('transparent');
       expect(
-        reading
-          .querySelector('[data-card-outline] rect')
-          ?.getAttribute('stroke'),
+        reading.querySelector<HTMLElement>('[data-card-outline]')?.style
+          .borderColor,
       ).toBe('var(--edge-default)');
       expect(reading.style.borderWidth).toBe('1px');
       expect(reading.classList.contains('border-solid')).toBe(true);

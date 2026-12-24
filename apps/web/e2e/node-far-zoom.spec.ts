@@ -424,6 +424,25 @@ for (const height of [86, 180, 400]) {
   });
 }
 
+test('read-only Note tables keep grid lines at native and enlarged zoom', async ({
+  page,
+}) => {
+  await mountNodes(page, {
+    zoom: 1,
+    description: '| A | B |\n| --- | --- |\n| one | two |',
+  });
+  const table = shell(page, 'note').locator('.ProseMirror table');
+  for (const zoom of [1, 1.5]) {
+    await zoomTo(page, zoom, 'note');
+    for (const tag of ['th', 'td']) {
+      const cell = table.locator(tag).first();
+      await expect(cell).toBeVisible();
+      await expect(cell).toHaveCSS('border-top-width', '1px');
+      await expect(cell).toHaveCSS('border-left-style', 'solid');
+    }
+  }
+});
+
 test('tall Notes fill available height with later paragraphs', async ({
   page,
 }) => {
