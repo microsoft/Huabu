@@ -156,6 +156,263 @@ describe('CanvasTopicsPanel', () => {
     container = null;
   });
 
+  it('keeps only Agent roots with collapsed, shared, all-type attachments without regrouping or changing Active', async () => {
+    const distance = vi.spyOn(StudioTopicProximity.prototype, 'updateSteps');
+    const nodes: Node[] = [
+      {
+        id: 'task',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Task' },
+      },
+      {
+        id: 'a',
+        type: 'question',
+        parentId: 'task',
+        position: { x: 0, y: 0 },
+        data: { label: 'A', threadId: 'ta', lastActivityAt: 200 },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 3000, y: 0 },
+        data: { label: 'B', threadId: 'tb', lastActivityAt: 100 },
+      },
+      {
+        id: 'c',
+        type: 'question',
+        position: { x: 6000, y: 0 },
+        data: { label: 'C', threadId: 'tc' },
+      },
+      {
+        id: 'shared',
+        type: 'note',
+        position: { x: 9000, y: 0 },
+        data: {
+          label: 'Shared',
+          content: 'Shared resource',
+          agentSources: [
+            { threadId: 'ta', kind: 'create', at: 1 },
+            { threadId: 'tb', kind: 'update', at: 2 },
+          ],
+        },
+      },
+      {
+        id: 'ink',
+        type: 'sketch',
+        position: { x: 9000, y: 500 },
+        data: { label: 'Ink' },
+      },
+      {
+        id: 'loose',
+        type: 'note',
+        position: { x: 12_000, y: 0 },
+        data: { label: 'Loose' },
+      },
+      {
+        id: 'static',
+        type: 'frame',
+        position: { x: 15_000, y: 0 },
+        data: { label: 'Static' },
+      },
+      {
+        id: 'static-note',
+        type: 'note',
+        parentId: 'static',
+        position: { x: 0, y: 0 },
+        data: { label: 'Static note' },
+      },
+    ];
+    const edges: Edge[] = [{ id: 'ink-source', source: 'ink', target: 'a' }];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const rows = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>('[data-topic-row]') ?? [],
+      );
+    const ids = () =>
+      rows().map((row) => row.dataset.testid?.replace('topic-node-', ''));
+    const agent = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+    const sectionIds = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-section-topic:"]',
+        ) ?? [],
+      ).map((row) => row.dataset.testid);
+    const active = () =>
+      container?.querySelector('[data-testid="studio-active-agents"]')
+        ?.textContent;
+    const originalSections = sectionIds();
+    const originalActive = active();
+    const originalWork = distance.mock.calls.length;
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('ink')).toBeNull();
+    expect(agent('loose')).not.toBeNull();
+
+    act(() => useLayerFilterStore.getState().toggleKey('question'));
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    expect(sectionIds()).toEqual(['topic-section-topic:task']);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('false');
+    expect(active()).toBe(originalActive);
+    expect(useSearchStore.getState().nodeTypes).toEqual(['question']);
+    act(() => {
+      agent('a')?.focus();
+      agent('a')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      );
+    });
+    expect(ids()).toEqual(['a', 'shared', 'ink', 'b', 'c']);
+    act(() =>
+      agent('b')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      ),
+    );
+    expect(ids()).toEqual(['a', 'shared', 'ink', 'b', 'shared', 'c']);
+    const shared = rows().filter(
+      (row) => row.dataset.testid === 'topic-node-shared',
+    );
+    expect(shared[0].dataset.topicRow).not.toBe(shared[1].dataset.topicRow);
+    act(() => {
+      shared[0].click();
+      shared[1].click();
+    });
+    expect(
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs).filter(
+        (tab) => tab.target.kind === 'node' && tab.target.nodeId === 'shared',
+      ),
+    ).toHaveLength(1);
+    act(() => {
+      agent('ink')?.focus();
+      agent('ink')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(agent('a'));
+    act(() =>
+      agent('a')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      ),
+    );
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(distance.mock.calls.length).toBe(originalWork);
+
+    act(() => useSearchStore.setState({ query: 'Agent' }));
+    expect(rows()).toEqual([]);
+    expect(useSearchStore.getState().nodeTypes).toEqual(['question']);
+    act(() => useSearchStore.setState({ query: '' }));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    const resumedWork = distance.mock.calls.length;
+    act(() => useLayerFilterStore.getState().toggleKey('note'));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('ink')).toBeNull();
+    expect(agent('loose')).not.toBeNull();
+    act(() => useLayerFilterStore.getState().toggleKey('note'));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    act(() => useLayerFilterStore.getState().resetFilters());
+    expect(sectionIds()).toEqual(originalSections);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(distance.mock.calls.length).toBe(resumedWork);
+    expect(useCanvasStore.getState().nodes).toEqual(nodes);
+    expect(useCanvasStore.getState().edges).toEqual(edges);
+    distance.mockRestore();
+  });
+
+  it('restores focus when Agent filtering removes a row but leaves toolbar focus alone', async () => {
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'loose',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Loose' },
+        },
+      ],
+      edges: [],
+    });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const note = () =>
+      container?.querySelector<HTMLElement>('[data-testid="topic-node-loose"]');
+    act(() => {
+      note()?.focus();
+      useLayerFilterStore.getState().toggleKey('question');
+    });
+    expect(document.activeElement?.getAttribute('data-topic-space')).toBe(
+      'space-1',
+    );
+    act(() => useLayerFilterStore.getState().resetFilters());
+    const toolbar = container?.querySelector<HTMLElement>(
+      '[data-layer-filter-bar] button',
+    );
+    expect(toolbar).not.toBeNull();
+    act(() => {
+      note()?.focus();
+      toolbar?.focus();
+      useLayerFilterStore.getState().toggleKey('question');
+    });
+    expect(document.activeElement).toBe(toolbar);
+  });
+
+  it('offers the Agent filter from remote summaries without eagerly loading collapsed Spaces', async () => {
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: '', nodes: [], edges: [] });
+    useWorkspaceStore.setState({ spaceTitles: { remote: 'Remote' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1');
+    useHiddenSpacesStore.setState({
+      hiddenCanvasIds: ['remote'],
+      showHiddenSpaces: true,
+    });
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'remote',
+        title: 'Remote',
+        updatedAt: 1,
+        agents: [
+          {
+            nodeId: 'remote-agent',
+            threadId: 'tr',
+            title: 'Remote Agent',
+            status: 'idle',
+            lastActivityAt: 1,
+          },
+        ],
+      },
+    ];
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const filterMenu = container?.querySelector<HTMLElement>(
+      '[data-layer-filter-chips] button',
+    );
+    expect(filterMenu).not.toBeNull();
+    await act(async () => filterMenu?.click());
+    const agentFilter = document.querySelector<HTMLElement>(
+      '[role="menuitemcheckbox"]',
+    );
+    expect(agentFilter?.textContent).toContain('Agent');
+    act(() => agentFilter?.click());
+    expect(useLayerFilterStore.getState().selectedKeys).toEqual(
+      new Set(['question']),
+    );
+    expect(mocks.getCanvas).not.toHaveBeenCalled();
+    expect(
+      container?.querySelector('[data-testid="topic-space-remote"]'),
+    ).not.toBeNull();
+    expect(
+      container
+        ?.querySelector('[data-testid="topic-space-remote"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
   it('refreshes participation attachments across Topics without distance work or stale source references', async () => {
     const distance = vi.spyOn(StudioTopicProximity.prototype, 'updateSteps');
     const sources = [

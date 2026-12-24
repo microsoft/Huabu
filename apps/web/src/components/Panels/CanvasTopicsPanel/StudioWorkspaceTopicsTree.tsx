@@ -584,6 +584,14 @@ export function StudioWorkspaceTopicsTree({
     return combined;
   }, [canvasId, pooledDocuments, primaryNodes]);
 
+  const hasRemoteAgents = remoteSpaces.some((space) => space.agents.length > 0);
+  const filterNodes = useMemo(
+    () =>
+      hasRemoteAgents
+        ? [...allLoadedNodes, { type: 'question', data: {} }]
+        : allLoadedNodes,
+    [allLoadedNodes, hasRemoteAgents],
+  );
   const {
     selectedKeys,
     showMissingOnly,
@@ -592,7 +600,13 @@ export function StudioWorkspaceTopicsTree({
     availableKeys,
     missingNodeCount,
     isFilterActive,
-  } = useLayerFilterModel(allLoadedNodes);
+  } = useLayerFilterModel(filterNodes);
+  const agentsOnly =
+    selectedKeys.size === 1 &&
+    selectedKeys.has('question') &&
+    !showMissingOnly &&
+    !isSearchActive;
+  const agentSectionPrefix = agentsOnly ? 'agents-only:agent:' : 'agent:';
 
   const [geometrySpaceIds, setGeometrySpaceIds] = useState(
     () => new Set<string>(),
@@ -840,6 +854,7 @@ export function StudioWorkspaceTopicsTree({
                     ? sortActivityOverrides
                     : undefined,
                 includeSketches: selectedKeys.has('sketch') || showMissingOnly,
+                includeSketchAttachments: true,
               });
         if (unfilteredSnapshot && cached?.result !== unfilteredSnapshot) {
           snapshotCache.set(spaceId, {
@@ -967,13 +982,17 @@ export function StudioWorkspaceTopicsTree({
           snapshot,
           attachments: projectStudioTopicAttachments(
             new Set(
-              snapshot
-                ? [
-                    ...snapshot.clusters.flatMap((cluster) => cluster.nodeIds),
-                    ...snapshot.standaloneAgentIds,
-                    ...snapshot.unclusteredNodeIds,
-                  ]
-                : [],
+              agentsOnly
+                ? nodeById.keys()
+                : snapshot
+                  ? [
+                      ...snapshot.clusters.flatMap(
+                        (cluster) => cluster.nodeIds,
+                      ),
+                      ...snapshot.standaloneAgentIds,
+                      ...snapshot.unclusteredNodeIds,
+                    ]
+                  : [],
             ),
             nodeById,
             snapshot?.attachmentsByAgent ?? new Map(),
@@ -1018,6 +1037,7 @@ export function StudioWorkspaceTopicsTree({
       };
     }, [
       activeTabTarget,
+      agentsOnly,
       canvasId,
       canvasTitle,
       hiddenCanvasIds,
@@ -1110,6 +1130,15 @@ export function StudioWorkspaceTopicsTree({
     [],
   );
 
+  const toggleAgentAttachments = useCallback(
+    (spaceId: string, agentId: string) =>
+      toggleCollapseKey(
+        `sub:${spaceId}:${agentSectionPrefix}${agentId}`,
+        agentsOnly,
+      ),
+    [agentSectionPrefix, agentsOnly, toggleCollapseKey],
+  );
+
   // Retain pooled documents for all currently expanded non-primary Space rows.
   const expandedPooledSpaceKey = useMemo(() => {
     if (!isContentMounted || isCollapsed) return '';
@@ -1176,9 +1205,13 @@ export function StudioWorkspaceTopicsTree({
         projection: entry.attachments,
         depth,
         isCollapsed: (agentId) =>
-          isSubSectionCollapsed(entry.canvasId, `agent:${agentId}`),
+          isSubSectionCollapsed(
+            entry.canvasId,
+            `${agentSectionPrefix}${agentId}`,
+            agentsOnly,
+          ),
       }),
-    [geometryBySpace, isSubSectionCollapsed],
+    [agentSectionPrefix, agentsOnly, geometryBySpace, isSubSectionCollapsed],
   );
 
   const orderedRowsBySpace = useMemo(() => {
@@ -1432,9 +1465,22 @@ export function StudioWorkspaceTopicsTree({
     const replacement =
       rows.find((row) => row.id === focused.row.id) ??
       rows.find((row) => row.nodeId === focused.row.nodeId) ??
-      rows.find((row) => row.id === focused.row.parentId);
+      rows.find((row) => row.id === focused.row.parentId) ??
+      rows[0];
     focusedOccurrence.current = null;
     if (replacement) focusTopicRow(replacement.id);
+    else {
+      const spaces =
+        topicsTreeRef.current?.querySelectorAll<HTMLElement>(
+          '[data-topic-space]',
+        );
+      for (const space of spaces ?? []) {
+        if (space.dataset.topicSpace === focused.canvasId) {
+          space.focus();
+          break;
+        }
+      }
+    }
   }, [focusTopicRow, orderedRowsBySpace]);
 
   const activateGlobalAgent = useCallback(
@@ -1529,7 +1575,7 @@ export function StudioWorkspaceTopicsTree({
           isCollapsible={row.attachmentCount > 0}
           isCollapsed={row.collapsed}
           onToggleCollapse={() =>
-            toggleCollapseKey(`sub:${entry.canvasId}:agent:${node.id}`, false)
+            toggleAgentAttachments(entry.canvasId, node.id)
           }
           icon={<LayerNodeIcon node={node} />}
           label={getNodeLabel(node)}
@@ -1700,10 +1746,7 @@ export function StudioWorkspaceTopicsTree({
             if (event.key === 'ArrowRight' && row.attachmentCount > 0) {
               event.preventDefault();
               if (row.collapsed) {
-                toggleCollapseKey(
-                  `sub:${entry.canvasId}:agent:${node.id}`,
-                  false,
-                );
+                toggleAgentAttachments(entry.canvasId, node.id);
               } else if (orderedRows[idx + 1]?.parentId === row.id) {
                 focusTopicRow(orderedRows[idx + 1].id);
               }
@@ -1712,10 +1755,7 @@ export function StudioWorkspaceTopicsTree({
             if (event.key === 'ArrowLeft') {
               if (row.attachmentCount > 0 && !row.collapsed) {
                 event.preventDefault();
-                toggleCollapseKey(
-                  `sub:${entry.canvasId}:agent:${node.id}`,
-                  false,
-                );
+                toggleAgentAttachments(entry.canvasId, node.id);
               } else if (row.parentId) {
                 event.preventDefault();
                 focusTopicRow(row.parentId);
@@ -1799,7 +1839,7 @@ export function StudioWorkspaceTopicsTree({
       spaceTitles,
       studioSelectedCanvasId,
       studioSelectedIds,
-      toggleCollapseKey,
+      toggleAgentAttachments,
       t,
     ],
   );
@@ -1920,8 +1960,10 @@ export function StudioWorkspaceTopicsTree({
           <TreeRowItem
             depth={0}
             role="treeitem"
+            tabIndex={0}
             aria-expanded={!spaceCollapsed}
             data-testid={`topic-space-${entry.canvasId}`}
+            data-topic-space={entry.canvasId}
             icon={
               <SectionHeaderIcon
                 icon={<SpaceSectionIcon size={14} className="h-3.5! w-3.5!" />}
@@ -2207,6 +2249,7 @@ export function StudioWorkspaceTopicsTree({
       </div>
       <LayerFilterBar
         availableKeys={availableKeys}
+        showSingleFilter={availableKeys.includes('question')}
         selectedKeys={selectedKeys}
         onToggleKey={toggleKey}
         hasAnyFrame={visibleSpaces.length > 0}

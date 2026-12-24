@@ -73,6 +73,30 @@ test('Studio attachments retain shared references and refresh settled geometry w
     );
   await expect.poll(ids).toEqual(['a', 'n1', 'n2', 'b', 'n1', 'nearby']);
   const agentA = page.getByTestId('topic-node-a');
+  const agentFilter = page.locator('[data-layer-filter-key="question"]');
+  await agentFilter.click();
+  await expect(agentFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(ids).toEqual(['a', 'b']);
+  await expect(agentA).toHaveAttribute('aria-expanded', 'false');
+  await agentA.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(ids).toEqual(['a', 'n1', 'n2', 'b']);
+  await page.getByTestId('topic-node-b').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('topic-node-n1')).toHaveCount(2);
+  await agentA.focus();
+  await page.keyboard.press('ArrowLeft');
+  await agentFilter.click();
+  await expect(agentFilter).toBeFocused();
+  await expect(agentA).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(ids).toEqual(['a', 'n1', 'n2', 'b', 'n1', 'nearby']);
+  await agentFilter.click();
+  await expect(agentA).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('topic-node-b')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await agentFilter.click();
   await agentA.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(page.getByTestId('topic-node-n1')).toHaveCount(1);

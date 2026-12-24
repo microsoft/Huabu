@@ -131,6 +131,8 @@ export interface ComputeTopicClustersOptions {
   virtualRelations?: readonly TopicNavigationRelation[];
   /** Include freehand `sketch` nodes in topic clustering. Defaults to `false`. */
   includeSketches?: boolean;
+  /** Expose Sketch attachments without including Sketches in Topic membership. */
+  includeSketchAttachments?: boolean;
   /**
    * Optional per-node sort-priority floor overrides (for example, latching an
    * unread Agent's status while its Preview tab remains open so marking it
@@ -238,10 +240,18 @@ export function computeTopicClusters(
 
   const candidateNodes: TopicClusterableNode[] = [];
   const candidateById = new Map<string, TopicClusterableNode>();
+  const attachmentCandidateById = new Map<string, TopicClusterableNode>();
   const orderIndexById = new Map<string, number>();
 
   for (const node of nodes) {
     if (ownedPdfNoteToPdf.has(node.id)) continue;
+    if (
+      includeSketches ||
+      options?.includeSketchAttachments ||
+      node.type !== 'sketch'
+    ) {
+      attachmentCandidateById.set(node.id, node);
+    }
     if (!includeSketches && node.type === 'sketch') continue;
     orderIndexById.set(node.id, candidateNodes.length);
     candidateNodes.push(node);
@@ -288,7 +298,7 @@ export function computeTopicClusters(
         found = currentId;
         break;
       }
-      currentId = candidateById.get(currentId)?.parentId;
+      currentId = attachmentCandidateById.get(currentId)?.parentId;
     }
     for (const id of visited) {
       if (!instructionOwnerById.has(id)) {
@@ -297,7 +307,7 @@ export function computeTopicClusters(
     }
     return found;
   };
-  for (const node of candidateNodes) {
+  for (const node of attachmentCandidateById.values()) {
     resolveInstructionOwner(node.id);
   }
 
@@ -350,9 +360,9 @@ export function computeTopicClusters(
   const attachmentsByAgent = new Map<string, Set<string>>();
   const addAttachment = (agentId: string, contentId: string) => {
     if (
-      candidateById.get(agentId)?.type !== 'question' ||
-      candidateById.get(contentId)?.type === 'question' ||
-      candidateById.get(contentId)?.type === 'frame'
+      attachmentCandidateById.get(agentId)?.type !== 'question' ||
+      attachmentCandidateById.get(contentId)?.type === 'question' ||
+      attachmentCandidateById.get(contentId)?.type === 'frame'
     ) {
       return;
     }
@@ -378,7 +388,8 @@ export function computeTopicClusters(
     const s = ownedPdfNoteToPdf.get(edge.source) ?? edge.source;
     const t = ownedPdfNoteToPdf.get(edge.target) ?? edge.target;
     if (s === t) continue;
-    if (!candidateById.has(s) || !candidateById.has(t)) continue;
+    if (!attachmentCandidateById.has(s) || !attachmentCandidateById.has(t))
+      continue;
 
     // Ignore scoping edges touching Prompt/Skill Frames or crossing an
     // instruction Frame boundary.
@@ -394,6 +405,7 @@ export function computeTopicClusters(
       addAttachment(s, t);
       addAttachment(t, s);
     }
+    if (!candidateById.has(s) || !candidateById.has(t)) continue;
 
     const pairKey = s < t ? `${s}\0${t}` : `${t}\0${s}`;
     if (seenUndirectedEdges.has(pairKey)) continue;

@@ -28,6 +28,8 @@ interface LayerFilterBarProps {
    * {@link LayerFilterKey} for the encoding.
    */
   availableKeys: LayerFilterKey[];
+  /** Keep a sole known type selectable in a lazily loaded Workspace tree. */
+  showSingleFilter?: boolean;
   /**
    * Whitelist of filter keys the user has clicked. An empty set means
    * "no explicit type constraint"; the ordinary hierarchy applies its
@@ -83,6 +85,7 @@ interface LayerFilterBarProps {
  */
 export const LayerFilterBar = ({
   availableKeys,
+  showSingleFilter = false,
   selectedKeys,
   onToggleKey,
   hasAnyFrame,
@@ -92,7 +95,8 @@ export const LayerFilterBar = ({
   collapseAllTitles,
 }: LayerFilterBarProps) => {
   const { t } = useTranslation();
-  const showChipRow = availableKeys.length >= 2;
+  const showChipRow =
+    availableKeys.length >= 2 || (showSingleFilter && availableKeys.length > 0);
   const showCollapseAll = hasAnyFrame && !isSearchActive;
   const chipRowRef = useRef<HTMLDivElement>(null);
   const [chipRowWidth, setChipRowWidth] = useState(0);
