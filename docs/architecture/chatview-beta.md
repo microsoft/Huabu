@@ -1,6 +1,6 @@
 # ChatView Beta Lab
 
-This is an isolated Phase 1–2 experiment on `beta/chatview`, based on `742bdf890cabcd353888cf34069237b81dbf1268`. It is not the fix for #705, a product replacement, a public package or a mainline delivery. It adds no dependencies, backend requests, event subscribers, product routes or permission actions. The recorded PR base `alpha` is metadata only; this experiment must not be pushed or submitted there.
+This is an isolated frontend experiment on `beta/chatview`, based on `742bdf890cabcd353888cf34069237b81dbf1268`. It is not the fix for #705, a product replacement, a public package or a mainline delivery. It adds no dependencies, backend requests, event subscribers, product routes or permission actions. The recorded PR base `alpha` is metadata only; this experiment must not be pushed or submitted there.
 
 ## Single-engine Beta panel (M1)
 
@@ -12,6 +12,16 @@ pnpm --filter @huabu/web exec vite preview --config vite.chatview.config.ts --mo
 Open `http://127.0.0.1:5397/` or serve only `apps/web/dist/chatview-panel/` at a separate origin root. This static build mounts the same `ChatPanelView` presentation used by the application, with a memory-only session and ChatView as its only transcript. It does not mount the production ChatPanel container, composer or history hooks. Connections are disabled by CSP. The ordinary Huabu build is unchanged in behavior; the Beta build does not serve ordinary conversations.
 
 The fixture starts following a new synthetic turn. Scroll up to take control, prepend earlier history, expand checks, copy closed code blocks, leave and return to the tab, or explicitly follow latest. At tick 180 the simulator pauses until the user dismisses a simulated request. Dismissal never calls a service. The panel uses CodeMirror's existing Markdown parser for headings, emphasis and inline code, with other syntax preserved as text. The whole Milkdown card depends on canvas state and host actions, so this isolated build does not mount it or claim renderer parity. `getSnapshotBeforeUpdate` captures a source element before React mutates layout; the shared reading controller reconciles the residual before paint. Restoration is by block or code line, not an exact character within wrapped prose.
+
+## Concurrent reading and paired measurement (M2)
+
+Select **Pressure** to increase replay speed from 10 to 25 updates per second, load a delayed inline chart and alternate the preview above the live answer every 24 updates. Scroll up while the answer grows. **Reader** shows compact progress; switch to **Developer** for commands, statuses, source IDs and revisions. Explicit tool disclosure choices override profile defaults. Neither profile replays the data or reissues a request. **Inspect** shows the source anchor, mode, mounted block count, recent size and scroll changes and time from replay start to layout effect (not paint).
+
+Build the panel as above and the separate reference as below, then run `pnpm --filter @huabu/web exec playwright test --config playwright.chatview-panel.config.ts`. The runner starts both static previews on loopback, ports 5397 and 5398, in fresh browser contexts. Do not deploy the reference. Its legacy localization module may initialize a language preference in that disposable context. The synthetic panel uses no persistent session storage. Only `?manual` exposes the panel's step driver.
+
+The paired probe fixes the reading area at 720×540 in a 1000×800 browser, opens the reference activity group, aligns on the same tool and then the same source paragraph, and drives eight upward 24px wheel inputs with tool, preview, page and tail updates. It compares captured text-strip displacement and separately records the DOM position of Trace 17. Tool time is a single replay-dispatch to first captured crop matching the settled Build label, not a percentile or physical display latency. Missing matches are inconclusive. Reversed captures must reveal motion in the wrong direction. Pre-update frames must not qualify as updated. The live pressure test exercises delayed image loading separately.
+
+One local Chromium run on 2026-12-24 observed 192px of painted travel, 0px reverse motion across nine matched moving/steady pairs, no unmatched pairs and 0px idle source drift for the panel. The reference showed up to 79px reverse displacement among 20 matched pairs, with six unmatched pairs. Source geometry moved outside the viewport in the reference, so its DOM displacement is not a measure of visible travel. Tool capture intervals were 28.2ms (panel) and 78.8ms (reference). Different renderers, detail levels, layout and sampling prevent attribution to the scroll controller or a general speedup claim. Results and compressed captured frames are written under `apps/web/test-results/panel/`. Scale qualification, full Markdown, real session integration and production adoption remain open.
 
 ## Run and inspect the original lab
 

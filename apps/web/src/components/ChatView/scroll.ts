@@ -207,6 +207,10 @@ export class ReadingController {
     };
   }
 
+  get anchorId() {
+    return this.anchor?.dataset.cvLine;
+  }
+
   bookmark() {
     this.capture();
     if (!this.anchor) return null;

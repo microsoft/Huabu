@@ -111,25 +111,58 @@ const ContentBlock = memo(function ContentBlock({ block }: { block: Block }) {
   );
 });
 
-const Part = memo(function Part({ entry }: { entry: DocumentPart }) {
+export const profiles = {
+  Reader: { toolDetails: false, showOrigin: false },
+  Developer: { toolDetails: true, showOrigin: true },
+};
+
+type Profile = (typeof profiles)[keyof typeof profiles];
+
+function Tool({ entry, profile }: { entry: DocumentPart; profile: Profile }) {
+  const [override, setOverride] = useState<boolean>();
   const { part, id } = entry;
-  if (part.kind === 'tool')
-    return (
-      <details
-        data-cv-block={id}
-        className="border-edge-default rounded-md border px-3 py-2"
+  if (part.kind !== 'tool') throw new Error('Expected a tool projection');
+  const open = override ?? profile.toolDetails;
+  return (
+    <div
+      data-cv-block={id}
+      data-cv-line={id}
+      className="border-edge-default rounded-md border px-3 py-1"
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        onClick={() => setOverride(!open)}
+        className="tabular-nums"
       >
-        <summary
-          data-cv-line={id}
-          className="cursor-pointer font-medium tabular-nums"
-        >
-          {part.title}
-        </summary>
-        <code>
-          {part.command} · {part.status}
-        </code>
-      </details>
-    );
+        {open ? '−' : '+'} <span>{part.title}</span>
+      </Button>
+      {open && (
+        <div className="text-fg-muted px-2 pb-1 text-sm">
+          <code>
+            {part.command} · {part.status}
+          </code>
+          {profile.showOrigin && (
+            <div className="text-xs">
+              {id} · revision {entry.sequence}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const Part = memo(function Part({
+  entry,
+  profile,
+}: {
+  entry: DocumentPart;
+  profile: Profile;
+}) {
+  const { part, id } = entry;
+  if (part.kind === 'tool') return <Tool entry={entry} profile={profile} />;
   if (part.kind === 'permission')
     return (
       <p data-cv-block={id} data-cv-line={id} className="text-fg-muted py-2">
@@ -151,7 +184,9 @@ export interface ReadingRow {
 
 type Bookmark = ReturnType<ReadingController['bookmark']>;
 interface Props {
+  children?: ReactNode;
   rows: readonly ReadingRow[];
+  profile: Profile;
   bookmark?: Bookmark;
   onLeave: (position: Bookmark) => void;
 }
@@ -194,6 +229,7 @@ export class ChatView extends Component<Props> {
         className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto [overflow-anchor:none]"
       >
         <div ref={this.content} className="px-4 pb-4 text-[15px]">
+          {this.props.children}
           {this.props.rows.map((row) => (
             <article
               key={row.id}
@@ -210,7 +246,11 @@ export class ChatView extends Component<Props> {
                 </p>
               )}
               {row.parts.map((entry) => (
-                <Part key={entry.id} entry={entry} />
+                <Part
+                  key={entry.id}
+                  entry={entry}
+                  profile={this.props.profile}
+                />
               ))}
             </article>
           ))}
