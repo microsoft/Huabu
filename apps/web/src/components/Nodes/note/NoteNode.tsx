@@ -55,12 +55,14 @@ import { MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
 import { useTrackNoteFixedHeight } from './heightMemory';
 import { NoteContentViewport } from './NoteContentViewport';
+import { NOTE_SURFACE_DESIGN_CONFIG } from './noteDesign';
 import {
   canScrollNote,
   containNoteWheel,
   noteScrollIndicator,
 } from './noteScroll';
 import { NoteTruncationOverlay } from './NoteTruncationOverlay';
+import { previewDesign, screenTitleFont } from '../design/farZoomDesign';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { useFrameSuppressed } from '../frame/FrameZoomContext';
 import { useDeferredHydration } from '../shared/nodeHydrationScheduler';
@@ -80,10 +82,6 @@ function readableSize(native: number, floor: number) {
 }
 
 const typography = {
-  '--node-title-size': readableSize(
-    NODE_TYPOGRAPHY.title.size,
-    canvasReadability.title,
-  ),
   '--node-h2-size': readableSize(
     NODE_TYPOGRAPHY.h2.size,
     canvasReadability.heading,
@@ -126,7 +124,7 @@ function appendMarkdownBlock(existing: string, snippet: string): string {
 }
 
 export const NoteNode = memo(
-  ({ id, data, selected }: NodeProps<NoteNodeType>) => {
+  ({ id, data, selected, width, height }: NodeProps<NoteNodeType>) => {
     const { t } = useTranslation();
     const updateNodeData = useCanvasStore((s) => s.updateNodeData);
     const canWrite = useCanvasStore(selectCanWriteCanvas);
@@ -224,14 +222,57 @@ export const NoteNode = memo(
       if (!host || !hydrated) return;
       for (const [name, value] of Object.entries(typography))
         host.style.setProperty(name, value);
-      const update = (zoom: number) =>
+      const update = (zoom: number) => {
         host.style.setProperty('--note-screen-px', `${1 / zoom}px`);
+        const title = screenTitleFont(zoom);
+        host.style.setProperty('--node-title-size', `${title / zoom}px`);
+        const { borderWidth, contentPaddingBlock, contentPaddingInline } =
+          NOTE_SURFACE_DESIGN_CONFIG;
+        const preview = previewDesign(
+          Math.max(0, (width ?? 0) - 2 * borderWidth) * zoom,
+          Math.max(0, (height ?? 0) - 2 * borderWidth) * zoom,
+          title,
+        );
+        // At native scale the document must still match its offscreen measurer.
+        const floor = preview.descriptionFont / NODE_TYPOGRAPHY.noteBody.size;
+        const native = Math.min(1, Math.max(0, (zoom - floor) / (1 - floor)));
+        const blend = (screen: number, original: number) =>
+          `${((1 - native) * screen) / zoom + native * original}px`;
+        host.style.paddingInline = blend(
+          preview.labelInsetInline,
+          contentPaddingInline,
+        );
+        host.style.paddingBlock = blend(
+          preview.labelInset,
+          contentPaddingBlock,
+        );
+        host.style.setProperty(
+          '--node-title-weight',
+          String(
+            zoom >= 1 ? NODE_TYPOGRAPHY.title.weight : preview.labelWeight,
+          ),
+        );
+        host.style.setProperty(
+          '--node-title-line',
+          blend(
+            preview.labelLine,
+            NODE_TYPOGRAPHY.title.size * NODE_TYPOGRAPHY.title.lineHeight,
+          ),
+        );
+        host.style.setProperty(
+          '--node-body-line',
+          blend(
+            preview.descriptionLine,
+            NODE_TYPOGRAPHY.noteBody.size * NODE_TYPOGRAPHY.noteBody.lineHeight,
+          ),
+        );
+      };
       update(flow.getState().transform[2]);
       return flow.subscribe((state, previous) => {
         if (state.transform[2] !== previous.transform[2])
           update(state.transform[2]);
       });
-    }, [flow, hydrated]);
+    }, [flow, hydrated, width, height]);
     // Responsive measurements are scroll metrics, never intrinsic height hints.
     useEffect(() => {
       const host = previewHostRef.current;

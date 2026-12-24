@@ -73,7 +73,7 @@ describe('Frame visual primitives', () => {
     expect(
       container.querySelector<HTMLElement>('[data-study-title]')?.style
         .maxHeight,
-    ).toBe('256px');
+    ).toBe('252px');
   });
 
   it('shows a heading-only Note with its original section hierarchy', () => {
