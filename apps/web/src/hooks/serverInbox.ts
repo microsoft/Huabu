@@ -3,13 +3,22 @@
 
 import { agentInboxApi } from '@/api/agentInbox';
 import {
+  patchThread,
   selectThreadBinding,
   selectThreadSettings,
   useChatStore,
 } from '@/store/chatStore';
 
+import {
+  getAcceptanceSink,
+  getActiveRequest,
+  latestAcceptanceSeq,
+  turnKey,
+} from './agentTurnRegistry';
+
 import type { ChatSession } from './useChatSession';
 import type { QueuedAgentTurn } from '@/store/chatStore';
+import type { InboxSnapshot } from '@huabu/shared';
 
 export function hasServerInbox(
   session: Pick<ChatSession, 'ownerCanvasId'>,
@@ -17,51 +26,99 @@ export function hasServerInbox(
   return Boolean(session.ownerCanvasId);
 }
 
+export async function removeInboxTurn(session: ChatSession, id: string) {
+  await syncServerInbox(session, true, id);
+}
+
 export async function refreshServerInbox(
   session: ChatSession,
   forceFullSnapshot = false,
-): Promise<void> {
+): Promise<InboxSnapshot | undefined> {
+  return syncServerInbox(session, forceFullSnapshot);
+}
+
+async function syncServerInbox(
+  session: ChatSession,
+  forceFullSnapshot: boolean,
+  removeId?: string,
+): Promise<InboxSnapshot | undefined> {
   if (!hasServerInbox(session)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
-    if (!thread || thread.serverInboxCanvasId === session.ownerCanvasId)
+    if (
+      removeId ||
+      !thread ||
+      thread.serverInboxCanvasId === session.ownerCanvasId
+    )
       return state;
-    return {
-      threadsById: {
-        ...state.threadsById,
-        [session.threadId]: {
-          ...thread,
-          serverInboxCanvasId: session.ownerCanvasId,
-          serverInboxPollRevision: undefined,
-          serverInboxRevision: undefined,
-          queueControlToken:
-            thread.serverInboxCanvasId === undefined
-              ? (thread.queueControlToken ?? Symbol())
-              : Symbol(),
-        },
-      },
-    };
+    return patchThread(state, session.threadId, {
+      serverInboxCanvasId: session.ownerCanvasId,
+      ...(thread.serverInboxCanvasId !== undefined
+        ? {
+            messages: [],
+            queuedTurns: [],
+            historyPages: [],
+            historyLoaded: false,
+          }
+        : {}),
+      serverInboxPollRevision: undefined,
+      serverInboxRemovalRevision: undefined,
+      serverInboxRevision: undefined,
+      queueControlToken:
+        thread.serverInboxCanvasId === undefined
+          ? (thread.queueControlToken ?? Symbol())
+          : Symbol(),
+    });
   });
   const before = useChatStore.getState().threadsById[session.threadId];
-  if (!before || before.isStopping) return;
-  const revision = forceFullSnapshot
+  if (
+    !before ||
+    before.isStopping ||
+    before.serverInboxCanvasId !== session.ownerCanvasId
+  )
+    return;
+  // A poll can record a revision while filtering the active direct request.
+  // Recover that row even if the receipt refresh failed and nothing changed.
+  const needsFullSnapshot =
+    forceFullSnapshot ||
+    before.messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.delivery === 'confirming' &&
+        (message.failedInboxCanvasId === session.ownerCanvasId ||
+          (message.receivedInboxCanvasId === session.ownerCanvasId &&
+            !before.queuedTurns.some(
+              (turn) => turn.serverOwned && turn.id === message.requestId,
+            ))),
+    );
+  const revision = needsFullSnapshot
     ? undefined
     : before.serverInboxPollRevision;
   const control = before.queueControlToken;
-  const snapshot = await agentInboxApi.get(
-    session.ownerCanvasId,
-    session.threadId,
-    revision,
-  );
+  const key = turnKey(session.ownerCanvasId, session.threadId);
+  const acceptance = latestAcceptanceSeq(key);
+  const snapshot = removeId
+    ? await agentInboxApi.remove(
+        session.ownerCanvasId,
+        session.threadId,
+        removeId,
+      )
+    : await agentInboxApi.get(
+        session.ownerCanvasId,
+        session.threadId,
+        revision,
+      );
+  let applied: InboxSnapshot | undefined;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
-    if (
-      !thread ||
-      thread.serverInboxCanvasId !== session.ownerCanvasId ||
-      thread.queueControlToken !== control ||
-      thread.isStopping
-    )
+    if (!thread || thread.serverInboxCanvasId !== session.ownerCanvasId)
       return state;
+    // Stop and acceptance invalidate the snapshot, not a committed removal.
+    const snapshotInvalidated =
+      thread.queueControlToken !== control ||
+      thread.isStopping ||
+      latestAcceptanceSeq(key) !== acceptance;
+    if (snapshotInvalidated && !removeId) return state;
     if (snapshot === null) {
       if (
         revision !== thread.serverInboxPollRevision ||
@@ -69,75 +126,142 @@ export async function refreshServerInbox(
         thread.serverInboxPollRevision === thread.serverInboxRevision
       )
         return state;
-      return {
-        threadsById: {
-          ...state.threadsById,
-          [session.threadId]: {
-            ...thread,
-            serverInboxRevision: thread.serverInboxPollRevision,
-            historyLoaded: false,
-          },
-        },
-      };
+      return patchThread(state, session.threadId, {
+        serverInboxRevision: thread.serverInboxPollRevision,
+        historyLoaded: false,
+        historyRevision: (thread.historyRevision ?? 0) + 1,
+      });
     }
-    if (snapshot.revision < (thread.serverInboxPollRevision ?? 0)) return state;
+    // A poll can observe the committed deletion before DELETE returns. Only
+    // the receipt proves that the departed pending row was explicitly removed.
+    const messages = removeId
+      ? thread.messages.filter(
+          (item) =>
+            !(
+              item.role === 'user' &&
+              item.requestId === removeId &&
+              !item.historyTurnId &&
+              item.delivery === 'confirming'
+            ),
+        )
+      : thread.messages;
+    const removalRevision = thread.serverInboxRemovalRevision ?? 0;
+    if (
+      snapshotInvalidated ||
+      snapshot.revision <
+        Math.max(thread.serverInboxPollRevision ?? 0, removalRevision)
+    ) {
+      if (!removeId) return state;
+      // Fence older polls without treating a discarded snapshot as fully read.
+      return patchThread(
+        state,
+        session.threadId,
+        {
+          messages,
+          queuedTurns: thread.queuedTurns.filter(
+            (turn) => turn.id !== removeId,
+          ),
+          serverInboxRemovalRevision: Math.max(
+            removalRevision,
+            snapshot.revision,
+          ),
+        },
+        { remove: removeId },
+      );
+    }
+    applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
-    const received = new Set(snapshot.messages.map((message) => message.id));
-    const departed = thread.queuedTurns.some(
+    const scoped = snapshot.messages.filter(
+      (message) => message.threadId === session.threadId,
+    );
+    const received = new Set(scoped.map((message) => message.id));
+    const departed = thread.queuedTurns.filter(
       (turn) => turn.serverOwned && !received.has(turn.id),
     );
     const changed =
       snapshot.revision > 0 && snapshot.revision !== thread.serverInboxRevision;
-    const remote: QueuedAgentTurn[] = snapshot.messages.map((message) => {
-      const previous = thread.queuedTurns.find(
-        (turn) => turn.id === message.id,
-      );
-      const request = message.request;
-      return {
-        id: message.id,
-        serverOwned: true,
-        status: message.status === 'dispatching' ? 'sending' : 'pending',
-        inboxError: message.error,
-        prepared: previous?.prepared ?? {
-          session,
-          inputKind: request?.inputKind ?? 'text',
-          content: message.content,
-          mode: request?.mode ?? 'operate',
-          agentBinding:
-            request?.agentBinding ??
-            selectThreadBinding(state, session.threadId),
-          settings: selectThreadSettings(state, session.threadId),
-          sources: {
-            canvasId: session.ownerCanvasId,
-            canvasContext: request?.canvasContext ?? { selectedNodes: [] },
+    // The direct POST already owns a transcript bubble. Receipt can precede
+    // acceptance by several polls, including a pending or dispatching row.
+    const direct = getActiveRequest(key) ?? getAcceptanceSink(key)?.requestId;
+    const byRequest = new Map(
+      thread.queuedTurns.map((turn) => [turn.id, turn]),
+    );
+    const remote: QueuedAgentTurn[] = scoped
+      .filter(
+        (message) => message.id !== direct || message.status === 'uncertain',
+      )
+      .map((message) => {
+        const previous = byRequest.get(message.id);
+        const request = message.request;
+        return {
+          id: message.id,
+          serverOwned: true,
+          steer:
+            previous?.steer &&
+            !snapshot.paused &&
+            (message.status === 'pending' || message.status === 'dispatching'),
+          inboxFailure:
+            message.status === 'failed'
+              ? message.source === 'chat' && request
+                ? 'retryable'
+                : 'removeOnly'
+              : undefined,
+          status: message.status === 'dispatching' ? 'sending' : 'pending',
+          inboxError: message.error,
+          prepared: previous?.prepared ?? {
+            session,
+            inputKind: request?.inputKind ?? 'text',
+            content: message.content,
+            mode: request?.mode ?? 'operate',
+            agentBinding:
+              request?.agentBinding ??
+              selectThreadBinding(state, session.threadId),
+            settings: selectThreadSettings(state, session.threadId),
+            sources: {
+              canvasId: session.ownerCanvasId,
+              canvasContext: request?.canvasContext ?? { selectedNodes: [] },
+            },
+            attachments: request?.attachments,
+            quotedComments: request?.quotedComments,
+            invokedSkills: request?.invokedSkills,
+            inkResources: request?.inkResources,
+            groundingVisual: request?.groundingVisual,
           },
-          attachments: request?.attachments,
-          quotedComments: request?.quotedComments,
-          invokedSkills: request?.invokedSkills,
-          inkResources: request?.inkResources,
-          groundingVisual: request?.groundingVisual,
-        },
-      };
-    });
-    return {
-      threadsById: {
-        ...state.threadsById,
-        [session.threadId]: {
-          ...thread,
-          queuePaused: snapshot.paused,
-          serverInboxPollRevision: snapshot.revision,
-          queuedTurns: [
-            ...remote,
-            ...local.filter((turn) => !received.has(turn.id)),
-          ],
-          ...(!thread.isStreaming
-            ? {
-                serverInboxRevision: snapshot.revision,
-                ...(departed || changed ? { historyLoaded: false } : {}),
-              }
-            : {}),
-        },
+        };
+      });
+    const awaitingHistory = thread.messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.receivedInboxCanvasId === session.ownerCanvasId &&
+        message.requestId &&
+        !received.has(message.requestId),
+    );
+    return patchThread(
+      state,
+      session.threadId,
+      {
+        messages,
+        queuePaused: snapshot.paused,
+        serverInboxPollRevision: snapshot.revision,
+        serverInboxRemovalRevision: undefined,
+        queuedTurns: [
+          ...remote,
+          ...local.filter((turn) => !received.has(turn.id)),
+        ],
+        ...(!thread.isStreaming
+          ? {
+              serverInboxRevision: snapshot.revision,
+              ...(departed.length || changed || awaitingHistory
+                ? {
+                    historyLoaded: false,
+                    historyRevision: (thread.historyRevision ?? 0) + 1,
+                  }
+                : {}),
+            }
+          : {}),
       },
-    };
+      removeId ? { remove: removeId } : undefined,
+    );
   });
+  return applied;
 }

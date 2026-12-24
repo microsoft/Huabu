@@ -11,6 +11,7 @@ import { ThreadChatInput } from '@/components/Panels/ChatPanel/ThreadChatInput';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
+import { keepUnsentMessages } from '@/store/chatHistoryCache';
 import {
   selectThreadExcludeCanvasSelection,
   selectThreadIsLoading,
@@ -227,10 +228,8 @@ describe('steering a running turn', () => {
     expect(mocks.stop).not.toHaveBeenCalled();
     const thread = useChatStore.getState().threadsById[session.threadId];
     expect(thread.queuedTurns).toEqual([]);
-    expect(thread.messages.at(-1)).toMatchObject({
-      role: 'user',
-      content: 'Change course',
-    });
+    expect(thread.messages).toEqual([]);
+    expect(thread.historyLoaded).toBe(false);
   });
 
   it('shows the stream echo of an in-place steer once, and answers after it', async () => {
@@ -420,7 +419,7 @@ describe('steering a running turn', () => {
     ).toBe(true);
   });
 
-  it('neither interrupts nor resends a steer that got no answer, and drops it once the stream shows it was taken', async () => {
+  it('does not attribute identical anonymous echoes to a steer with a lost receipt or resend it', async () => {
     mocks.steerAcp.mockRejectedValueOnce(new Error('connection lost'));
     queueSteer();
     // A turn is running: the message keeps waiting rather than being sent.
@@ -433,13 +432,19 @@ describe('steering a running turn', () => {
       { id: 'steer-1', status: 'pending', steerAmbiguous: true },
     ]);
     expect(queued()[0]?.steer).toBe(false);
-    // The agent had taken it after all: the stream echoes it.
+    // Neither event identifies the pending request.
     handleStreamEvent(
       { type: 'user_steer', data: { content: 'Change course' } },
       { threadId: session.threadId, assistantId: 'assistant-before' },
     );
-    expect(queued()).toEqual([]);
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      { threadId: session.threadId, assistantId: 'assistant-before' },
+    );
+    expect(queued()).toMatchObject([{ steerAmbiguous: true }]);
     running();
+    await Promise.resolve();
+    expect(mocks.steerAcp).toHaveBeenCalledOnce();
     expect(mocks.stream).not.toHaveBeenCalled();
     expect(
       useChatStore
@@ -447,10 +452,10 @@ describe('steering a running turn', () => {
         .threadsById[
           session.threadId
         ].messages.filter((message) => message.role === 'user' && message.content === 'Change course'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
-  it('drops a steer that got no answer when the stream had already shown it', async () => {
+  it('keeps an unanswered steer separate from an earlier anonymous echo', async () => {
     let fail!: (error: Error) => void;
     mocks.steerAcp.mockReturnValueOnce(
       new Promise((_resolve, reject) => {
@@ -468,7 +473,7 @@ describe('steering a running turn', () => {
     expect(mocks.stop).not.toHaveBeenCalled();
     expect(
       useChatStore.getState().threadsById[session.threadId].queuedTurns,
-    ).toEqual([]);
+    ).toMatchObject([{ steerAmbiguous: true }]);
   });
 
   it.each([
@@ -631,10 +636,7 @@ describe('steering a running turn', () => {
     await steering;
     const state = useChatStore.getState();
     expect(state.threadsById[session.threadId].queuedTurns).toEqual([]);
-    expect(state.threadsById[session.threadId].messages.at(-1)).toMatchObject({
-      role: 'user',
-      content: 'Change course',
-    });
+    expect(state.threadsById[session.threadId].historyLoaded).toBe(false);
     expect(state.threadsById[other.threadId].queuedTurns).toHaveLength(1);
     expect(state.threadsById[other.threadId].messages).toEqual([]);
   });
@@ -1878,7 +1880,7 @@ describe('queued composer turns', () => {
   );
 
   it.each(['save', 'transport'])(
-    'routes transcript Retry through the original queue item after %s rejection',
+    'keeps only the original queue item for explicit retry after %s rejection',
     async (failure) => {
       act(() =>
         useChatStore.getState().setThreadLoading(session.threadId, true),
@@ -1902,17 +1904,21 @@ describe('queued composer turns', () => {
           ).toBe(true),
         );
       });
-      const message = selectThreadMessages(
-        useChatStore.getState(),
-        session.threadId,
-      ).find((m) => m.role === 'user');
-      if (!message || message.role !== 'user')
-        throw new Error('Missing retry message');
-      expect(message.queuedTurnId).toBeDefined();
+      expect(
+        selectThreadMessages(useChatStore.getState(), session.threadId),
+      ).toEqual([]);
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns,
+      ).toMatchObject([
+        {
+          status: 'pending',
+          inboxError: failure === 'save' ? 'Save failed' : 'Rejected',
+        },
+      ]);
       mocks.stream.mockImplementation(async (_content, tid, _mode, callbacks) =>
         finish(callbacks, tid),
       );
-      await act(async () => hook.retryStream(message, 'operate'));
+      await act(async () => resumeAgentTurnQueue(session));
       await waitForQueue();
       await act(async () => resumeAgentTurnQueue(session));
       expect(mocks.stream).toHaveBeenCalledTimes(failure === 'save' ? 1 : 2);
@@ -1957,7 +1963,8 @@ describe('queued composer turns', () => {
             .threadsById[
               session.threadId
             ].messages.find((message) => message.role === 'user');
-          if (accepted) expect(sent).toBeUndefined();
+          if (accepted)
+            expect(sent).toMatchObject({ requestId, delivery: undefined });
           else expect(sent).toMatchObject({ delivery: 'undelivered' });
         });
       });
@@ -2180,13 +2187,17 @@ describe('queued composer turns', () => {
     mocks.lookup.mockImplementation(async (_thread, _canvas, requestId) =>
       lookupResult(requestId, true),
     );
-    mocks.history.mockResolvedValue({
+    mocks.history.mockImplementation(async () => ({
       threadId: session.threadId,
       turns: [
         {
           id: 'finished-turn',
           messages: [
-            { role: 'user', content: 'Unknown' },
+            {
+              role: 'user',
+              content: 'Unknown',
+              requestId: mocks.stream.mock.calls[0][4].requestId,
+            },
             {
               role: 'assistant',
               parts: [{ kind: 'text', text: 'Persisted answer' }],
@@ -2195,7 +2206,7 @@ describe('queued composer turns', () => {
         },
       ],
       hasMore: false,
-    });
+    }));
     try {
       await act(async () => {
         resumeAgentTurnQueue(session);
@@ -2495,14 +2506,9 @@ describe('queued composer turns', () => {
       );
     });
     expect(
-      selectThreadMessages(useChatStore.getState(), session.threadId),
-    ).toContainEqual(
-      expect.objectContaining({
-        role: 'status',
-        status: 'error',
-        detail: 'Question owner was deleted',
-      }),
-    );
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        .inboxError,
+    ).toBe('Question owner was deleted');
   });
 
   it('pauses a queued turn while its Space is returning with an unresolved content save', async () => {
@@ -2635,7 +2641,7 @@ describe('queued composer turns', () => {
     },
   );
 
-  it('restores captured attachments on definitive rejection without discarding newly staged ones', async () => {
+  it('keeps rejected attachments on the message and newly staged ones in the draft', async () => {
     const first: ChatAttachment = {
       type: 'image',
       source: 'upload',
@@ -2659,8 +2665,16 @@ describe('queued composer turns', () => {
     await act(async () => hook.startStream('First', 'operate'));
     expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
       {
-        draft: 'First',
-        pendingAttachments: [later, first],
+        draft: '',
+        pendingAttachments: [later],
+        messages: [
+          {
+            role: 'user',
+            content: 'First',
+            delivery: 'undelivered',
+            attachments: [first],
+          },
+        ],
       },
     );
   });
@@ -4096,8 +4110,31 @@ describe('shared Agent turn input', () => {
     );
   });
 
+  it('does not stage a failed direct quote for the next send', async () => {
+    const { sendQuotedCommentDirect } =
+      await import('@/components/Messages/quotedCommentNotification');
+    const quotedComment = {
+      quote: 'Original reply',
+      contextBefore: '',
+      contextAfter: '',
+      comment: 'Explain this.',
+    };
+    mocks.save.mockRejectedValueOnce(new Error('Save failed'));
+    await sendQuotedCommentDirect({ session, mode: 'operate', quotedComment });
+    const current = useChatStore.getState().threadsById[session.threadId];
+    expect(current.messages).toMatchObject([
+      {
+        role: 'user',
+        delivery: 'undelivered',
+        quotedComments: [quotedComment],
+      },
+    ]);
+    expect(current.pendingQuotedComments).toHaveLength(0);
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
-    'clears quoted drafts before transport and restores only a rejected submission: %s',
+    'keeps quoted submissions in the bubble instead of repopulating the draft, accepted=%s',
     async (accepted) => {
       const store = useChatStore.getState();
       store.setDraft(session.threadId, 'General instructions');
@@ -4147,8 +4184,11 @@ describe('shared Agent turn input', () => {
         hook.startStream('General instructions', 'operate'),
       );
       const current = useChatStore.getState().threadsById[session.threadId];
-      expect(current.draft).toBe(accepted ? '' : 'General instructions');
-      expect(current.pendingQuotedComments).toHaveLength(accepted ? 0 : 1);
+      expect(current.draft).toBe('');
+      expect(current.pendingQuotedComments).toHaveLength(0);
+      expect(current.messages).toMatchObject([
+        { role: 'user', delivery: accepted ? undefined : 'undelivered' },
+      ]);
       expect(mocks.stream.mock.calls[0][4].quotedComments).toEqual([
         {
           quote: 'Original reply',
@@ -4413,6 +4453,9 @@ describe('shared Agent turn input', () => {
         const current = useChatStore.getState().threadsById[session.threadId];
         expect(current.draft).toBe('');
         expect(current.pendingQuotedComments).toEqual([]);
+        expect(current.messages).toMatchObject([
+          { role: 'user', content: 'Hello', sendingSince: expect.any(Number) },
+        ]);
         expect(mocks.stream).not.toHaveBeenCalled();
         saved.resolve();
         await running;
@@ -4422,20 +4465,64 @@ describe('shared Agent turn input', () => {
       expect(current.pendingQuotedComments).toHaveLength(1);
     });
 
-    it('restores the exact snapshot when preparation rejects before transport', async () => {
-      const snapshot = useChatStore.getState().threadsById[session.threadId];
-      mocks.save.mockRejectedValueOnce(new Error('Save conflict'));
+    it('retains the exact retry snapshot across a history refresh during a failed save', async () => {
+      mocks.save.mockImplementationOnce(async () => {
+        const chat = useChatStore.getState();
+        chat.setMessages(
+          session.threadId,
+          keepUnsentMessages(selectThreadMessages(chat, session.threadId), []),
+        );
+        throw new Error('Save conflict');
+      });
       await act(async () => hook.startStream('Hello', 'operate'));
       const current = useChatStore.getState().threadsById[session.threadId];
-      expect(current.draft).toBe(snapshot.draft);
-      expect(current.pendingQuotedComments).toEqual(
-        snapshot.pendingQuotedComments,
-      );
+      expect(current.draft).toBe('');
+      expect(current.messages).toMatchObject([
+        {
+          role: 'user',
+          content: 'Hello',
+          quotedComments: [quote],
+          delivery: 'undelivered',
+        },
+      ]);
       expect(mocks.stream).not.toHaveBeenCalled();
     });
 
+    it('stops showing Sending on a queued legacy stream before completion', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Streaming' },
+          });
+          expect(
+            selectThreadMessages(useChatStore.getState(), threadId),
+          ).toMatchObject([
+            {
+              role: 'user',
+              queuedTurnId: 'legacy',
+              sendingSince: undefined,
+              delivery: undefined,
+            },
+            {
+              role: 'assistant',
+              segments: [{ kind: 'text', text: 'Streaming' }],
+            },
+          ]);
+          callbacks.onEvent({ type: 'done', data: { message: 'Done' } });
+          callbacks.onComplete();
+        },
+      );
+      await act(async () => {
+        const result = await dispatchAgentTurn(request(), {
+          queuedTurnId: 'legacy',
+        });
+        expect(result.status).toBe('completed');
+      });
+    });
+
     it.each(['preflight', 'transport'])(
-      'restores selection exclusion with the rejected draft: %s',
+      'retries only the original excluded selection after rejection: %s',
       async (phase) => {
         useChatStore
           .getState()
@@ -4455,15 +4542,36 @@ describe('shared Agent turn input', () => {
           );
         }
         await act(async () => hook.startStream('Hello', 'operate'));
+        const thread = () =>
+          useChatStore.getState().threadsById[session.threadId];
+        const failed = thread().messages[0];
+        if (failed?.role !== 'user') throw new Error('Missing failed send');
+        expect(failed.delivery).toBe('undelivered');
+        expect(thread().draft).toBe('');
+        expect(mocks.stream).toHaveBeenCalledTimes(
+          phase === 'preflight' ? 0 : 1,
+        );
+        mocks.stream.mockImplementationOnce(
+          async (_content, threadId, _mode, callbacks) => {
+            callbacks.onAccepted({ threadId, turnStartSeq: 7 });
+            callbacks.onComplete();
+          },
+        );
+        await act(async () => hook.retryStream(failed, 'operate'));
+        expect(mocks.stream).toHaveBeenCalledTimes(
+          phase === 'preflight' ? 1 : 2,
+        );
         expect(
-          selectThreadExcludeCanvasSelection(
-            useChatStore.getState(),
-            session.threadId,
-          ),
-        ).toBe(true);
-        expect(
-          useChatStore.getState().threadsById[session.threadId].draft,
-        ).toBe('Hello');
+          mocks.stream.mock.calls.at(-1)?.[4].canvasContext.selectedNodes,
+        ).toEqual([]);
+        expect(thread().messages).toMatchObject([
+          {
+            role: 'user',
+            content: 'Hello',
+            delivery: undefined,
+            sendingSince: undefined,
+          },
+        ]);
       },
     );
 
@@ -4553,9 +4661,9 @@ describe('shared Agent turn input', () => {
       expect(
         selectThreadMessages(useChatStore.getState(), session.threadId).at(-1),
       ).toMatchObject({
-        role: 'status',
-        status: 'error',
-        detail: 'Save conflict',
+        role: 'user',
+        delivery: 'undelivered',
+        deliveryError: 'Save conflict',
       });
       expect(mocks.stream).not.toHaveBeenCalled();
     });
@@ -4758,13 +4866,9 @@ describe('shared Agent turn input', () => {
               turnStartSeq: 5,
             }),
           );
-          // History holds the turn now, so the local copy gives way to it.
-          expect(
-            thread().messages.some(
-              (message) =>
-                message.role === 'user' && message.content === 'Hello',
-            ),
-          ).toBe(false);
+          expect(thread().messages).toMatchObject([
+            { role: 'user', content: 'Hello', delivery: undefined },
+          ]);
         } else {
           mocks.lookup.mockImplementationOnce(
             async (_thread, _canvas, requestId) =>

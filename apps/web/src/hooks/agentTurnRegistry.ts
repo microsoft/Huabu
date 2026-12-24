@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
+import { replacedRequest } from '@/store/chatRecords';
 import {
   selectThreadQueuedTurns,
   selectThreadTurnPhase,
@@ -111,6 +112,56 @@ export async function reconcileAgentTurnAfterReconnect(
 }
 
 export type TurnSessionKey = Pick<ChatSession, 'threadId' | 'ownerCanvasId'>;
+
+/** Only the live, scoped sink can supply a missing legacy request identity. */
+export function applyTurnAcceptance(
+  { ownerCanvasId, threadId }: TurnSessionKey,
+  accepted: AgentTurnAcceptance,
+  liveRequestId?: string,
+): boolean {
+  if ('threadId' in accepted && accepted.threadId !== threadId) return false;
+  const requestId = accepted.requestId ?? liveRequestId;
+  if (liveRequestId && liveRequestId !== requestId) return false;
+  const chat = useChatStore.getState();
+  const thread = chat.threadsById[threadId];
+  if (
+    !thread ||
+    (requestId && replacedRequest(thread, requestId)) ||
+    ('turnStartSeq' in accepted &&
+      accepted.turnStartSeq <
+        latestAcceptanceSeq(turnKey(ownerCanvasId, threadId))) ||
+    (thread.serverInboxCanvasId && thread.serverInboxCanvasId !== ownerCanvasId)
+  )
+    return false;
+  if (requestId && thread.serverInboxCanvasId === ownerCanvasId) {
+    for (const record of thread.records.values()) {
+      if (record.requestId !== requestId || record.placement === 'transcript')
+        continue;
+      chat.addMessage(threadId, { ...record, delivery: undefined });
+      return true;
+    }
+  }
+  let waiting = false;
+  for (const message of thread.messages) {
+    if (message.role !== 'user' || message.delivery !== 'confirming') continue;
+    waiting = true;
+    if (!requestId || message.requestId !== requestId) continue;
+    const owner = message.receivedInboxCanvasId ?? thread.serverInboxCanvasId;
+    if (owner === undefined ? !liveRequestId : owner !== ownerCanvasId)
+      return false;
+    chat.updateMessage(threadId, message.id, (current) => ({
+      ...current,
+      delivery: undefined,
+      deliveryError: undefined,
+      receivedInboxCanvasId: undefined,
+      failedInboxCanvasId: undefined,
+      sendingSince: undefined,
+    }));
+    return true;
+  }
+  // A history-first reconnect can already have a canonical user row.
+  return !waiting;
+}
 
 /**
  * A turn is running or being sent for this thread: the store phase says so, or

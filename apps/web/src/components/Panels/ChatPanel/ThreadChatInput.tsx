@@ -10,21 +10,28 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
-import { agentInboxApi } from '@/api/agentInbox';
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
+import { StatusMessage } from '@/components/Messages/StatusMessage';
 import { UserMessage } from '@/components/Messages/UserMessage';
 import {
-  createAgentTurnUserMessage,
   resumeAgentTurnQueue,
   steerAgentTurn,
 } from '@/hooks/agentTurnController';
-import { hasServerInbox, refreshServerInbox } from '@/hooks/serverInbox';
+import { retryAgentTurn } from '@/hooks/agentTurnQueue';
+import {
+  hasServerInbox,
+  refreshServerInbox,
+  removeInboxTurn,
+} from '@/hooks/serverInbox';
 import { useChatSession } from '@/hooks/useChatSession';
+import { queueActions, visibleQueue } from '@/store/chatDelivery';
 import {
   selectThreadDraft,
   selectThreadIsStopping,
+  selectThreadQueuePaused,
   selectThreadQueuedTurns,
   selectThreadTurnPhase,
   useChatStore,
@@ -92,29 +99,25 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
-  // A turn being sent is already in the conversation once it is prepared, and
-  // stays in the queue until the server accepts it. It is listed in one place.
-  // One sent back to pending keeps its row, and with it Resume and Remove.
-  const shownAbove = useChatStore((state) =>
-    (state.threadsById[threadId]?.messages ?? [])
-      .flatMap((message) =>
-        message.role === 'user' && message.queuedTurnId
-          ? [message.queuedTurnId]
-          : [],
-      )
-      .join('\n'),
+  const visible = useChatStore(
+    useShallow((state) =>
+      visibleQueue(state.threadsById[threadId], session.ownerCanvasId),
+    ),
   );
+  const disabled = !!(props.disabled || props.submitDisabled);
   const queuedMessages = useMemo(() => {
-    const above = new Set(shownAbove.split('\n'));
-    return queuedTurns
-      .filter((turn) => turn.status === 'pending' || !above.has(turn.id))
-      .map((turn) => ({
-        ...turn,
-        message: createAgentTurnUserMessage(turn.prepared),
-      }));
-  }, [queuedTurns, shownAbove]);
-  const paused = useChatStore(
-    (state) => state.threadsById[threadId]?.queuePaused ?? false,
+    return visible.map((message) => ({
+      ...message.attempt,
+      actions: queueActions(message.attempt, {
+        streaming: !!props.isStreaming,
+        stopping,
+        disabled,
+      }),
+      message,
+    }));
+  }, [visible, props.isStreaming, stopping, disabled]);
+  const paused = useChatStore((state) =>
+    selectThreadQueuePaused(state, threadId),
   );
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
   const promoteQueuedTurnToSteer = useChatStore(
@@ -145,7 +148,7 @@ export function ThreadChatInput({
           className="mb-2 min-w-0 text-xs"
           aria-label={t('chat.queuedMessages')}
         >
-          {paused ? (
+          {paused && queuedTurns.length > 0 ? (
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="text-fg-muted" role="status">
                 {t('chat.queuePaused', { count: queuedMessages.length })}
@@ -171,7 +174,7 @@ export function ThreadChatInput({
           {!paused &&
           !stopping &&
           queuedMessages.some(
-            (turn) => turn.status === 'pending' && !turn.steer,
+            (turn) => !turn.steer && !turn.steerAmbiguous && !turn.inboxError,
           ) ? (
             <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
@@ -179,16 +182,18 @@ export function ThreadChatInput({
           ) : null}
           <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
-              <li key={turn.id} className="min-w-0">
+              <li key={turn.message.id} className="min-w-0">
                 {/* A steer being delivered reads as sending at once; it
                     stays here until the agent confirms, and goes back to an
                     ordinary queued row if it is not taken. */}
-                {turn.status !== 'pending' || turn.steer ? (
+                {turn.steer || turn.steerAmbiguous ? (
                   <div
                     className="text-fg-muted mb-1 flex min-h-6 items-center"
                     role="status"
                   >
-                    {t('chat.queueSending')}
+                    {turn.steerAmbiguous
+                      ? t('chat.waitingForAI')
+                      : t('chat.queueSending')}
                   </div>
                 ) : null}
                 {/* What can be done with the message shows on the message
@@ -196,9 +201,30 @@ export function ThreadChatInput({
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
                   {turn.inboxError ? (
-                    <div className="text-danger text-xs" role="status">
-                      {turn.inboxError}
-                    </div>
+                    <StatusMessage
+                      status="error"
+                      detail={
+                        !turn.actions.retryable
+                          ? turn.inboxError
+                          : t('chat.sendRejected', { reason: turn.inboxError })
+                      }
+                      onRetry={
+                        !turn.actions.retry
+                          ? undefined
+                          : () => {
+                              void retryAgentTurn(session, {
+                                queuedId: turn.id,
+                              }).catch((error: unknown) =>
+                                toast(
+                                  error instanceof Error
+                                    ? error.message
+                                    : String(error),
+                                  { tone: 'danger' },
+                                ),
+                              );
+                            }
+                      }
+                    />
                   ) : null}
                   {/* A steer being delivered has nothing to offer: it cannot
                       be sent again, and taking it back is no longer possible. */}
@@ -206,10 +232,7 @@ export function ThreadChatInput({
                     <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                       {/* One capsule: send it now, or take it out of the queue. */}
                       <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
-                        {turn.status === 'pending' &&
-                        !turn.inboxError &&
-                        props.isStreaming &&
-                        !stopping ? (
+                        {turn.actions.steer ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -232,24 +255,18 @@ export function ThreadChatInput({
                           iconOnly
                           className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
                           title={t('chat.removeFromQueue')}
-                          disabled={turn.status !== 'pending'}
+                          disabled={!turn.actions.remove}
                           onClick={() => {
                             if (turn.serverOwned) {
-                              void agentInboxApi
-                                .remove(
-                                  session.ownerCanvasId,
-                                  threadId,
-                                  turn.id,
-                                )
-                                .then(() => refreshServerInbox(session))
-                                .catch((error: unknown) =>
+                              void removeInboxTurn(session, turn.id).catch(
+                                (error: unknown) =>
                                   toast(
                                     error instanceof Error
                                       ? error.message
                                       : String(error),
                                     { tone: 'danger' },
                                   ),
-                                );
+                              );
                             } else removeQueuedTurn(threadId, turn.id);
                             props.onCommit?.();
                           }}

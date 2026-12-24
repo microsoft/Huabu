@@ -19,6 +19,7 @@ import { Loading } from '@/components/Common/Loading';
 import { ThinkingIndicator } from '@/components/Common/ThinkingIndicator';
 import { ToastCard } from '@/components/Common/Toast';
 import { hashSearchSource } from '@/hooks/useSearchSource';
+import { responseState, failedMessageActions } from '@/store/chatDelivery';
 import {
   historyMessageIds,
   supersededFailedStarts,
@@ -58,9 +59,11 @@ interface MessageListProps {
   stopping?: boolean;
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
+  steerRequestId?: string;
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
+  onRemoveFailed?: (canvasId: string, id: string) => void;
   hasOlderHistory?: boolean;
   isLoadingOlderHistory?: boolean;
   olderHistoryError?: string;
@@ -76,7 +79,7 @@ interface MessageListProps {
   openPosition?: MessageListPreferredPosition;
   /**
    * A turn to open on instead of `openPosition`, by its history id: the
-   * list goes to the turn's first message and tints its bubble for a moment.
+   * list goes to the turn's first user message and briefly tints its bubble.
    * A turn older than what is loaded is read first; one that cannot be
    * found leaves the list at `openPosition`.
    */
@@ -88,16 +91,11 @@ interface MessageListProps {
 const EMPTY_PAGES: ChatHistoryPage[] = [];
 /** How long the turn a conversation was opened on stays marked. */
 const TURN_MARK_MS = 2400;
-
-/** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
-function isOfTurn(messageId: string, turn: string): boolean {
-  return messageId.startsWith(`${turn}:`);
-}
+const WAITING_FOR_AI_DELAY_MS = 300;
 
 /**
  * The id of the first message that is not in the history yet: the opening
- * of a turn still running on the device that started it, whose messages
- * keep their local ids until the history names them.
+ * of a turn still running on the device that started it.
  */
 function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   let start: string | undefined;
@@ -111,13 +109,49 @@ function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   return start;
 }
 
-/** The id of a turn's first message among `ids`, if any of it is there. */
-function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
-  return ids.find((id) => isOfTurn(id, turn));
+/** Stable local user IDs need not carry the history turn's prefix. */
+function firstOfTurn(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, ChatMessage>,
+  pages: readonly ChatHistoryPage[],
+  turn: string,
+): string | undefined {
+  const evictedUsers = new Map<string, string>();
+  for (const page of pages) {
+    if (page.loaded) continue;
+    for (const [, id, turnId] of page.requestIds ?? [])
+      if (turnId) evictedUsers.set(id, turnId);
+  }
+  let fallback: string | undefined;
+  for (const id of ids) {
+    const message = byId.get(id);
+    const turnId = message?.historyTurnId ?? evictedUsers.get(id);
+    if (turnId !== undefined ? turnId !== turn : !id.startsWith(`${turn}:`))
+      continue;
+    if (!message || message.role === 'user') return id;
+    fallback ??= id;
+  }
+  return fallback;
 }
 const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
+
+function WaitingForAIStatus({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const deadline = since + WAITING_FOR_AI_DELAY_MS;
+  const [visible, setVisible] = useState(() => Date.now() >= deadline);
+  useEffect(() => {
+    if (visible) return;
+    const timer = setTimeout(() => setVisible(true), deadline - Date.now());
+    return () => clearTimeout(timer);
+  }, [deadline, visible]);
+  return visible ? (
+    <span className="text-fg-muted inline-block text-sm" role="status">
+      {t('chat.waitingForAI')}
+    </span>
+  ) : null;
+}
 
 function StaticPlaceholder() {
   return (
@@ -168,8 +202,10 @@ function VirtualMessageList({
   stopping = false,
   isHistoryLoading,
   isHistoryReady = true,
+  steerRequestId,
   hideAIActions,
   onRetry,
+  onRemoveFailed,
   hasOlderHistory,
   isLoadingOlderHistory,
   olderHistoryError,
@@ -188,6 +224,7 @@ function VirtualMessageList({
 }: MessageListProps) {
   const { t } = useTranslation();
   const list = useRef<VirtuosoHandle>(null);
+  const responseRow = useRef<HTMLDivElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [listHeight, setListHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -263,14 +300,10 @@ function VirtualMessageList({
   );
   const bottomRequest = useRef(false);
   const following = useRef(false);
+  const followingSteer = useRef<string | undefined>(undefined);
   const atBottom = useRef(true);
-  const latestUser = (() => {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      if (messages[index]?.role === 'user') return messages[index];
-    }
-    return undefined;
-  })();
-  const previousUserId = useRef(latestUser?.id);
+  const latestUser = messages.findLast((message) => message.role === 'user');
+  const previousUser = useRef(latestUser);
   const historyWasReady = useRef(isHistoryReady && !isHistoryLoading);
   const placementRequest = useRef(false);
   const targetIndex = useRef(0);
@@ -442,6 +475,7 @@ function VirtualMessageList({
     setSoughtTurn(undefined);
     fillingLatest.current = false;
     following.current = false;
+    followingSteer.current = undefined;
     lastScrollTop.current = scroller?.scrollTop ?? 0;
     anchorCorrectionUntil.current = 0;
     allowHistoryLoad.current = true;
@@ -524,31 +558,51 @@ function VirtualMessageList({
     [ids, settlePosition],
   );
 
+  useLayoutEffect(
+    () => () => {
+      followingSteer.current = undefined;
+    },
+    [activationId, isActive],
+  );
+
   useLayoutEffect(() => {
-    const newUser = latestUser?.id !== previousUserId.current;
-    previousUserId.current = latestUser?.id;
+    const newUser =
+      latestUser?.id !== previousUser.current?.id ||
+      (latestUser &&
+        !latestUser.historyTurnId &&
+        latestUser.requestId !== previousUser.current?.requestId);
+    previousUser.current = latestUser;
     const wasReady = historyWasReady.current;
     historyWasReady.current = isHistoryReady && !isHistoryLoading;
-    if (
-      !isActive ||
-      !wasReady ||
-      !isHistoryReady ||
-      isHistoryLoading ||
-      search ||
-      localFind
-    )
+    if (!isActive || search || localFind) {
+      followingSteer.current = undefined;
       return;
-    if (
-      newUser &&
+    }
+    // Hydration releases the live scroll anchor. Only the same Steer may
+    // resume following, and takeControl cancels that intent during the gap.
+    if (steerRequestId && following.current)
+      followingSteer.current = steerRequestId;
+    if (!historyWasReady.current) return;
+    const resumedSteer =
+      followingSteer.current &&
       latestUser &&
-      (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
-      atBottom.current
+      latestUser.historyTurnId &&
+      latestUser.requestId === followingSteer.current;
+    if (resumedSteer || !steerRequestId) followingSteer.current = undefined;
+    if (!wasReady && !resumedSteer) return;
+    if (
+      resumedSteer ||
+      (newUser &&
+        latestUser &&
+        (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
+        atBottom.current)
     )
       following.current = true;
     if (following.current) jump();
   }, [
     messages,
     latestUser,
+    steerRequestId,
     isActive,
     isHistoryReady,
     isHistoryLoading,
@@ -588,7 +642,9 @@ function VirtualMessageList({
     }
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
-      const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      const turnStart = openTurn
+        ? firstOfTurn(ids, byId, historyPages, openTurn)
+        : undefined;
       // A turn still running on the device that started it is not in the
       // history yet, so its messages do not carry its id. Only when no
       // older history is left unread is a turn that is not among the loaded
@@ -614,7 +670,7 @@ function VirtualMessageList({
         if (openTurn && hasOlderHistory) setSoughtTurn(openTurn);
       }
       onOpenPositionHandled?.(openPositionRequestNonce);
-    } else if (!ready.current) {
+    } else if (!ready.current && !following.current) {
       if (saved && !ids.includes(saved.messageId)) {
         jump();
       } else {
@@ -744,12 +800,15 @@ function VirtualMessageList({
         heights.current.set(id, row.getBoundingClientRect().height);
       observer.observe(row);
     });
+    if (responseRow.current) observer.observe(responseRow.current);
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [
     scroller,
     ids,
     range,
+    stopping,
+    isLoading,
     isActive,
     settlePosition,
     byId,
@@ -1065,7 +1124,7 @@ function VirtualMessageList({
   // the opening put it.
   useEffect(() => {
     if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
-    const turnStart = firstOfTurn(ids, soughtTurn);
+    const turnStart = firstOfTurn(ids, byId, historyPages, soughtTurn);
     if (turnStart) {
       jump(turnStart);
       setMarkedMessage(turnStart);
@@ -1089,6 +1148,8 @@ function VirtualMessageList({
     isActive,
     isLoadingOlderHistory,
     ids,
+    byId,
+    historyPages,
     messages,
     hasOlderHistory,
     olderHistoryError,
@@ -1107,16 +1168,12 @@ function VirtualMessageList({
     return () => clearTimeout(timer);
   }, [markedIsShown, markedMessage]);
 
-  const pendingAssistantId = (() => {
-    if (!isLoading) return undefined;
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index];
-      if (message?.role === 'user') return undefined;
-      if (message?.role === 'assistant') return message.id;
-    }
-    return undefined;
-  })();
-  const streamingAssistantId = stopping ? undefined : pendingAssistantId;
+  const {
+    sendingSince,
+    showResponse,
+    pendingAssistantId,
+    streamingAssistantId,
+  } = responseState(messages, isLoading, !!stopping);
   const renderMessage = (_index: number, id: string) => {
     const message = byId.get(id);
     const next = byId.get(ids[_index - first + 1] ?? '');
@@ -1134,6 +1191,8 @@ function VirtualMessageList({
       );
     // The turn the list opened on is marked on the message that opens it.
     const opensMarkedTurn = message.role === 'user' && id === markedMessage;
+    const failure = failedMessageActions(message);
+    const remove = failure?.remove;
     return (
       <div
         data-chat-message-id={id}
@@ -1155,11 +1214,23 @@ function VirtualMessageList({
               invokedSkills={message.invokedSkills}
               marked={opensMarkedTurn}
             />
-            {message.delivery === 'undelivered' ? (
+            {failure ? (
               <StatusMessage
                 status="error"
-                detail={message.deliveryError || t('chat.sendNotDelivered')}
-                onRetry={onRetry && (() => onRetry(message))}
+                detail={
+                  message.deliveryError
+                    ? t('chat.sendRejected', { reason: message.deliveryError })
+                    : t('chat.sendNotDelivered')
+                }
+                onRetry={
+                  failure?.retry && onRetry ? () => onRetry(message) : undefined
+                }
+                removeDisabled={stopping}
+                onRemove={
+                  onRemoveFailed && remove
+                    ? () => onRemoveFailed(...remove)
+                    : undefined
+                }
               />
             ) : null}
           </>
@@ -1345,10 +1416,17 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading && !stopping && !streamingAssistantId ? (
-          <div className={CONTENT_INSET}>
-            <div className="ml-1 px-4 py-2">
-              <ThinkingIndicator />
+        {showResponse ? (
+          <div ref={responseRow} className={CONTENT_INSET}>
+            <div className="ml-1 px-4 py-2 empty:hidden">
+              {sendingSince !== undefined ? (
+                <WaitingForAIStatus
+                  key={messages.at(-1)?.id}
+                  since={sendingSince}
+                />
+              ) : (
+                <ThinkingIndicator />
+              )}
             </div>
           </div>
         ) : null}

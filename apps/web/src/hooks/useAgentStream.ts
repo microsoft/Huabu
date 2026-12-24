@@ -17,21 +17,21 @@ import {
   selectThreadExcludeCanvasSelection,
   useChatStore,
 } from '@/store/chatStore';
+import { createAgentTurnUserMessage } from '@/store/chatUserMessage';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import {
   captureAgentTurnSources,
   isTurnInFlight,
   mustQueueNewSend,
-  createAgentTurnUserMessage,
   dispatchAgentTurn,
   prepareAgentTurn,
   prepareAgentTurnRetry,
-  resumeAgentTurnQueue,
   settleAgentTurnQueue,
   steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
+import { retryAgentTurn } from './agentTurnQueue';
 
 import type { ChatSession } from './useChatSession';
 import type { ChatMessage } from '@/store/chatTypes';
@@ -246,7 +246,7 @@ export function useAgentStream(
           draftConsumed = false;
         if (
           !result.accepted &&
-          (result.status === 'rejected' ||
+          ((result.status === 'rejected' && !result.error) ||
             result.status === 'busy' ||
             result.status === 'stopped')
         )
@@ -266,34 +266,18 @@ export function useAgentStream(
       mode: AgentMode,
     ) => {
       try {
-        if (
-          message.queuedTurnId &&
-          selectThreadQueuedTurns(
-            useChatStore.getState(),
-            session.threadId,
-          ).some((turn) => turn.id === message.queuedTurnId)
-        ) {
-          resumeAgentTurnQueue(session);
-          return;
-        }
-        const prepared = prepareAgentTurnRetry(session, message, mode);
-        await dispatchAgentTurn(prepared, {
-          canDispatch,
-          onStarted: () => {
-            // The resend is the user's answer to the failure that paused the
-            // queue. Only a retry that really starts lifts the pause (one
-            // refused as busy leaves it); a failure of its own pauses it again.
-            useChatStore.getState().setQueuePaused(session.threadId, false);
-            // It also takes the place of an attempt that was never delivered,
-            // which history would otherwise keep beside it.
-            if (message.delivery !== 'undelivered') return;
-            const chat = useChatStore.getState();
-            chat.setMessages(
-              session.threadId,
-              selectThreadMessages(chat, session.threadId).filter(
-                (candidate) => candidate.id !== message.id,
-              ),
-            );
+        await retryAgentTurn(session, {
+          message,
+          send: async () => {
+            const prepared = prepareAgentTurnRetry(session, message, mode);
+            await dispatchAgentTurn(prepared, {
+              canDispatch,
+              retryOf: message.delivery === 'undelivered' ? message : undefined,
+              onStarted: () => {
+                // A retry that actually starts lifts the failure pause.
+                useChatStore.getState().setQueuePaused(session.threadId, false);
+              },
+            });
           },
         });
       } catch (error) {

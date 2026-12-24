@@ -351,6 +351,7 @@ export function buildHistoryFromTurns(
       ) {
         const userItem: Extract<ChatHistoryItem, { role: 'user' }> = {
           role: 'user',
+          ...(envelope.requestId && { requestId: envelope.requestId }),
           content: envelope.user.text,
           ...(envelope.user.quotedComments?.length
             ? { quotedComments: envelope.user.quotedComments }

@@ -12,10 +12,6 @@ import {
   type ToolResponse,
   type WebSearchToolResponse,
 } from '@huabu/shared';
-import {
-  inkResourceAttachments,
-  inkSelectionNodeIds,
-} from '@huabu/shared/canvas-engine';
 
 import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { steerAcpThread } from '@/api/acp';
@@ -26,14 +22,20 @@ import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
 import {
+  patchThread,
   selectThreadBinding,
   selectThreadIsLoading,
   selectThreadTurnPhase,
   selectThreadMessages,
+  selectThreadQueuePaused,
   selectThreadQueuedTurns,
   selectThreadSettings,
   useChatStore,
 } from '@/store/chatStore';
+import {
+  createAgentTurnUserMessage,
+  sourceMessageMetadata,
+} from '@/store/chatUserMessage';
 import {
   awaitConversationDraft,
   conversationRequestScope,
@@ -95,6 +97,7 @@ import {
   waitForQueueChange,
 } from './agentTurnQueue';
 import {
+  applyTurnAcceptance,
   deleteAcceptanceSink,
   deleteActiveRequest,
   deletePreparingCancel,
@@ -119,14 +122,10 @@ import {
   awaitStopForSteer,
   beginSteerAttempt,
   cancelSteerAttempts,
-  claimSteerFromResponse,
-  claimSteerFromStream,
-  clearSteerEchoes,
   endSteerAttempt,
   endSteering,
   isPlainSteerTurn,
   resetSteerStateForTests,
-  streamShowedSteer,
   takeSteersAwaitingStop,
 } from './agentTurnSteer';
 import { hasServerInbox, refreshServerInbox } from './serverInbox';
@@ -141,7 +140,6 @@ import type {
   AgentStreamEvent,
   ChatAttachment,
   VisibleCanvasGrounding,
-  SelectedStrokeSubset,
 } from '@huabu/shared';
 
 // ==================== SSE Event Handler ====================
@@ -507,19 +505,12 @@ export function handleStreamEvent(
   } else if (event.type === 'error') {
     settleTurnInkInterpretation(ctx, 'error');
   } else if (event.type === 'user_steer') {
-    // A steer whose response never came back and is still queued: it was taken.
-    const unanswered = selectThreadQueuedTurns(state, ctx.threadId).find(
-      (turn) =>
-        turn.steerAmbiguous && turn.prepared.content === event.data.content,
-    );
-    if (unanswered) state.removeQueuedTurn(ctx.threadId, unanswered.id);
-    if (claimSteerFromStream(ctx.threadId, event.data.content)) {
-      addMessage(ctx.threadId, {
-        id: createId('message'),
-        role: 'user',
-        content: event.data.content,
-      });
-    }
+    // Anonymous echoes are transcript events, not acknowledgements of local requests.
+    addMessage(ctx.threadId, {
+      id: createId('message'),
+      role: 'user',
+      content: event.data.content,
+    });
     // What the agent does next answers the steer, so it reads after it. The
     // message is created by that output, not here, so no empty block shows.
     ctx.assistantId = createId('message');
@@ -733,6 +724,7 @@ export interface PreparedAgentTurn extends AgentTurnInput {
 
 export interface AgentTurnCallbacks {
   queuedTurnId?: string;
+  retryOf?: Extract<ChatMessage, { role: 'user' }>;
   /**
    * The composer reported a transient state (Agent warm-up, a save in flight).
    * Show the message as sent and dispatch it once that state clears, rather
@@ -907,68 +899,6 @@ export function prepareAgentTurnRetry(
   });
 }
 
-function sourceMessageMetadata(context: AgentChatContext): {
-  selectedNodeIds: string[];
-  selectedStrokeIds: SelectedStrokeSubset[];
-} {
-  const selectedStrokeIds = new Map<string, SelectedStrokeSubset>();
-  const visit = (nodes: AgentChatContext['selectedNodes']) => {
-    for (const node of nodes) {
-      if (node.strokeIds?.length)
-        selectedStrokeIds.set(node.id, {
-          nodeId: node.id,
-          strokeIds: [...node.strokeIds],
-        });
-      if (node.children) visit(node.children);
-    }
-  };
-  visit(context.selectedNodes);
-  return {
-    selectedNodeIds: context.selectedNodes.map((node) => node.id),
-    selectedStrokeIds: [...selectedStrokeIds.values()],
-  };
-}
-
-export function createAgentTurnUserMessage(
-  prepared: PreparedAgentTurn,
-): Extract<ChatMessage, { role: 'user' }> {
-  const { selectedNodeIds, selectedStrokeIds } = sourceMessageMetadata(
-    prepared.sources.canvasContext,
-  );
-  return {
-    id: createId('message'),
-    role: 'user',
-    content: prepared.content,
-    ...(prepared.quotedComments?.length
-      ? { quotedComments: prepared.quotedComments }
-      : {}),
-    inputKind: prepared.inputKind,
-    ...(isCanvasIntent(prepared.inputKind)
-      ? { inkInterpretation: { state: 'pending' as const } }
-      : {}),
-    groundingVisual: prepared.groundingVisual,
-    inkResources: prepared.inkResources,
-    attachments: prepared.inkResources?.length
-      ? [
-          ...(prepared.attachments ?? []),
-          ...inkResourceAttachments(prepared.inkResources, [
-            ...inkSelectionNodeIds(
-              prepared.sources.canvasContext.selectedNodes,
-            ),
-            ...(prepared.attachments ?? []).flatMap((attachment) =>
-              attachment.originNodeId ? [attachment.originNodeId] : [],
-            ),
-          ]),
-        ]
-      : prepared.attachments,
-    ...(selectedNodeIds.length > 0 ? { selectedNodeIds } : {}),
-    ...(selectedStrokeIds.length > 0 ? { selectedStrokeIds } : {}),
-    ...(prepared.invokedSkills?.length
-      ? { invokedSkills: prepared.invokedSkills }
-      : {}),
-  };
-}
-
 function executeAgentTurn(
   input: PreparedAgentTurn,
   callbacks: AgentTurnCallbacks = {},
@@ -1006,7 +936,7 @@ export async function submitQueuedAgentTurn(
   resumeInbox = true,
 ): Promise<void> {
   const { session } = prepared;
-  const key = turnKey(session.ownerCanvasId, id);
+  const key = `${turnKey(session.ownerCanvasId, session.threadId)}\0${id}`;
   const existing = inboxSubmissions.get(key);
   if (existing) return existing;
   const operation = (async () => {
@@ -1070,54 +1000,57 @@ export async function submitQueuedAgentTurn(
         resumeInbox:
           resumeInbox &&
           !turn.steer &&
-          !useChatStore.getState().threadsById[session.threadId]?.queuePaused,
+          !selectThreadQueuePaused(
+            useChatStore.getState(),
+            session.threadId,
+            id,
+          ),
       });
       useChatStore.setState((state) => {
         const thread = state.threadsById[session.threadId];
         if (!thread) return state;
-        return {
-          threadsById: {
-            ...state.threadsById,
-            [session.threadId]: {
-              ...thread,
-              queuedTurns: thread.queuedTurns.map((item) =>
-                item.id === id
-                  ? {
-                      ...item,
-                      id: receipt.messageId,
-                      status: 'pending',
-                      serverOwned: true,
-                    }
-                  : item,
-              ),
-            },
-          },
-        };
+        if (
+          thread.serverInboxCanvasId !== undefined &&
+          thread.serverInboxCanvasId !== session.ownerCanvasId
+        )
+          return state;
+        return patchThread(state, session.threadId, {
+          queuedTurns: thread.queuedTurns.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  id: receipt.messageId,
+                  status: 'pending',
+                  serverOwned: true,
+                  inboxError: undefined,
+                }
+              : item,
+          ),
+        });
       });
       await refreshServerInbox(session, true);
     } catch (error) {
       useChatStore.setState((state) => {
         const thread = state.threadsById[session.threadId];
         if (!thread) return state;
-        return {
-          threadsById: {
-            ...state.threadsById,
-            [session.threadId]: {
-              ...thread,
-              queuedTurns: thread.queuedTurns.map((item) =>
-                item.id === id
-                  ? {
-                      ...item,
-                      status: 'pending',
-                      steer: false,
-                      inboxError:
-                        error instanceof Error ? error.message : String(error),
-                    }
-                  : item,
-              ),
-            },
-          },
-        };
+        if (
+          thread.serverInboxCanvasId !== undefined &&
+          thread.serverInboxCanvasId !== session.ownerCanvasId
+        )
+          return state;
+        return patchThread(state, session.threadId, {
+          queuedTurns: thread.queuedTurns.map((item) =>
+            item.id === id && !item.serverOwned
+              ? {
+                  ...item,
+                  status: 'pending',
+                  steer: false,
+                  inboxError:
+                    error instanceof Error ? error.message : String(error),
+                }
+              : item,
+          ),
+        });
       });
       throw error;
     }
@@ -1176,7 +1109,6 @@ async function executePreparedAgentTurn(
   const prepared = structuredClone(input);
   // A new turn: what the previous one showed can no longer be echoed, and an
   // old Stop no longer speaks for this one.
-  clearSteerEchoes(prepared.session.threadId);
   forgetExplicitStop(prepared.session.threadId);
   const {
     session,
@@ -1195,9 +1127,52 @@ async function executePreparedAgentTurn(
   let requestedPreferences: AgentRequest['initialPreferences'];
   let requestDispatched = false;
   let releasePreparation: ((attempted?: boolean) => void) | undefined;
-  // Set while a message is displayed ahead of dispatch; cleared once `run`
-  // adopts it as the turn's user message.
-  let shownMessage: Extract<ChatMessage, { role: 'user' }> | undefined;
+  const requestId = createId('request');
+  const thread = useChatStore.getState().threadsById[threadId];
+  const queuedId =
+    callbacks.queuedTurnId &&
+    thread?.queueIds.find(
+      (id) => thread.records.get(id)?.attempt?.id === callbacks.queuedTurnId,
+    );
+  const userMessage = {
+    ...createAgentTurnUserMessage(prepared, callbacks.retryOf?.id ?? queuedId),
+    requestId,
+    queuedTurnId: callbacks.queuedTurnId,
+    delivery: 'confirming' as const,
+    sendingSince: Date.now(),
+  };
+  const userMessageId = userMessage.id;
+  let shown = false;
+  let adopted = false;
+  const showMessage = () => {
+    if (shown) return;
+    shown = true;
+    addMessage(threadId, userMessage);
+  };
+  const markDelivery = (
+    delivery?: 'confirming' | 'undelivered',
+    deliveryError?: string,
+    failedInboxCanvasId?: string,
+  ) =>
+    useChatStore.getState().updateMessage(threadId, userMessageId, (message) =>
+      message.role === 'user' &&
+      message.requestId === requestId &&
+      !message.historyTurnId
+        ? {
+            ...message,
+            delivery,
+            deliveryError,
+            failedInboxCanvasId,
+            sendingSince:
+              delivery === 'confirming' ? message.sendingSince : undefined,
+          }
+        : message,
+    );
+  const rejectMessage = (error: Error) => {
+    if (callbacks.queuedTurnId) {
+      if (shown) removeThreadMessage(threadId, userMessageId);
+    } else markDelivery('undelivered', error.message);
+  };
   const run = async (): Promise<void> => {
     // Per-thread guard: this thread's own loading flag, not any other
     // thread's. The user may already have a stream running in a
@@ -1259,11 +1234,9 @@ async function executePreparedAgentTurn(
     setPreparingCancel(acceptanceKey, () =>
       abortAgentStreamClaim(requestScope.canvasId, threadId),
     );
-    const requestId = createId('request');
     setActiveRequest(acceptanceKey, requestId);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    const userMessage = shownMessage ?? createAgentTurnUserMessage(prepared);
-    userMessage.queuedTurnId = callbacks.queuedTurnId;
+    if (!callbacks.queuedTurnId) showMessage();
     try {
       if (
         prepared.sources.canvasId !== requestScope.canvasId ||
@@ -1318,13 +1291,8 @@ async function executePreparedAgentTurn(
         return;
       }
       result.error = error instanceof Error ? error : new Error(String(error));
-      if (callbacks.queuedTurnId) addMessage(threadId, userMessage);
-      addMessage(threadId, {
-        id: createId('status'),
-        role: 'status',
-        status: 'error',
-        detail: result.error.message,
-      });
+      adopted = true;
+      rejectMessage(result.error);
       return;
     } finally {
       if (
@@ -1341,16 +1309,14 @@ async function executePreparedAgentTurn(
     setThreadLastAction(threadId, agentMode);
     callbacks.onStarted?.();
 
-    const userMessageId = userMessage.id;
-    // A message shown while waiting for readiness is already in the transcript.
-    if (shownMessage) shownMessage = undefined;
-    else addMessage(threadId, userMessage);
+    adopted = true;
 
     setThreadLoading(threadId, true);
 
     const assistantId = createId('message');
     const streamContext = { threadId, assistantId, userMessageId };
     let eventContext: StreamEventContext | undefined;
+    let receivedOutput = false;
 
     // Guard: ensure only one of onError / catch adds an error status
     let errorHandled = false;
@@ -1373,19 +1339,11 @@ async function executePreparedAgentTurn(
     // Set once this send has ended. A sink that outlives it belongs to a send
     // whose delivery is being confirmed.
     let ended = false;
-    /** Record on the sent message what is known of its delivery. */
-    const markDelivery = (delivery: 'confirming' | 'undelivered') =>
-      useChatStore
-        .getState()
-        .updateMessage(threadId, userMessageId, (message) =>
-          message.role === 'user' ? { ...message, delivery } : message,
-        );
     const acceptTurn = (accepted: AgentTurnAcceptance) => {
       if (result.accepted) return;
       result.accepted = accepted;
-      // Confirmed after the send ended: history holds the turn, so the local
-      // copy gives way to it.
-      if (ended) removeThreadMessage(threadId, userMessageId);
+      if (!ended) showMessage();
+      applyTurnAcceptance(session, accepted, requestId);
       if (isComposingQuestion && !serverSettingsConfirmed) {
         serverSettingsConfirmed = true;
         useChatStore.getState().makeThreadMetadataEphemeral(threadId);
@@ -1396,12 +1354,29 @@ async function executePreparedAgentTurn(
         console.error('Agent acceptance callback failed', error);
       }
     };
-    const receiveTurn = () => {
+    const receiveTurn = (disconnected = false) => {
       result.received = true;
       if (ended) {
-        removeThreadMessage(threadId, userMessageId);
-        useChatStore.getState().setHistoryLoaded(threadId, false);
-        void refreshServerInbox(session).catch((error) =>
+        const chat = useChatStore.getState();
+        if (disconnected && hasServerInbox(session)) {
+          // Let the first successful Inbox read invalidate history, not the outage.
+          chat.updateMessage(threadId, userMessageId, (message) =>
+            message.role === 'user' &&
+            message.requestId === requestId &&
+            !message.historyTurnId
+              ? { ...message, receivedInboxCanvasId: session.ownerCanvasId }
+              : message,
+          );
+        } else {
+          if (
+            result.error instanceof AgentTurnFailedError &&
+            hasServerInbox(session)
+          ) {
+            markDelivery('confirming', undefined, session.ownerCanvasId);
+          } else markDelivery('confirming');
+          chat.setHistoryLoaded(threadId, false);
+        }
+        void refreshServerInbox(session, true).catch((error) =>
           console.error('Failed to refresh received Agent message', error),
         );
       }
@@ -1488,6 +1463,14 @@ async function executePreparedAgentTurn(
           },
           onEvent: (event: AgentStreamEvent) => {
             if (streamClaim.signal.aborted) return;
+            // Older transports may stream without an acceptance envelope.
+            if (!receivedOutput && event.type !== 'meta') {
+              receivedOutput = true;
+              if (!result.accepted) {
+                showMessage();
+                markDelivery();
+              }
+            }
             if (event.type === 'done') {
               result.completedNormally =
                 inkTurnOutcome(event.data.meta?.stopReason) === 'done';
@@ -1535,6 +1518,10 @@ async function executePreparedAgentTurn(
             if (result.accepted && result.connectionLost) return;
             // No answer either way: it is marked for confirmation as it ends.
             if (!result.accepted && result.status === 'unknown') return;
+            if (!result.accepted && !result.received) {
+              rejectMessage(err);
+              return;
+            }
             addMessage(threadId, {
               id: createId('status'),
               role: 'status',
@@ -1599,6 +1586,10 @@ async function executePreparedAgentTurn(
       // Sent without an answer either way: marked for confirmation as it ends.
       if (requestDispatched && !result.accepted && result.status === 'unknown')
         return;
+      if (!result.accepted && !result.received) {
+        rejectMessage(result.error);
+        return;
+      }
       addMessage(threadId, {
         id: createId('status'),
         role: 'status',
@@ -1640,13 +1631,16 @@ async function executePreparedAgentTurn(
         ended = true;
         const retainForReconciliation =
           result.status === 'unknown' && !result.accepted && !result.received;
-        if (retainForReconciliation) markDelivery('confirming');
-        else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
+        if (retainForReconciliation) {
+          showMessage();
+          markDelivery('confirming');
+        } else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
           deleteAcceptanceSink(acceptanceKey);
         setThreadLoading(threadId, false);
         releaseTurn();
-        if (result.received && !result.accepted) receiveTurn();
-        if ((result.accepted || result.received) && result.connectionLost) {
+        if (result.received && !result.accepted)
+          receiveTurn(result.connectionLost);
+        if (result.accepted && result.connectionLost) {
           // Reloading history rediscovers the still-running turn and resumes
           // its stream, the same path a page refresh takes.
           useChatStore.getState().setHistoryLoaded(threadId, false);
@@ -1706,8 +1700,7 @@ async function executePreparedAgentTurn(
     };
     setPreparingCancel(key, cancel);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    shownMessage = createAgentTurnUserMessage(prepared);
-    addMessage(threadId, shownMessage);
+    showMessage();
     try {
       while (!cancelled && sendNotReady(session)) {
         await waitForQueueChange(session);
@@ -1718,7 +1711,7 @@ async function executePreparedAgentTurn(
       }
     }
     if (cancelled) {
-      removeThreadMessage(threadId, shownMessage.id);
+      removeThreadMessage(threadId, userMessageId);
       return { status: 'stopped' };
     }
     if (callbacks.settingsPending) {
@@ -1733,18 +1726,21 @@ async function executePreparedAgentTurn(
   } finally {
     // The turn ended before adopting the message it showed early; the caller
     // restores the draft, so the transcript must not keep a second copy.
-    if (shownMessage) {
-      removeThreadMessage(threadId, shownMessage.id);
+    if (shown && !adopted) {
+      removeThreadMessage(threadId, userMessageId);
+      if (callbacks.retryOf) addMessage(threadId, callbacks.retryOf);
       useChatStore.getState().setThreadPreparing(threadId, false);
     }
+    if (
+      requestDispatched &&
+      !result.accepted &&
+      !result.received &&
+      (result.status === 'stopped' || result.status === 'completed')
+    )
+      markDelivery();
   }
 }
 
-/**
- * True while the thread cannot take a send: a mounted composer reports a
- * transient state, a control is pending, or a failed history load awaits the
- * user's retry (whether or not the panel that reported it is still mounted).
- */
 function removeThreadMessage(threadId: string, messageId: string): void {
   const chat = useChatStore.getState();
   chat.setMessages(
@@ -1772,20 +1768,28 @@ export async function steerAgentTurn(
   );
   if (!attempt) return;
   if (hasServerInbox(session)) {
+    const turn = selectThreadQueuedTurns(
+      useChatStore.getState(),
+      session.threadId,
+    ).find(
+      (item) =>
+        item.id === turnId &&
+        item.prepared.session.ownerCanvasId === session.ownerCanvasId,
+    );
+    let queued = false;
+    let injected = false;
     try {
-      const turn = selectThreadQueuedTurns(
-        useChatStore.getState(),
-        session.threadId,
-      ).find((item) => item.id === turnId);
       if (!turn) return;
       if (!turn.serverOwned)
         await submitQueuedAgentTurn(turn.prepared, turnId, false);
       if (attempt.aborted) return;
-      await agentInboxApi.steer(
+      const result = await agentInboxApi.steer(
         session.ownerCanvasId,
         session.threadId,
         turnId,
       );
+      queued = result.outcome === 'queued' && !attempt.aborted;
+      injected = result.outcome === 'injected';
       await refreshServerInbox(session);
     } catch (error) {
       console.error('Inbox steer failed', error);
@@ -1793,7 +1797,16 @@ export async function steerAgentTurn(
         tone: 'danger',
       });
     } finally {
-      useChatStore.getState().clearQueuedTurnSteer(session.threadId, turnId);
+      const chat = useChatStore.getState();
+      const owner = chat.threadsById[session.threadId]?.serverInboxCanvasId;
+      if (
+        turn &&
+        !queued &&
+        (owner === undefined || owner === session.ownerCanvasId)
+      ) {
+        if (injected) chat.removeQueuedTurn(session.threadId, turnId);
+        else chat.clearQueuedTurnSteer(session.threadId, turnId);
+      }
       endSteerAttempt(turnId);
     }
     return;
@@ -1806,6 +1819,7 @@ export async function steerAgentTurn(
       useChatStore.getState(),
       threadId,
     ).find((item) => item.id === turnId);
+    if (turn?.steerAmbiguous) return;
     if (turn?.status === 'pending' && isPlainSteerTurn(turn.prepared)) {
       const outcome = await steerAcpThread(
         threadId,
@@ -1816,20 +1830,15 @@ export async function steerAgentTurn(
         () => 'failed' as const,
       );
       if (outcome === 'injected') {
+        // The stream (or the next history read) owns the anonymous injected row.
         const chat = useChatStore.getState();
         chat.removeQueuedTurn(threadId, turnId);
-        // The stream's echo usually arrives first and has shown it already.
-        if (claimSteerFromResponse(threadId, turn.prepared.content))
-          chat.addMessage(threadId, createAgentTurnUserMessage(turn.prepared));
+        if (!chat.threadsById[threadId]?.isStreaming)
+          chat.setHistoryLoaded(threadId, false);
         return;
       }
       if (outcome === 'failed') {
-        // No answer: the agent may well have taken it, so it is neither sent
-        // again nor interrupted for. The stream tells which happened.
-        const chat = useChatStore.getState();
-        if (streamShowedSteer(threadId, turn.prepared.content))
-          chat.removeQueuedTurn(threadId, turnId);
-        else chat.markQueuedTurnSteerAmbiguous(threadId, turnId);
+        useChatStore.getState().markQueuedTurnSteerAmbiguous(threadId, turnId);
         return;
       }
     }
@@ -1897,10 +1906,35 @@ export function stopAgentTurn(
       takeSteersAwaitingStop(tid);
       useChatStore.getState().setThreadStopping(tid, false);
       // A late Stop response must never settle a replacement request.
+      const activeRequestId = getActiveRequest(key);
       const currentRequestId =
-        getActiveRequest(key) ?? getAcceptanceSink(key)?.requestId;
-      if (requestId !== currentRequestId) return;
+        activeRequestId ?? getAcceptanceSink(key)?.requestId;
       const reconciled = !!requestId && response.request?.id === requestId;
+      // The received stream can close and release its sink before Stop returns.
+      // Retire only this direct bubble, never a queued or disconnected unknown send.
+      if (
+        reconciled &&
+        response.request?.accepted === false &&
+        !response.acceptance &&
+        (!currentRequestId || activeRequestId === requestId)
+      ) {
+        const thread = useChatStore.getState().threadsById[tid];
+        if (
+          thread?.serverInboxCanvasId !== undefined &&
+          thread.serverInboxCanvasId !== scopedCanvasId
+        )
+          return;
+        const cancelled = thread?.messages.find(
+          (message) =>
+            message.role === 'user' &&
+            message.requestId === requestId &&
+            message.delivery === 'confirming' &&
+            !message.queuedTurnId &&
+            !message.historyTurnId,
+        );
+        if (cancelled) removeThreadMessage(tid, cancelled.id);
+      }
+      if (requestId !== currentRequestId) return;
       if (!response.stopped && !reconciled) {
         // Nothing was running any more: the steer is an ordinary next turn.
         endSteering(threadId);

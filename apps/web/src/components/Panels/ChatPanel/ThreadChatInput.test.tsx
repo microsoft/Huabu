@@ -5,7 +5,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { agentApi } from '@/api/agent';
+import { agentInboxApi } from '@/api/agentInbox';
 import * as turnController from '@/hooks/agentTurnController';
+import { refreshServerInbox } from '@/hooks/serverInbox';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { selectThreadDraft, useChatStore } from '@/store/chatStore';
 
@@ -15,7 +18,11 @@ import type { ChatAttachment } from '@huabu/shared';
 import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/api/agentInbox', () => ({
-  agentInboxApi: { get: vi.fn(async () => ({ paused: false, messages: [] })) },
+  agentInboxApi: {
+    remove: vi.fn(),
+    get: vi.fn(async () => ({ paused: false, messages: [] })),
+    steer: vi.fn(async () => ({ outcome: 'queued' })),
+  },
 }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
@@ -159,7 +166,7 @@ describe('ThreadChatInput', () => {
     ).toBe('2');
     expect(container.textContent).not.toContain('chat.queueMemoryOnly');
     const row = container.querySelector('li');
-    // The list has one heading; a message gets its own status only while sent.
+    // The list has one heading even while the follow-up awaits admission.
     expect(
       container.querySelector('section > [role="status"]')?.textContent,
     ).toBe('chat.queuePending');
@@ -181,16 +188,16 @@ describe('ThreadChatInput', () => {
       act(() =>
         chat.setQueuedTurnStatus(session.threadId, 'queued-1', turnStatus),
       );
-      const itemStatus = row?.querySelector('[role="status"]');
-      expect(itemStatus?.textContent ?? null).toBe(
-        turnStatus === 'sending' ? 'chat.queueSending' : null,
-      );
+      expect(row?.querySelector('[role="status"]')).toBeNull();
       expect(
-        container.querySelector('section > [role="status"]') === null,
-      ).toBe(turnStatus === 'sending');
+        container.querySelector('section > [role="status"]')?.textContent,
+      ).toBe('chat.queuePending');
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
+    act(() => chat.setThreadStopping(session.threadId, true));
+    expect(removeButton()?.disabled).toBe(false);
+    act(() => chat.setThreadStopping(session.threadId, false));
     // Once the turn being sent is in the conversation it is not listed twice.
     act(() => {
       chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'sending');
@@ -373,6 +380,211 @@ describe('ThreadChatInput', () => {
         '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
       ),
     ).not.toBeNull();
+  });
+
+  it('hides only the dispatching echo owned by a disconnected bubble in this Space', async () => {
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    const bubble = {
+      id: 'local',
+      role: 'user' as const,
+      content: 'Same text',
+      requestId: 'a',
+      delivery: 'confirming' as const,
+      receivedInboxCanvasId: session.ownerCanvasId,
+    };
+    chat.addMessage(session.threadId, bubble);
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 5,
+      paused: false,
+      messages: ['a', 'b'].map((id, sequence) => ({
+        id,
+        sequence,
+        threadId: session.threadId,
+        source: 'chat',
+        status: 'dispatching',
+        createdAt: 1,
+        content: bubble.content,
+      })),
+    });
+    await refreshServerInbox(session);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
+    act(() =>
+      chat.setMessages(session.threadId, [
+        { ...bubble, receivedInboxCanvasId: 'other' },
+      ]),
+    );
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(2);
+  });
+
+  it.each(['confirmed', 'failed'])(
+    'restores server removal after Stop is %s',
+    async (outcome) => {
+      const session = {
+        threadId: 'thread-test',
+        canvasId: 'canvas-test',
+        ownerCanvasId: 'canvas-test',
+        conversationView: null,
+      };
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(session.threadId, true);
+      const stop =
+        Promise.withResolvers<
+          Awaited<ReturnType<typeof agentApi.stopThread>>
+        >();
+      vi.spyOn(agentApi, 'stopThread').mockReturnValueOnce(stop.promise);
+      const remove = vi
+        .mocked(agentInboxApi.remove)
+        .mockClear()
+        .mockResolvedValueOnce({ revision: 2, paused: true, messages: [] });
+      vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+        revision: 1,
+        paused: false,
+        messages: [
+          {
+            id: 'queued',
+            threadId: session.threadId,
+            source: 'chat',
+            status: 'pending',
+            sequence: 1,
+            createdAt: 1,
+            content: 'Follow up',
+          },
+        ],
+      });
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () =>
+        root?.render(
+          <ChatSessionProvider value={session}>
+            <ThreadChatInput
+              onSubmit={vi.fn()}
+              onStop={vi.fn()}
+              mode="operate"
+              isStreaming
+            />
+          </ChatSessionProvider>,
+        ),
+      );
+      const button = () =>
+        container?.querySelector<HTMLButtonElement>(
+          '[aria-label="chat.removeFromQueue"]',
+        );
+      expect(button()?.disabled).toBe(false);
+      act(() => turnController.stopAgentTurn(session));
+      expect(button()?.disabled).toBe(true);
+      act(() => button()?.click());
+      expect(remove).not.toHaveBeenCalled();
+      await act(async () => {
+        if (outcome === 'confirmed')
+          stop.resolve({ stopped: true, acceptance: null });
+        else stop.reject(new Error('Stop unavailable'));
+      });
+      expect(button()?.disabled).toBe(false);
+      await act(async () => button()?.click());
+      expect(remove).toHaveBeenCalledExactlyOnceWith(
+        session.ownerCanvasId,
+        session.threadId,
+        'queued',
+      );
+      expect(button()).toBeNull();
+    },
+  );
+
+  it('keeps a departed Steer read-only until its own history arrives', async () => {
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput
+            onSubmit={vi.fn()}
+            onStop={vi.fn()}
+            mode="operate"
+            isStreaming
+          />
+        </ChatSessionProvider>,
+      ),
+    );
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 4,
+      paused: false,
+      messages: [
+        {
+          id: 'b',
+          threadId: session.threadId,
+          source: 'chat',
+          status: 'pending',
+          sequence: 1,
+          createdAt: 1,
+          content: 'Same text',
+        },
+      ],
+    });
+    await act(async () => {
+      await refreshServerInbox(session);
+    });
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 8,
+      paused: false,
+      messages: [],
+    });
+    await act(async () => {
+      chat.promoteQueuedTurnToSteer(session.threadId, 'b');
+      await turnController.steerAgentTurn(session, 'b');
+    });
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
+    expect(container.querySelector('li button')).toBeNull();
+    const user = {
+      id: 'a:0',
+      historyTurnId: 'a',
+      role: 'user' as const,
+      requestId: 'a',
+      content: 'Same text',
+    };
+    act(() => {
+      chat.setMessages(session.threadId, [user]);
+      chat.setHistoryLoaded(session.threadId, true);
+    });
+    expect(container.textContent).toContain('Same text');
+    act(() => {
+      chat.setMessages(session.threadId, [
+        user,
+        { ...user, id: 'b:0', historyTurnId: 'b', requestId: 'b' },
+      ]);
+      chat.setHistoryLoaded(session.threadId, true);
+    });
+    expect(container.textContent).not.toContain('Same text');
+    expect(agentInboxApi.steer).toHaveBeenCalledOnce();
   });
 
   it('updates its thread draft without rerendering its parent', () => {

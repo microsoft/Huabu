@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MessageList } from './MessageList';
 
+import type { ChatHistoryPage } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { ScrollSeekConfiguration } from 'react-virtuoso';
 
@@ -71,20 +72,15 @@ vi.mock('./UserMessage', () => ({
     </div>
   ),
 }));
-vi.mock('./StatusMessage', () => ({
-  StatusMessage: ({ onRetry }: { onRetry?: () => void }) => (
-    <div data-status>
-      {onRetry ? <button data-status-retry onClick={onRetry} /> : null}
-    </div>
-  ),
-}));
 vi.mock('../Common/Button', () => ({
   Button: ({
     children,
     onClick,
+    disabled,
+    title,
     'aria-label': label,
   }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button onClick={onClick} aria-label={label}>
+    <button onClick={onClick} disabled={disabled} aria-label={label ?? title}>
       {children}
     </button>
   ),
@@ -134,22 +130,26 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function render(props: Partial<React.ComponentProps<typeof MessageList>> = {}) {
+function render(
+  props: Partial<React.ComponentProps<typeof MessageList>> = {},
+  elapsedMs = 600,
+) {
   act(() =>
     root.render(
       <MessageList messages={messages} isLoading={false} {...props} />,
     ),
   );
-  act(() => vi.advanceTimersByTime(600));
+  act(() => vi.advanceTimersByTime(elapsedMs));
 }
 
-describe('automatic viewport fill', () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(private callback: ResizeObserverCallback) {}
-        observe(target: Element) {
+function mockResizeObserver() {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const resize = () =>
           this.callback(
             [
               {
@@ -162,11 +162,23 @@ describe('automatic viewport fill', () => {
             ],
             this,
           );
-        }
-        disconnect() {}
-        unobserve() {}
-      },
-    );
+        observers.set(target, resize);
+        resize();
+      }
+      disconnect() {
+        observers.clear();
+      }
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+    },
+  );
+  return observers;
+}
+
+describe('automatic viewport fill', () => {
+  beforeEach(() => {
+    mockResizeObserver();
   });
 
   function measure() {
@@ -519,6 +531,30 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).not.toHaveBeenCalled();
   });
 
+  it('follows a manual retry with the same message ID but not a refresh of the failed attempt', () => {
+    const failed = {
+      id: 'stable',
+      role: 'user' as const,
+      content: 'Next',
+      requestId: 'original',
+      delivery: 'undelivered' as const,
+    };
+    render({ messages: [...messages, failed] });
+    virtual.jump.mockClear();
+    render({ messages: [...messages, { ...failed }] });
+    expect(virtual.jump).not.toHaveBeenCalled();
+    render({
+      messages: [
+        ...messages,
+        { ...failed, requestId: 'replacement', delivery: 'confirming' },
+      ],
+      isLoading: true,
+    });
+    expect(virtual.jump).toHaveBeenCalledWith(
+      expect.objectContaining({ index: 2, align: 'end' }),
+    );
+  });
+
   it('follows a new local send at bottom and stops immediately on upward input', () => {
     render();
     virtual.jump.mockClear();
@@ -552,6 +588,55 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'keeps delayed waiting visible only while following (scroll up: %s)',
+    (scrollUp) => {
+      const observers = mockResizeObserver();
+      render();
+      const scroller = container.querySelector<HTMLElement>(
+        '[data-chat-thread-root]',
+      );
+      if (!scroller) throw new Error('Missing chat scroller');
+      const status = () => container.querySelector('[role="status"]');
+      Object.defineProperty(scroller, 'scrollHeight', {
+        get: () => (status() ? 1040 : 1000),
+      });
+      scroller.scrollTop = 500;
+      render(
+        {
+          messages: [
+            ...messages,
+            {
+              id: 'send',
+              role: 'user',
+              content: 'Next',
+              sendingSince: Date.now(),
+            },
+          ],
+          isLoading: true,
+        },
+        299,
+      );
+      if (scrollUp) {
+        act(() => {
+          scroller.dispatchEvent(
+            new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+          );
+        });
+        scroller.scrollTop = 300;
+      }
+      const before = scroller.scrollTop;
+      act(() => vi.advanceTimersByTime(1));
+      expect(status()).not.toBeNull();
+      act(() => {
+        for (const [element, resize] of observers)
+          if (element !== scroller && element.contains(status())) resize();
+        vi.advanceTimersByTime(100);
+      });
+      expect(scroller.scrollTop).toBe(scrollUp ? before : 1040);
+    },
+  );
+
   it('does not follow a new local send while reading history', () => {
     render();
     const scroller = container.querySelector<HTMLElement>(
@@ -581,6 +666,53 @@ describe('manual virtual chat', () => {
       expect.objectContaining({ index: 0, align: 'end' }),
     );
   });
+
+  it.each([false, true])(
+    'carries following across Steer hydration unless the reader scrolls up (scroll: %s)',
+    (scroll) => {
+      render();
+      const sent: ChatMessage[] = [
+        ...messages,
+        { id: 'a', role: 'user', content: 'A' },
+      ];
+      render({ messages: sent });
+      render({ messages: sent, steerRequestId: 'b' });
+      render({
+        messages: sent,
+        steerRequestId: 'b',
+        isHistoryReady: false,
+        isHistoryLoading: true,
+      });
+      if (scroll)
+        act(() => {
+          container
+            .querySelector('[data-chat-thread-root]')
+            ?.dispatchEvent(
+              new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+            );
+        });
+      const hydrated: ChatMessage[] = [
+        ...sent,
+        {
+          id: 'b:0',
+          role: 'user',
+          content: 'B',
+          historyTurnId: 'b',
+          historyTurnActive: true,
+          requestId: 'b',
+        },
+      ];
+      render({ messages: hydrated });
+      virtual.jump.mockClear();
+      render({
+        messages: [
+          ...hydrated,
+          { id: 'answer', role: 'assistant', segments: [] },
+        ],
+      });
+      expect(virtual.jump).toHaveBeenCalledTimes(scroll ? 0 : 1);
+    },
+  );
 
   it('does not enable follow for an active turn arriving through hydration', () => {
     render({ messages: [], isHistoryLoading: true, isHistoryReady: false });
@@ -630,7 +762,7 @@ describe('manual virtual chat', () => {
   it('opens on a turn, marks its first message for a moment, and reads back for one not loaded yet', () => {
     const turns: ChatMessage[] = [
       {
-        id: 'turn-1:0',
+        id: 'local-first',
         role: 'user',
         content: 'First',
         historyTurnId: 'turn-1',
@@ -662,7 +794,7 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).toHaveBeenLastCalledWith(
       expect.objectContaining({ index: 0, align: 'start' }),
     );
-    expect(marked()).toEqual(['turn-1:0']);
+    expect(marked()).toEqual(['local-first']);
     act(() => vi.advanceTimersByTime(3000));
     expect(marked()).toEqual([]);
 
@@ -693,7 +825,96 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).toHaveBeenLastCalledWith(
       expect.objectContaining({ align: 'start' }),
     );
-    expect(marked()).toEqual(['turn-1:0']);
+    expect(marked()).toEqual(['local-first']);
+  });
+
+  it.each(['local-id', 'previous:0', 'saved:0'])(
+    'opens and briefly marks the first user of a hydrated turn (%s)',
+    (id) => {
+      const messages: ChatMessage[] = [
+        {
+          id: 'other:0',
+          role: 'assistant',
+          historyTurnId: 'other',
+          segments: [],
+        },
+        { id, role: 'user', historyTurnId: 'saved', content: 'Question' },
+        {
+          id: 'saved:1',
+          role: 'assistant',
+          historyTurnId: 'saved',
+          segments: [],
+        },
+        {
+          id: 'saved:2',
+          role: 'user',
+          historyTurnId: 'saved',
+          content: 'Follow-up',
+        },
+      ];
+      render({ messages, openTurn: 'saved', openPositionRequestNonce: 1 });
+      expect(virtual.jump).toHaveBeenLastCalledWith(
+        expect.objectContaining({ index: 1, align: 'start' }),
+      );
+      const marked = () => container.querySelector('[data-chat-opened-turn]');
+      expect(marked()?.getAttribute('data-chat-message-id')).toBe(id);
+      act(() => vi.advanceTimersByTime(3000));
+      expect(marked()).toBeNull();
+    },
+  );
+
+  it('targets the stable user placeholder and marks it only after refill', () => {
+    const page: ChatHistoryPage = {
+      limit: 3,
+      loaded: false,
+      messageIds: ['stable', 'saved:1'],
+      requestIds: [['request', 'stable', 'saved']],
+    };
+    const request = { openTurn: 'saved', openPositionRequestNonce: 1 };
+    render({ ...request, messages: [], historyPages: [page] });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+    act(() => vi.advanceTimersByTime(3000));
+    render({
+      ...request,
+      historyPages: [{ ...page, loaded: true }],
+      messages: [
+        {
+          id: 'stable',
+          role: 'user',
+          historyTurnId: 'saved',
+          content: 'Question',
+        },
+        {
+          id: 'saved:1',
+          role: 'assistant',
+          historyTurnId: 'saved',
+          segments: [],
+        },
+      ],
+    });
+    expect(
+      container
+        .querySelector('[data-chat-opened-turn]')
+        ?.getAttribute('data-chat-message-id'),
+    ).toBe('stable');
+  });
+
+  it('prefers turn metadata over a reused ID and still opens legacy user rows', () => {
+    render({
+      messages: [
+        { id: 'old:0', role: 'user', historyTurnId: 'retry', content: 'Retry' },
+        { id: 'old:1', role: 'user', content: 'Original' },
+      ],
+      openTurn: 'old',
+      openPositionRequestNonce: 1,
+    });
+    expect(
+      container
+        .querySelector('[data-chat-opened-turn]')
+        ?.getAttribute('data-chat-message-id'),
+    ).toBe('old:1');
   });
 
   it('stops reading back for a turn once the reader takes the view', () => {
@@ -892,6 +1113,83 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
   });
 
+  it.each([false, true])(
+    'waits 300 ms from preparation and switches to Thinking only on acceptance, fast=%s',
+    (fast) => {
+      const user = {
+        id: 'optimistic',
+        role: 'user' as const,
+        content: 'Hello',
+      };
+      render(
+        {
+          isLoading: true,
+          messages: [{ ...user, sendingSince: Date.now() }],
+        },
+        299,
+      );
+      expect(container.querySelector('[data-thinking]')).toBeNull();
+      expect(container.textContent).not.toContain('chat.waitingForAI');
+      let responseRow;
+      if (!fast) {
+        act(() => vi.advanceTimersByTime(1));
+        expect(
+          container.querySelector('[data-chat-message-id="optimistic"]')
+            ?.textContent,
+        ).not.toContain('chat.waitingForAI');
+        const waiting = container.querySelector('[role="status"]');
+        expect(waiting?.textContent).toBe('chat.waitingForAI');
+        responseRow = waiting?.parentElement;
+        expect(container.querySelector('[data-thinking]')).toBeNull();
+      }
+      render({ isLoading: true, messages: [user] });
+      const thinking = container.querySelector('[data-thinking]');
+      expect(thinking).not.toBeNull();
+      if (!fast) expect(thinking?.parentElement).toBe(responseRow);
+      expect(container.textContent).not.toContain('chat.waitingForAI');
+      expect(container.querySelectorAll('[data-user]')).toHaveLength(1);
+      render({ isLoading: true, messages: [user, messages[1]] });
+      expect(container.querySelector('[data-thinking]')).toBeNull();
+      expect(container.textContent).not.toContain('chat.waitingForAI');
+      expect(
+        container
+          .querySelector('[data-assistant]')
+          ?.getAttribute('data-streaming'),
+      ).toBe('true');
+    },
+  );
+
+  it('does not flash Waiting or Thinking when output arrives before the delay', () => {
+    const user = {
+      id: 'early',
+      role: 'user' as const,
+      content: 'Hello',
+      sendingSince: Date.now(),
+    };
+    render({ isLoading: true, messages: [user] }, 299);
+    render({ isLoading: true, messages: [user, messages[1]] }, 1);
+    expect(container.querySelector('[data-assistant]')).not.toBeNull();
+    expect(container.querySelector('[data-thinking]')).toBeNull();
+    expect(container.textContent).not.toContain('chat.waitingForAI');
+  });
+
+  it('counts elapsed preparation time before mounting and clears the wait on failure', () => {
+    const user = { id: 'preparing', role: 'user' as const, content: 'Hello' };
+    render(
+      {
+        messages: [
+          { ...user, delivery: 'confirming', sendingSince: Date.now() - 300 },
+        ],
+      },
+      0,
+    );
+    expect(container.textContent).toContain('chat.waitingForAI');
+    expect(container.querySelector('[data-thinking]')).toBeNull();
+    render({ messages: [{ ...user, delivery: 'undelivered' }] });
+    expect(container.textContent).not.toContain('chat.waitingForAI');
+    expect(container.textContent).toContain('chat.sendNotDelivered');
+  });
+
   it('reads as stopped while a Stop is unconfirmed', () => {
     render({ isLoading: true, stopping: true });
     expect(
@@ -945,7 +1243,7 @@ describe('manual virtual chat', () => {
     ).toBe('false');
     const thinking = container.querySelector('[data-thinking]');
     expect(thinking).not.toBeNull();
-    expect(thinking?.parentElement?.className).toBe('ml-1 px-4 py-2');
+    expect(thinking?.parentElement?.className).toContain('ml-1 px-4 py-2');
     expect(thinking?.parentElement?.parentElement?.className).toContain('pl-3');
     expect(thinking?.parentElement?.parentElement?.className).toContain(
       '--chat-scrollbar-width',
@@ -1039,6 +1337,32 @@ describe('manual virtual chat', () => {
     expect(retry).toHaveBeenCalledExactlyOnceWith(failed);
   });
 
+  it('disables failed Inbox removal only while Stop is pending', () => {
+    const remove = vi.fn();
+    const failed = {
+      id: 'failed',
+      role: 'user' as const,
+      content: 'Failed earlier',
+      requestId: 'r',
+      delivery: 'undelivered' as const,
+      failedInboxCanvasId: 'space',
+    };
+    const show = (stopping: boolean) => {
+      render({ messages: [failed], stopping, onRemoveFailed: remove });
+      return container.querySelector<HTMLButtonElement>(
+        '[aria-label="chat.removeFromQueue"]',
+      );
+    };
+    expect(show(false)?.disabled).toBe(false);
+    const pending = show(true);
+    expect(pending?.disabled).toBe(true);
+    act(() => pending?.click());
+    expect(remove).not.toHaveBeenCalled();
+    const restored = show(false);
+    act(() => restored?.click());
+    expect(remove).toHaveBeenCalledExactlyOnceWith('space', 'r');
+  });
+
   it('offers a resend under an undelivered message and nothing under one being confirmed', () => {
     const retry = vi.fn();
     const undelivered = {
@@ -1060,12 +1384,12 @@ describe('manual virtual chat', () => {
       onRetry: retry,
     });
     expect(
-      container.querySelector('[data-chat-message-id="waiting"] [data-status]'),
-    ).toBeNull();
+      container.querySelector('[data-chat-message-id="waiting"]')?.textContent,
+    ).not.toContain('chat.sendNotDelivered');
     act(() =>
       container
         .querySelector<HTMLButtonElement>(
-          '[data-chat-message-id="not-sent"] [data-status-retry]',
+          '[data-chat-message-id="not-sent"] [aria-label="messages.retry"]',
         )
         ?.click(),
     );

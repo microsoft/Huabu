@@ -16,6 +16,11 @@ import {
   keepUnsentMessages,
   trimHistoryPages,
 } from './chatHistoryCache';
+import {
+  reconcileRecords,
+  type AttemptChange,
+  type UserRecord,
+} from './chatRecords';
 import { preserveLoadedToolDetails } from './chatToolDetails';
 
 import type { ChatHistoryPage } from './chatHistoryCache';
@@ -57,6 +62,10 @@ export interface QueuedAgentTurn {
   status: 'pending' | 'sending';
   /** Projection of the server Inbox, never consumed by the browser. */
   serverOwned?: boolean;
+  /** Only definitively failed Chat submissions can be replaced on Retry. */
+  inboxFailure?: 'retryable' | 'removeOnly';
+  /** A failed row's removal still reports the pause that Retry will lift. */
+  retryResume?: { control: symbol; revision: number };
   inboxError?: string;
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
@@ -64,13 +73,14 @@ export interface QueuedAgentTurn {
   steer?: boolean;
   /**
    * A steer for it failed without an answer, so the agent may have taken it.
-   * It waits in the queue like any message, and is dropped if the stream shows
-   * the agent did take it.
+   * Anonymous stream events cannot settle it or authorize another send.
    */
   steerAmbiguous?: boolean;
 }
 
 export interface ChatThreadState {
+  records: ReadonlyMap<string, UserRecord>;
+  queueIds: readonly string[];
   messages: ChatMessage[];
   historyPages?: ChatHistoryPage[];
   historyVisibleIds?: string[];
@@ -85,6 +95,8 @@ export interface ChatThreadState {
   historyLoaded: boolean;
   serverInboxRevision?: number;
   serverInboxPollRevision?: number;
+  /** Minimum snapshot revision after applying only a named DELETE receipt. */
+  serverInboxRemovalRevision?: number;
   serverInboxCanvasId?: string;
   /** Ephemeral local pause/resume intent, including redundant controls. */
   queueControlToken?: symbol;
@@ -128,7 +140,8 @@ export interface ChatThreadState {
    * cannot ride along on a different Chat's send.
    */
   pendingAttachments: ChatAttachment[];
-  queuedTurns: QueuedAgentTurn[];
+  /** Read-only FIFO projection; every element is the corresponding record's attempt. */
+  readonly queuedTurns: readonly QueuedAgentTurn[];
   queuePaused: boolean;
 }
 
@@ -316,7 +329,7 @@ export interface ChatState {
   enqueueTurn: (
     threadId: string,
     turn: QueuedAgentTurn,
-    options?: { front?: boolean },
+    options?: { front?: boolean; retryOf?: string },
   ) => void;
   removeQueuedTurn: (threadId: string, id: string) => void;
   /** Move a pending queued turn to the head and mark it as a steer. */
@@ -329,6 +342,7 @@ export interface ChatState {
     threadId: string,
     id: string,
     status: QueuedAgentTurn['status'],
+    inboxError?: string,
   ) => void;
   setQueuePaused: (threadId: string, paused: boolean) => void;
 
@@ -353,6 +367,8 @@ const EMPTY_MESSAGES: ChatMessage[] = [];
 
 /** Stable default returned for a thread with nothing cached yet. */
 const EMPTY_THREAD: ChatThreadState = {
+  records: new Map(),
+  queueIds: [],
   messages: EMPTY_MESSAGES,
   draft: '',
   pendingQuotedComments: [],
@@ -419,15 +435,20 @@ function normalizeThreadSettings(value: unknown): ChatThreadState['settings'] {
 }
 
 /** Immutably patches one thread entry, creating it when absent. */
-function patchThread(
+export function patchThread(
   state: ChatState,
   threadId: string,
   patch: Partial<ChatThreadState>,
+  change?: AttemptChange,
 ): Pick<ChatState, 'threadsById'> {
+  const thread = threadOf(state, threadId);
   return {
     threadsById: {
       ...state.threadsById,
-      [threadId]: { ...threadOf(state, threadId), ...patch },
+      [threadId]:
+        patch.messages || patch.queuedTurns
+          ? reconcileRecords(thread, patch, change)
+          : { ...thread, ...patch },
     },
   };
 }
@@ -435,8 +456,6 @@ function patchThread(
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
-      messagesByThread: {},
-      draftsByThread: {},
       threadsById: {},
       lastActionByThread: {},
       bindingByThread: {},
@@ -448,19 +467,33 @@ export const useChatStore = create<ChatState>()(
       selectionAttachment: null,
 
       addMessage: (threadId, message) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            messages: [...threadOf(state, threadId).messages, message],
-          }),
-        ),
+        set((state) => {
+          const thread = threadOf(state, threadId);
+          const messages =
+            message.role === 'user' && thread.records.has(message.id)
+              ? thread.messages.filter((item) => item.id !== message.id)
+              : thread.messages;
+          return patchThread(state, threadId, {
+            messages: [...messages, message],
+          });
+        }),
 
       updateMessage: (threadId, id, updater) =>
         set((state) => {
           const entry = state.threadsById[threadId];
           if (!entry) return {};
-          return patchThread(state, threadId, {
-            messages: entry.messages.map((m) => (m.id === id ? updater(m) : m)),
-          });
+          const messages = entry.messages.map((m) =>
+            m.id === id ? updater(m) : m,
+          );
+          // Streaming assistant deltas never change user identity or queue order.
+          if (!entry.records.has(id))
+            return {
+              threadsById: {
+                ...state.threadsById,
+                [threadId]: { ...entry, messages },
+              },
+            };
+          return patchThread(state, threadId, { messages });
         }),
 
       upsertAssistantToolPart: (threadId, messageId, toolCallId, factory) =>
@@ -501,6 +534,9 @@ export const useChatStore = create<ChatState>()(
                 ? {
                     ...page,
                     messageIds: page.messageIds.filter((id) => ids.has(id)),
+                    requestIds: page.requestIds?.filter(([, id]) =>
+                      ids.has(id),
+                    ),
                   }
                 : page,
             ),
@@ -612,11 +648,14 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const current = threadOf(state, threadId).messages;
           messages = preserveLoadedToolDetails(messages, current);
-          const incomingTurnIds = new Set(
-            messages.flatMap((message) =>
-              message.historyTurnId ? [message.historyTurnId] : [],
-            ),
-          );
+          const incomingTurnIds = new Set<string>();
+          const incomingRequests = new Set<string>();
+          for (const message of messages) {
+            if (message.historyTurnId)
+              incomingTurnIds.add(message.historyTurnId);
+            if (message.role === 'user' && message.requestId)
+              incomingRequests.add(message.requestId);
+          }
           const overlap = current.findIndex(
             (message) =>
               message.historyTurnId !== undefined &&
@@ -629,31 +668,31 @@ export const useChatStore = create<ChatState>()(
               break;
             }
           }
-          const preservedPrefix =
-            lastServerMessage >= 0
-              ? current.slice(0, lastServerMessage + 1)
-              : [];
+          // A retry can sit before the overlap. Its persisted request owns
+          // the stable bubble even when the original failure was on an older page.
+          const preservedPrefix = current
+            .slice(0, overlap >= 0 ? overlap : lastServerMessage + 1)
+            .filter(
+              (message) =>
+                message.role !== 'user' ||
+                !message.requestId ||
+                !incomingRequests.has(message.requestId),
+            );
           const preservedIds = new Set(
             preservedPrefix.map((message) => message.id),
           );
           return patchThread(state, threadId, {
-            messages: keepUnsentMessages(
-              current,
-              overlap >= 0
-                ? [...current.slice(0, overlap), ...messages]
-                : [
-                    ...preservedPrefix,
-                    ...messages.filter(
-                      (message) => !preservedIds.has(message.id),
-                    ),
-                  ],
-            ),
+            messages: keepUnsentMessages(current, [
+              ...preservedPrefix,
+              ...messages.filter((message) => !preservedIds.has(message.id)),
+            ]),
           });
         }),
 
       setHistoryLoaded: (threadId, loaded) =>
         set((state) => {
-          if (threadOf(state, threadId).historyLoaded === loaded) return {};
+          const thread = threadOf(state, threadId);
+          if (thread.historyLoaded === loaded) return {};
           return patchThread(state, threadId, {
             historyLoaded: loaded,
             ...(!loaded
@@ -946,20 +985,39 @@ export const useChatStore = create<ChatState>()(
 
       enqueueTurn: (threadId, turn, options) =>
         set((state) => {
-          const queued = threadOf(state, threadId).queuedTurns;
+          const thread = threadOf(state, threadId);
+          const queued = thread.queuedTurns;
+          const replaces = options?.retryOf;
+          if (replaces) {
+            return patchThread(
+              state,
+              threadId,
+              {
+                queuedTurns: [
+                  ...queued.filter((item) => item.id !== replaces),
+                  turn,
+                ],
+              },
+              { from: replaces, to: turn.id },
+            );
+          }
           return patchThread(state, threadId, {
             queuedTurns: options?.front ? [turn, ...queued] : [...queued, turn],
           });
         }),
 
       removeQueuedTurn: (threadId, id) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            queuedTurns: threadOf(state, threadId).queuedTurns.filter(
-              (turn) => turn.id !== id,
-            ),
-          }),
-        ),
+        set((state) => {
+          const thread = threadOf(state, threadId);
+          return patchThread(
+            state,
+            threadId,
+            {
+              queuedTurns: thread.queuedTurns.filter((turn) => turn.id !== id),
+            },
+            { remove: id },
+          );
+        }),
 
       promoteQueuedTurnToSteer: (threadId, id) =>
         set((state) => {
@@ -994,11 +1052,11 @@ export const useChatStore = create<ChatState>()(
           }),
         ),
 
-      setQueuedTurnStatus: (threadId, id, status) =>
+      setQueuedTurnStatus: (threadId, id, status, inboxError) =>
         set((state) =>
           patchThread(state, threadId, {
             queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
-              turn.id === id ? { ...turn, status } : turn,
+              turn.id === id ? { ...turn, status, inboxError } : turn,
             ),
           }),
         ),
@@ -1042,6 +1100,7 @@ export const useChatStore = create<ChatState>()(
             if (thread?.historyPages?.length) {
               threadsById[tid] = {
                 ...thread,
+                records: new Map(),
                 messages: [],
                 historyLoaded: false,
                 historyRevision: (thread.historyRevision ?? 0) + 1,
@@ -1129,6 +1188,26 @@ export const selectThreadDraft = (state: ChatState, threadId: string): string =>
 
 export const selectThreadQueuedTurns = (state: ChatState, threadId: string) =>
   threadOf(state, threadId).queuedTurns;
+
+export function selectThreadQueuePaused(
+  state: ChatState,
+  threadId: string,
+  submissionId?: string,
+): boolean {
+  const thread = threadOf(state, threadId);
+  if (!thread.queuePaused) return false;
+  // The poll may see the deletion before the replacement finishes saving.
+  // Keep the snapshot intact; a later Stop changes the control token.
+  return !thread.queuedTurns.some(
+    (turn) =>
+      turn.retryResume &&
+      (submissionId === undefined || turn.id === submissionId) &&
+      !turn.serverOwned &&
+      !turn.inboxError &&
+      turn.retryResume.control === thread.queueControlToken &&
+      (thread.serverInboxPollRevision ?? 0) <= turn.retryResume.revision,
+  );
+}
 
 export const selectThreadExcludeCanvasSelection = (
   state: ChatState,

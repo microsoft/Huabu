@@ -24,6 +24,7 @@ import {
   keepUnsentMessages,
   MAX_HISTORY_PAGES,
 } from '@/store/chatHistoryCache';
+import { requestIndex } from '@/store/chatRecords';
 import {
   selectThreadHistoryLoaded,
   selectThreadHistoryPageState,
@@ -62,7 +63,7 @@ import {
   inkTurnOutcome,
   settleTurnInkInterpretation,
 } from './agentTurnInk';
-import { forgetSteersShownByResponse } from './agentTurnSteer';
+import { applyTurnAcceptance } from './agentTurnRegistry';
 import { handleStreamEvent } from './useAgentStream';
 
 import type { ChatSession } from './useChatSession';
@@ -155,6 +156,7 @@ function historyItemsToMessages(
         historyTurnId: turnId,
         historyTurnActive,
         role: 'user',
+        ...(message.requestId && { requestId: message.requestId }),
         content: message.content || '',
         // The Agent never received it: shown like a send that did not go out.
         ...(message.notDelivered
@@ -197,19 +199,70 @@ function historyItemsToMessages(
 
 function historyTurnsToMessages(
   turns: AgentHistoryDisplayTurn[],
+  threadId: string,
 ): ChatMessage[] {
-  return turns.flatMap((turn) =>
-    historyItemsToMessages(
-      turn.id,
-      turn.messages,
-      turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
-    ),
-  );
+  const thread = useChatStore.getState().threadsById[threadId];
+  const { requests, retired } = requestIndex(thread);
+  const directory = new Map<string, string>();
+  for (const page of thread?.historyPages ?? [])
+    for (const [request, id] of page.requestIds ?? [])
+      directory.set(request, id);
+  return turns
+    .flatMap((turn) =>
+      historyItemsToMessages(
+        turn.id,
+        turn.messages,
+        turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
+      ),
+    )
+    .flatMap((message): ChatMessage[] => {
+      if (message.role !== 'user') return [message];
+      if (!message.requestId) {
+        // Retry reuses the exact legacy row ID for its new request.
+        if (
+          message.delivery === 'undelivered' &&
+          thread?.records.get(message.id)?.requestId
+        )
+          return [];
+        return [message];
+      }
+      if (retired.has(message.requestId)) return [];
+      return [
+        {
+          ...message,
+          id:
+            requests.get(message.requestId)?.id ??
+            directory.get(message.requestId) ??
+            message.id,
+        },
+      ];
+    });
 }
 
-function applyInitialHistoryPage(response: AgentHistoryPageResponse): void {
+function historyPage(
+  messages: ChatMessage[],
+  limit: number,
+  before?: string,
+): ChatHistoryPage {
+  const requestIds: [string, string, string?][] = [];
+  for (const message of messages) {
+    if (message.role === 'user' && message.requestId)
+      requestIds.push([message.requestId, message.id, message.historyTurnId]);
+  }
+  return {
+    before,
+    limit,
+    messageIds: messages.map((message) => message.id),
+    requestIds,
+    loaded: true,
+  };
+}
+
+function applyInitialHistoryPage(
+  response: AgentHistoryPageResponse,
+  messages: ChatMessage[],
+): void {
   const state = useChatStore.getState();
-  const messages = historyTurnsToMessages(response.turns);
   state.setMessages(
     response.threadId,
     keepUnsentMessages(
@@ -218,11 +271,7 @@ function applyInitialHistoryPage(response: AgentHistoryPageResponse): void {
     ),
   );
   state.setHistoryPages(response.threadId, [
-    {
-      limit: HISTORY_PAGE_TURNS,
-      messageIds: messages.map((message) => message.id),
-      loaded: true,
-    },
+    historyPage(messages, HISTORY_PAGE_TURNS),
   ]);
   state.setHistoryPageState(response.threadId, {
     before: response.before ?? null,
@@ -258,7 +307,7 @@ async function fetchLatestHistoryWindow(
   );
   const overlaps = (turns: AgentHistoryDisplayTurn[]) =>
     turns.some((turn) => cachedTurnIds.has(turn.id)) ||
-    historyTurnsToMessages(turns).some((message) =>
+    historyTurnsToMessages(turns, threadId).some((message) =>
       cachedMessageIds.has(message.id),
     );
   const hadCachedHistory = cachedTurnIds.size > 0 || cachedMessageIds.size > 0;
@@ -276,17 +325,13 @@ async function fetchLatestHistoryWindow(
     ]?.historyPages?.find((page) => page.before === undefined);
   const boundary = latestPage?.messageIds[0];
   const pages: ChatHistoryPage[] = [
-    {
-      limit,
-      messageIds: historyTurnsToMessages(latest.turns).map((m) => m.id),
-      loaded: true,
-    },
+    historyPage(historyTurnsToMessages(latest.turns, threadId), limit),
   ];
-  let turns = latest.turns;
+  const bodies = [latest.turns];
   let before = latest.before;
   let hasMore = latest.hasMore;
-  let overlapsCache = overlaps(turns);
-  let fetchedTurnCount = turns.length;
+  let overlapsCache = overlaps(latest.turns);
+  let fetchedTurnCount = latest.turns.length;
 
   while (
     ((hadCachedHistory &&
@@ -303,21 +348,15 @@ async function fetchLatestHistoryWindow(
       limit,
       before,
     );
-    pages.unshift({
-      before,
-      limit,
-      messageIds: historyTurnsToMessages(older.turns).map((m) => m.id),
-      loaded: true,
-    });
-    turns = [...older.turns, ...turns];
+    pages.unshift(
+      historyPage(historyTurnsToMessages(older.turns, threadId), limit, before),
+    );
+    bodies.unshift(older.turns);
     fetchedTurnCount += older.turns.length;
     if (pages.length > MAX_HISTORY_PAGES) {
       const middle = pages[1];
       if (middle) middle.loaded = false;
-      const retained = new Set(
-        pages.filter((page) => page.loaded).flatMap((page) => page.messageIds),
-      );
-      turns = turns.filter((turn) => retained.has(`${turn.id}:0`));
+      bodies.splice(1, 1);
     }
     before = older.before;
     hasMore = older.hasMore;
@@ -325,7 +364,7 @@ async function fetchLatestHistoryWindow(
   }
 
   return {
-    response: { ...latest, turns, before, hasMore },
+    response: { ...latest, turns: bodies.flat(), before, hasMore },
     hadCachedHistory,
     overlapsCache,
     pages,
@@ -336,35 +375,26 @@ function applyLatestHistoryWindow(
   window: LatestHistoryWindow,
   canvasId: string,
 ): void {
+  const incoming = historyTurnsToMessages(
+    window.response.turns,
+    window.response.threadId,
+  );
   const current = selectThreadMessages(
     useChatStore.getState(),
     window.response.threadId,
   );
-  const incoming = historyTurnsToMessages(window.response.turns);
+  // Steer can split identical answers. Pair the assistant tail once, newest
+  // first, for scroll restoration only; never infer user identity from output.
   const aliases = new Map<string, string>();
-  const content = (message: ChatMessage) =>
-    message.role === 'user'
-      ? [
-          message.role,
-          message.content,
-          // A live message carries empty lists where history omits the field.
-          message.quotedComments?.length ? message.quotedComments : undefined,
-          message.attachments?.length ? message.attachments : undefined,
-        ]
-      : message.role === 'assistant'
-        ? [message.role, message.segments]
-        : [message.role, message.status, message.detail];
-  let candidate = incoming.length - 1;
-  for (const message of [...current].reverse()) {
-    if (message.historyTurnId) break;
-    for (let index = candidate; index >= 0; index--) {
-      const persisted = incoming[index];
-      if (persisted && deepEqual(content(message), content(persisted))) {
-        aliases.set(message.id, persisted.id);
-        candidate = index - 1;
-        break;
-      }
-    }
+  const answers = incoming.filter((item) => item.role === 'assistant');
+  for (let i = current.length - 1; i >= 0; i--) {
+    const local = current[i];
+    if (local?.historyTurnId) break;
+    if (local?.role !== 'assistant') continue;
+    const saved = answers.pop();
+    if (!saved) break;
+    if (deepEqual(saved.segments, local.segments))
+      aliases.set(local.id, saved.id);
   }
   remapMessageListScrollAnchor(
     messageListViewKey(canvasId, window.response.threadId),
@@ -386,7 +416,15 @@ function applyLatestHistoryWindow(
     const preservedPages = [
       ...pages.slice(0, overlap < 0 ? pages.length : overlap),
       ...(partial?.before && prefixIds.length
-        ? [{ ...partial, messageIds: prefixIds }]
+        ? [
+            {
+              ...partial,
+              messageIds: prefixIds,
+              requestIds: partial.requestIds?.filter(([, id]) =>
+                prefixIds.includes(id),
+              ),
+            },
+          ]
         : []),
     ];
     state.setHistoryPages(window.response.threadId, [
@@ -409,7 +447,7 @@ function applyLatestHistoryWindow(
     );
     return;
   }
-  applyInitialHistoryPage(window.response);
+  applyInitialHistoryPage(window.response, incoming);
   useChatStore
     .getState()
     .setHistoryPages(window.response.threadId, window.pages);
@@ -474,6 +512,11 @@ export function useChatHistory(
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
   );
+  // An in-flight read may predate the new turn. Restart it on departure
+  // even if history was already marked unloaded.
+  const historyRevision = useChatStore(
+    (state) => state.threadsById[threadId]?.historyRevision,
+  );
   const addMessage = useChatStore((state) => state.addMessage);
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError ?? null,
@@ -519,6 +562,15 @@ export function useChatHistory(
     effectiveConversationView?.conversationOwner.canvasId || canvasId;
   const ownerNodeId =
     effectiveConversationView?.conversationOwner.nodeId ?? null;
+  const receivedMessageId = useChatStore((state) => {
+    const thread = state.threadsById[threadId];
+    if (!ownerCanvasId || !thread || thread.historyLoaded) return;
+    return thread.messages.findLast(
+      (message) =>
+        message.role === 'user' &&
+        message.receivedInboxCanvasId === ownerCanvasId,
+    )?.id;
+  });
   useLayoutEffect(() => {
     if (!threadId || !ownerCanvasId) return;
     return useChatStore.getState().retainHistoryView(threadId, historyViewId);
@@ -620,13 +672,10 @@ export function useChatHistory(
           hadCachedHistory: false,
           overlapsCache: false,
           pages: [
-            {
-              limit: HISTORY_PAGE_TURNS,
-              messageIds: historyTurnsToMessages(response.turns).map(
-                (message) => message.id,
-              ),
-              loaded: true,
-            },
+            historyPage(
+              historyTurnsToMessages(response.turns, response.threadId),
+              HISTORY_PAGE_TURNS,
+            ),
           ],
         };
       }
@@ -691,6 +740,8 @@ export function useChatHistory(
     canvasId,
     historyError,
     isHistoryLoaded,
+    historyRevision,
+    receivedMessageId,
     isStreaming,
     needsOwnerRefresh,
     ownerHistoryKey,
@@ -742,14 +793,9 @@ export function useChatHistory(
         )
           return;
         const state = useChatStore.getState();
-        const messages = historyTurnsToMessages(response.turns);
+        const messages = historyTurnsToMessages(response.turns, threadId);
         state.setHistoryPages(threadId, [
-          {
-            before: requestedBefore,
-            limit: HISTORY_PAGE_TURNS,
-            messageIds: messages.map((message) => message.id),
-            loaded: true,
-          },
+          historyPage(messages, HISTORY_PAGE_TURNS, requestedBefore),
           ...(state.threadsById[threadId]?.historyPages ?? []),
         ]);
         state.prependHistoryMessages(threadId, messages);
@@ -812,7 +858,7 @@ export function useChatHistory(
         .fetchHistoryPage(threadId, ownerCanvasId, page.limit, page.before)
         .then((response) => {
           if (!isCurrentPage()) return;
-          const messages = historyTurnsToMessages(response.turns);
+          const messages = historyTurnsToMessages(response.turns, threadId);
           const ids = new Set(messages.map((message) => message.id));
           if (page.messageIds.some((id) => !ids.has(id))) {
             staleCursor.current = threadId;
@@ -906,7 +952,12 @@ export function useChatHistory(
           (localUser?.role === 'user' &&
             (lastTurn?.id === lastPersistedTurn ||
               persistedUser?.role !== 'user' ||
-              persistedUser.content !== localUser.content))
+              (localUser.requestId &&
+                !lastTurn?.messages.some(
+                  (item) =>
+                    item.role === 'user' &&
+                    item.requestId === localUser.requestId,
+                ))))
         ) {
           const delay = HISTORY_SETTLE_RETRY_MS[attempt];
           if (delay !== undefined) {
@@ -1036,7 +1087,6 @@ export function useChatHistory(
           ownerThreadId,
         );
         let keptRequest = false;
-        const droppedSteers: string[] = [];
         useChatStore.getState().setMessages(
           ownerThreadId,
           current.filter((message) => {
@@ -1046,12 +1096,9 @@ export function useChatHistory(
               keptRequest = true;
               return true;
             }
-            droppedSteers.push(message.content);
             return false;
           }),
         );
-        // What a steer response showed there is gone; the replay shows it.
-        forgetSteersShownByResponse(ownerThreadId, droppedSteers);
       };
 
       const result = await agentApi
@@ -1060,8 +1107,16 @@ export function useChatHistory(
           ownerCanvasId,
           {
             onAccepted: (accepted) => {
-              if (cancelled) return;
+              if (
+                cancelled ||
+                !applyTurnAcceptance(
+                  { ownerCanvasId, threadId: ownerThreadId },
+                  accepted,
+                )
+              )
+                return;
               observeAgentTurnAcceptance(ownerCanvasId, accepted);
+              setIsLoading(ownerThreadId, true);
             },
             onEvent: (event: AgentStreamEvent) => {
               if (cancelled) return;
