@@ -6,12 +6,12 @@ import { forwardRef } from 'react';
 
 import { cn } from '@/components/Common/cn';
 
-import {
-  FRAME_DESIGN_CONFIG,
-  frameSurfaceStyle,
-  overviewRadius,
-} from './frameDesign';
+import { FRAME_DESIGN_CONFIG, frameSurfaceStyle } from './frameDesign';
 import { useFrameRegionVisible } from './FrameZoomContext';
+import { useFrameBackground } from './useFrameBackground';
+import { isWhiteAccent } from '../design/accentTokens';
+import { CardOutline } from '../design/CardOutline';
+import { canvasRadius } from '../design/nodeDesign';
 
 import type { ComponentPropsWithoutRef } from 'react';
 
@@ -59,12 +59,24 @@ export const CanvasFrameSurface = forwardRef<
     ref,
   ) => {
     const overview = useFrameRegionVisible(frameId);
+    const backgroundColor = useFrameBackground(frameId, props.accent);
     const radius = useStore((state) =>
-      overview
-        ? overviewRadius(borderRadius, state.transform[2])
-        : borderRadius,
+      canvasRadius(borderRadius, state.transform[2]),
     );
-    return <FrameSurface ref={ref} {...props} borderRadius={radius} />;
+    return (
+      <FrameSurface
+        ref={ref}
+        {...props}
+        borderRadius={radius}
+        style={{ backgroundColor, ...props.style }}
+      >
+        {props.children}
+        {!overview &&
+          isWhiteAccent(
+            props.accent || FRAME_DESIGN_CONFIG.appearance.defaultAccent,
+          ) && <CardOutline radius={radius} />}
+      </FrameSurface>
+    );
   },
 );
 CanvasFrameSurface.displayName = 'CanvasFrameSurface';

@@ -40,7 +40,9 @@ The canvas supports zoom values from `0.01` through `5`, with the shared bounds 
 
 Office overview cards share the PDF PreviewCard surface policy: `bg-surface` without an accent, and `noteSurfaceStyle` for an accent-tinted surface. The Office cover and footer remain transparent over that common fill; file-format icons, content, and actions are unchanged.
 
-Both modes use `overviewTextBox` for screen-space insets (16px horizontal, 12px vertical, reduced on small surfaces). Collapsed Frames keep a 10px minimum screen corner radius on both shell and veil. A full line must fit; otherwise the overview shows only the surface. Original mode measures whether the count pill fits on the last title line and gives the remaining complete lines to the description. Both modes build summaries from all nonempty visible direct child names, with no generated or persisted text.
+Both modes use `overviewTextBox` for screen-space insets (16px horizontal, 12px vertical, reduced on small surfaces). Cards and open or collapsed Frames retain their size-tier radii with an 8px screen minimum. White Frames and Notes share a 1px outline in canvas units (`--edge-default`) that thins as you zoom out; tinted cards and Frames have no resting outline. A full line must fit; otherwise the overview shows only the surface. Original mode measures whether the count pill fits on the last title line and gives the remaining complete lines to the description. Both modes build summaries from all nonempty visible direct child names, with no generated or persisted text.
+
+Consecutive nested Frames of the same non-white accent alternate between the Frame fill and the Note tint, starting over at each color change. The shell and collapsed veil use the same fill.
 
 The visible title fragments and count badge form one horizontally centered block with left-aligned lines. Measurement excludes clamped fragments and accounts for the browser-painted ellipsis without narrowing the wrapping width. A `ResizeObserver` watches the probe and visible block; Frame and ordinary labels share font-change observation.
 

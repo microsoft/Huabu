@@ -15,6 +15,13 @@ import { useRef, useState } from 'react';
 import { FRAME_LAYOUT_CONFIG, getNodeSize } from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
+import { isWhiteAccent } from '@/components/Nodes/design/accentTokens';
+import { CardOutline } from '@/components/Nodes/design/CardOutline';
+import {
+  canvasRadius,
+  nodeMetricsForSize,
+} from '@/components/Nodes/design/nodeDesign';
+import { frameVisualMetricsForSize } from '@/components/Nodes/frame/frameDesign';
 import { FrameHeader } from '@/components/Nodes/frame/FrameHeader';
 import { getFrameHeaderMetrics } from '@/components/Nodes/frame/frameHeaderMetrics';
 import {
@@ -29,6 +36,7 @@ import {
   useFrameHitTargets,
   useFrameSuppressed,
 } from '@/components/Nodes/frame/FrameZoomContext';
+import { noteSurfaceStyle } from '@/components/Nodes/note/noteDesign';
 import { ViewportSemanticPlaceholder } from '@/components/Nodes/SemanticPlaceholder';
 import { frameDoubleClickTarget } from '@/components/Panels/Canvas/canvasInputPolicy';
 import { fitNodesOnCanvas } from '@/utils/canvasViewport';
@@ -237,6 +245,7 @@ const hunt = productHuntFixture();
 const sizes = new Map<string, ReturnType<typeof getNodeSize>>();
 const childrenByParent = new Map<string, Node[]>();
 for (const node of [...nodes, ...hunt]) {
+  if (node.type === 'frame') node.data.style = { accent: node.data.accent };
   sizes.set(node.id, getNodeSize(node));
   if (!node.parentId) continue;
   const children = childrenByParent.get(node.parentId) ?? [];
@@ -254,24 +263,23 @@ function Topic({ id, data }: NodeProps) {
   const hidden = useFrameSuppressed(id);
   if (hidden) return null;
   const children = childrenByParent.get(id) ?? [];
-  const metrics = getFrameHeaderMetrics(
-    pad,
-    fixtureSize(id).width,
-    24,
-    headerInset,
-  );
+  const size = fixtureSize(id);
+  const metrics = getFrameHeaderMetrics(pad, size.width, 24, headerInset);
   const accent = String(data.accent);
   return (
     <CanvasFrameSurface
       frameId={id}
       accent={accent}
+      borderRadius={
+        frameVisualMetricsForSize(size.width, size.height).borderRadius
+      }
       className="relative h-full w-full"
     >
       <FrameZoomHeader
         id={id}
         title={String(data.label)}
         metrics={metrics}
-        emptyHeight={children.length === 0 ? fixtureSize(id).height : undefined}
+        emptyHeight={children.length === 0 ? size.height : undefined}
       >
         {(header) => (
           <FrameHeader metrics={header} accent={accent}>
@@ -291,13 +299,24 @@ function Topic({ id, data }: NodeProps) {
 }
 
 function Card({ id, data }: NodeProps) {
+  const accent = String(data.accent ?? 'white');
   const size = fixtureSize(id);
+  const radius = useStore((state) =>
+    canvasRadius(
+      nodeMetricsForSize(size.width, size.height).radius,
+      state.transform[2],
+    ),
+  );
   const hidden = useFrameSuppressed(id);
   const title = String(data.label);
   const description = String(data.description);
   if (hidden) return null;
   return (
-    <div className="bg-surface text-fg-default ring-edge-default relative h-full w-full rounded-2xl p-6 ring-1 ring-inset">
+    <div
+      className="bg-surface text-fg-default relative h-full w-full p-6"
+      style={{ ...noteSurfaceStyle(accent), borderRadius: radius }}
+    >
+      {isWhiteAccent(accent) && <CardOutline radius={radius} />}
       <ViewportSemanticPlaceholder
         active
         type="note"
@@ -415,7 +434,7 @@ export default function FrameZoomPlaygroundPage() {
     );
   const flowInstance = useRef<ReactFlowInstance | null>(null);
   return (
-    <div className="bg-bg-default fixed inset-0">
+    <div className="bg-bg-default fixed inset-0 [&_.react-flow__node-frame:focus:not(:focus-visible)]:outline-none">
       <FrameZoomContext.Provider value={store}>
         <ReactFlow
           nodes={targets}

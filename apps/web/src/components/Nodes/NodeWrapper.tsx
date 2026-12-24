@@ -48,7 +48,8 @@ import { useConnectPortStore } from '@/store/connectPortStore.ts';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore.ts';
 import { useNodeCollapseStore } from '@/store/nodeCollapseStore.ts';
 
-import { getAccentTokens } from './design/accentTokens';
+import { getAccentTokens, isWhiteAccent } from './design/accentTokens';
+import { CardOutline } from './design/CardOutline';
 import { nodeAccentToken } from './design/nodeAccentPolicy';
 import {
   NODE_BORDER_WIDTH,
@@ -56,7 +57,7 @@ import {
   nodeBoundaryOverlays,
   nodeLayoutBorderInset,
 } from './design/nodeBoundary';
-import { nodeMetricsForSize } from './design/nodeDesign';
+import { canvasRadius, nodeMetricsForSize } from './design/nodeDesign';
 import { DuplicateFilesNotice } from './DuplicateFilesNotice';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
 import { CanvasFrameSurface } from './frame/FrameSurface.tsx';
@@ -698,13 +699,12 @@ export const NodeWrapper = memo(
     const accent = nodeAccentToken(type, data.style?.accent);
     const accentTokens =
       type !== 'frame' && accent ? getAccentTokens(accent) : null;
-    const shellRadius =
+    const nativeRadius =
       borderRadius ?? nodeMetricsForSize(nodeWidth, nodeHeight).radius;
     // Media and stored pages paint the border above the content; Sketch has
     // no layout border.
     const hasMediaBorderOverlay = nodeBoundaryOverlays(type, data);
     const borderInset = nodeLayoutBorderInset(type, data);
-    const innerRadius = Math.max(0, shellRadius - borderInset);
     // Accent controls colour only. Editing and dragging can elevate cards;
     // hover and selection are painted by the Canvas HUD without layout changes.
     const hasCardSurface =
@@ -712,6 +712,12 @@ export const NodeWrapper = memo(
       type !== 'sketch' &&
       type !== 'question' &&
       type !== 'frame';
+    const shellRadius = useStore((state) =>
+      hasCardSurface
+        ? canvasRadius(nativeRadius, state.transform[2])
+        : nativeRadius,
+    );
+    const innerRadius = Math.max(0, shellRadius - borderInset);
     const isDocumentReading =
       (type === 'pdf' || type === 'web') && presentation.mode === 'reading';
     const paintsCardChrome = hasCardSurface && !isDocumentReading;
@@ -719,10 +725,11 @@ export const NodeWrapper = memo(
     // rather than reserving layout space inside the shell.
     const cardBoundaryStyle = hasCardSurface
       ? {
-          ...nodeBoundaryForAccent(accent),
-          ...((type === 'image' || type === 'video') &&
-            !accent && { borderColor: 'transparent' }),
-          ...(hasMediaBorderOverlay && { borderWidth: 0 }),
+          borderColor:
+            hasMediaBorderOverlay && accent && isWhiteAccent(accent)
+              ? nodeBoundaryForAccent(accent).borderColor
+              : 'transparent',
+          borderWidth: borderInset,
         }
       : undefined;
 
@@ -968,6 +975,12 @@ export const NodeWrapper = memo(
             {children}
           </div>
 
+          {hasCardSurface &&
+            !hasMediaBorderOverlay &&
+            accent &&
+            isWhiteAccent(accent) && (
+              <CardOutline radius={shellRadius} inset={borderInset} />
+            )}
           {/* Paint media borders above the content without shrinking its aspect-ratio box. */}
           {hasMediaBorderOverlay && (
             <div

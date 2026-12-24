@@ -3,7 +3,7 @@
 
 import { NODE_SELECTION_CHROME } from '@/config/nodeInteractionChrome';
 
-import { nodeMetricsForSize } from './nodeDesign';
+import { canvasRadius, nodeMetricsForSize } from './nodeDesign';
 import { frameVisualMetricsForSize } from '../frame/frameDesign';
 
 export const SELECTION_OUTLINE_WIDTH = NODE_SELECTION_CHROME.width;
@@ -12,10 +12,15 @@ export function selectionOutlineRadius(
   type: string | undefined,
   width: number,
   height: number,
+  zoom = 1,
 ): number {
-  return type === 'frame'
-    ? frameVisualMetricsForSize(width, height).borderRadius
-    : nodeMetricsForSize(width, height).radius;
+  const radius =
+    type === 'frame'
+      ? frameVisualMetricsForSize(width, height).borderRadius
+      : nodeMetricsForSize(width, height).radius;
+  return type === 'text' || type === 'question' || type === 'sketch'
+    ? radius
+    : canvasRadius(radius, zoom);
 }
 
 /** Screen-space inset of a square grip's center from the bounding-box corner. */
@@ -31,7 +36,7 @@ export function resizeCornerInset(
   // touches that edge at 45 degrees, without covering the arc or leaving a gap.
   const radius =
     Math.min(
-      selectionOutlineRadius(type, width, height),
+      selectionOutlineRadius(type, width, height, zoom),
       width / 2,
       height / 2,
     ) * zoom;

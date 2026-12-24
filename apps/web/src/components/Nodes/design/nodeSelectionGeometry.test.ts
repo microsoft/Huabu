@@ -21,7 +21,7 @@ describe('resizeCornerInset', () => {
           for (const size of [8, 14]) {
             const radius =
               Math.min(
-                selectionOutlineRadius(type, width, height),
+                selectionOutlineRadius(type, width, height, zoom),
                 width / 2,
                 height / 2,
               ) * zoom;

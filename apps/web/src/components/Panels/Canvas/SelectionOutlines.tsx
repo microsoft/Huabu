@@ -131,7 +131,7 @@ function SelectionOutlineForNode({
           y: rect.y * zoom + viewportY,
           width: rect.width * zoom,
           height: rect.height * zoom,
-          radius: selectionOutlineRadius(node.type, width, height) * zoom,
+          radius: selectionOutlineRadius(node.type, width, height, zoom) * zoom,
         };
   const shellRadius = renderedRect.radius;
 

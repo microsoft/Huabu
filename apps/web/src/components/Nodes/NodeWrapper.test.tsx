@@ -442,18 +442,18 @@ describe('NodeWrapper radius contract', () => {
     'pdf',
     'web',
   ] as const)(
-    'shares the Note boundary color for %s in every presentation',
+    'paints only white %s boundaries in every presentation',
     (type) => {
       // Happy DOM drops modern CSS color values; assert the assigned CSS here
       // and verify computed colors and overlay inheritance in Chromium.
       const borderColor = spyOnAssignedStyle('border-color');
       for (const accent of ['teal', 'white', '#008080', undefined]) {
         const resolved = nodeAccentToken(type, accent);
-        const boundary = {
-          ...nodeBoundaryForAccent(resolved),
-          ...((type === 'image' || type === 'video') &&
-            !resolved && { borderColor: 'transparent' }),
-        };
+        const media = type === 'image' || type === 'video';
+        const color =
+          media && resolved === 'white'
+            ? nodeBoundaryForAccent(resolved).borderColor
+            : 'transparent';
         for (const mode of ['overview', 'minimal', 'reading']) {
           mocks.mode = mode;
           for (const suppressed of [false, true]) {
@@ -466,9 +466,11 @@ describe('NodeWrapper radius contract', () => {
             });
             expect(borderColor).toHaveBeenLastCalledWith(
               suppressed
-                ? frameRegionSurfaceStyle(resolved, boundary.borderColor)
-                    .borderColor
-                : boundary.borderColor,
+                ? frameRegionSurfaceStyle(resolved, color).borderColor
+                : color,
+            );
+            expect(!!shell.querySelector('[data-card-outline]')).toBe(
+              !media && resolved === 'white',
             );
             expect(shell.style.borderWidth).toBe(
               type === 'image' || type === 'video' ? '0px' : '1px',
@@ -497,7 +499,11 @@ describe('NodeWrapper radius contract', () => {
       mocks.mode = 'reading';
       const { shell: reading } = render({ type });
       expect(reading.style.backgroundColor).toBe('transparent');
-      expect(reading.style.borderColor).toBe('var(--edge-default)');
+      expect(
+        reading
+          .querySelector('[data-card-outline] rect')
+          ?.getAttribute('stroke'),
+      ).toBe('var(--edge-default)');
       expect(reading.style.borderWidth).toBe('1px');
       expect(reading.classList.contains('border-solid')).toBe(true);
       expect(reading.classList.contains('hover:shadow-sm')).toBe(false);

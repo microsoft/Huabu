@@ -140,7 +140,9 @@ test('Notes share a weaker accent surface across zoom inside and outside Frames'
             hostBackground: getComputedStyle(host).backgroundColor,
             frameBackground: getComputedStyle(frame).backgroundColor,
             fade: getComputedStyle(fade).backgroundImage,
-            borderColor: style.borderColor,
+            outline: shell
+              .querySelector('[data-card-outline] rect')
+              ?.getAttribute('stroke'),
             borderWidth: style.borderWidth,
             width: shell.offsetWidth,
             height: shell.offsetHeight,
@@ -172,8 +174,9 @@ test('Notes share a weaker accent surface across zoom inside and outside Frames'
       if (!child || !neutral || !free) throw new Error('Missing Note fixtures');
       expect(child.surface).toBe(free.surface);
       expect(child.surface).not.toBe(neutral.surface);
-      expect(child.borderColor).toBe(free.borderColor);
-      expect(child.borderColor).not.toBe(neutral.borderColor);
+      expect(child.outline).toBeUndefined();
+      expect(free.outline).toBeUndefined();
+      expect(neutral.outline).toBe('var(--edge-default)');
     }
   }
 });
