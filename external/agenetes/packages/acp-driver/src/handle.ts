@@ -68,6 +68,7 @@ import { acpUpdateToStreamEvent } from './translator.js';
 import type { AcpTurnOverlay } from './overlay.js';
 import type { AcpSessionEntry } from './session-registry.js';
 import type { AcpSessionLogger } from './session.js';
+import type { AcpLaunchPolicy } from './spawn-orchestrator.js';
 import type {
   AgentStateSnapshot,
   AgentInput,
@@ -176,6 +177,11 @@ export interface AcpSpec {
    * session advertises.
    */
   readonly initialSelections?: Readonly<Record<string, string>>;
+  /**
+   * Process policy of a long-lived, host-owned session (a router, for example)
+   * that differs from the runtime default.
+   */
+  readonly launchPolicy?: AcpLaunchPolicy;
   /** External binding (alias + profileId) for the thread. */
   readonly binding: { readonly alias: string; readonly profileId: string };
   /** Frozen Profile configuration identity; absent legacy revisions mean zero. */
@@ -398,6 +404,9 @@ export class AcpAgentHandle<
         ...(spec.spec.initialSelections
           ? { initialSelections: { ...spec.spec.initialSelections } }
           : {}),
+        ...(spec.spec.launchPolicy
+          ? { launchPolicy: structuredClone(spec.spec.launchPolicy) }
+          : {}),
       }),
     };
     this.requestedAgentletId = resolveAcpAgentletId(spec);
@@ -516,7 +525,10 @@ export class AcpAgentHandle<
         agentletId,
       },
     );
-    const idleTimeoutSecs = await this.runtimePolicy.getIdleTimeoutSecs();
+    const launchPolicy = this.spec.spec.launchPolicy;
+    const idleTimeoutSecs =
+      launchPolicy?.idleTimeoutSecs ??
+      (await this.runtimePolicy.getIdleTimeoutSecs());
     // close may have finished while a host-owned port was still pending.
     if (this.closing) throw new Error('ACP handle is closed');
     return ensureAcpSession({
@@ -535,6 +547,12 @@ export class AcpAgentHandle<
       }),
       ...(this.spec.spec.initialSelections !== undefined && {
         initialSelections: this.spec.spec.initialSelections,
+      }),
+      ...(launchPolicy?.reserved !== undefined && {
+        reserved: launchPolicy.reserved,
+      }),
+      ...(launchPolicy?.sessionNewMeta !== undefined && {
+        sessionNewMeta: launchPolicy.sessionNewMeta,
       }),
       repairFromClosedEntry,
       idleTimeoutSecs,
@@ -559,6 +577,24 @@ export class AcpAgentHandle<
       listener,
       this.spec.namespace,
     );
+  }
+
+  private async readySession(
+    logger: AcpSessionLogger,
+  ): Promise<AcpSessionEntry> {
+    const entry = await this.ensureSession(logger);
+    // A fresh session may still be applying remembered mode/model settings.
+    await awaitSelectionReplay(entry);
+    return entry;
+  }
+
+  /** Connect without consuming the preamble, replaying text or calling session/prompt. */
+  async prepare({ logger }: AcpTurnCtx): Promise<void> {
+    if (this.spec.workloadType !== 'Deployment')
+      throw new Error('Only ACP Deployments can be prepared');
+    const entry = await this.readySession(logger);
+    if (this.closing) throw new Error('ACP handle is closed');
+    reportEntryState(entry);
   }
 
   async *run(
@@ -591,16 +627,7 @@ export class AcpAgentHandle<
     // eviction, initialize + session/new, and listener registration; a
     // hard failure (unbound profile / bridge down) throws here, surfacing
     // on the generator's first `next()` exactly as before.
-    const entry = await this.ensureSession(logger);
-
-    // If this call is what opened the session, it also kicked off the replay
-    // of the thread's remembered mode / model / config knobs. Prompting
-    // before that lands runs the turn under whatever defaults the agent
-    // booted with — precisely what the replay exists to prevent — so let it
-    // finish first. Bounded inside, so an unresponsive agent delays this
-    // turn rather than hanging it.
-    await awaitSelectionReplay(entry);
-
+    const entry = await this.readySession(logger);
     if (this.closing) throw new Error('ACP handle is closed');
     if (signal?.aborted) return;
 

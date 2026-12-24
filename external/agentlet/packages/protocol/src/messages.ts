@@ -108,6 +108,11 @@ export interface SessionSpec {
   autoRestart?: boolean;
   /** Seconds of inactivity before suspending. 0 or omitted = no timeout. */
   idleTimeoutSecs?: number;
+  /**
+   * Sent as `_meta` of the ACP `session/new`, `session/resume` and `session/load`
+   * request. Opaque to the agentlet: the agent decides what it means.
+   */
+  sessionNewMeta?: Record<string, unknown>;
 }
 
 // ─── agentlet/hello (Request/Response) ────────────────────────────────────────
@@ -225,6 +230,11 @@ export interface SpawnParams {
   workloadType?: 'Job' | 'Deployment';
   /** If present, resume an existing session */
   sessionId?: string;
+  /**
+   * Host-owned long-lived session (for example a router) that does not count
+   * toward `maxAgents`, and is not refused when the limit is reached.
+   */
+  reserved?: boolean;
   /** How to spawn the agent */
   sessionSpec: SessionSpec;
 }

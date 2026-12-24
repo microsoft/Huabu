@@ -30,6 +30,8 @@ export type ImportPlaceholder = {
   height: number;
   /** Object URL of the local image, shown until the upload finishes. */
   previewUrl?: string;
+  /** What the card says while it waits, in place of the upload wording. */
+  status?: string;
   /** Set when the upload failed; the card then offers retry and remove. */
   error?: string;
   retry?: () => void;

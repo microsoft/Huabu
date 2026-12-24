@@ -27,6 +27,7 @@ import {
   readEventRecordsStrict,
 } from '../agenetes/conversation-stores.js';
 import { agenetes } from '../agenetes/drivers.js';
+import { isSpaceRouterThread } from '../space-assistant/router-thread-id.js';
 import { acquireAgentTurn } from '../turn-lease.js';
 
 export interface StaleConversations {
@@ -88,6 +89,10 @@ export async function findStaleConversations(
     options.signal?.throwIfAborted();
     const threadId = record.spec.threadId;
     if (ownedThreadIds.has(threadId)) continue;
+    // No node owns a router's conversation, and no turn lease guards it: the
+    // router pool opens, replaces and closes it, so removing it here could
+    // cut a session the pool is starting or using.
+    if (isSpaceRouterThread(threadId)) continue;
     // Before the date: whatever happens after is then seen as a change.
     const stamp = await conversationStamp(namespace, threadId);
     let used: number | undefined;

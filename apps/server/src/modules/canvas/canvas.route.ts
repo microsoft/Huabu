@@ -95,6 +95,7 @@ import { MAX_UPLOAD_BYTES } from '../../upload-limits.js';
 import { conversationEventLogStore } from '../agent/agenetes/conversation-stores.js';
 import { AgentNodeBindingError } from '../agent/agent-node-binding.js';
 import { readRecentCanvasConversation } from '../agent/recent-conversation.js';
+import { DISPATCH_SCREENSHOT_GLOB } from '../agent/space-assistant/dispatch-store.js';
 import { ARTIFACT_URL_REGEX } from '../artifact/utils.js';
 import {
   arrivedWithAgentCredential,
@@ -1930,17 +1931,14 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     archive.glob('**/*', {
       cwd: canvasDir,
       dot: true,
-      ignore: includeHistory
-        ? [
-            SAVE_STATE_EXPORT_IGNORE,
-            HELD_ARTIFACTS_EXPORT_IGNORE,
-            '.ext/huabu.agentexecution/**',
-          ]
-        : [
-            ...HISTORY_EXPORT_IGNORE,
-            HELD_ARTIFACTS_EXPORT_IGNORE,
-            '.ext/huabu.agentexecution/**',
-          ],
+      ignore: [
+        ...(includeHistory
+          ? [SAVE_STATE_EXPORT_IGNORE]
+          : HISTORY_EXPORT_IGNORE),
+        HELD_ARTIFACTS_EXPORT_IGNORE,
+        `.upload/${DISPATCH_SCREENSHOT_GLOB}`,
+        '.ext/huabu.agentexecution/**',
+      ],
     });
 
     void archive.finalize();

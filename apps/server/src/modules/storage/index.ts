@@ -65,6 +65,11 @@ export type {
 
 // ─── Storage ports and composition ─────────────────────────────────────────
 
+export type {
+  DispatchKey,
+  DispatchLedger,
+  DispatchRow,
+} from './backends/sql/dispatch-ledger.js';
 export {
   backfillArtifactImageSizes,
   isImageArtifactKey,
@@ -84,6 +89,7 @@ export {
   deleteSpace,
   deleteSpaceFromValidatedTreeAlreadyLocked,
   getBlobStore,
+  getDispatchLedger,
   getStorage,
   getStructuredStore,
   getWorkspaceRepository,

@@ -134,6 +134,7 @@ describe('Inbox HTTP surface', () => {
   it.each([
     ['end_turn', 'completed'],
     ['error', 'failed'],
+    ['not_started', 'failed'],
     ['cancelled', 'cancelled'],
   ])(
     'reads %s execution outcome from History without changing accepted delivery',
@@ -179,7 +180,10 @@ describe('Inbox HTTP surface', () => {
         turns: [
           {
             request: createChatSubmission(message.payload.envelope),
-            transcript: [],
+            transcript:
+              stopReason === 'not_started'
+                ? [{ type: 'error', data: { error: 'No capacity' } }]
+                : [{ type: 'text', data: { content: 'Working' } }],
             meta: { stopReason },
           },
         ],
@@ -194,6 +198,18 @@ describe('Inbox HTTP surface', () => {
         acceptance,
         turnAccepted: true,
       });
+      await expect(
+        agentThreadService.messageStatus(
+          'canvas-inbox',
+          'thread-a',
+          'native-result',
+          'delivery',
+        ),
+      ).resolves.toMatchObject(
+        stopReason === 'not_started'
+          ? { status: 'failed', error: 'No capacity' }
+          : { status: 'accepted' },
+      );
       expect(
         (
           await agentInbox.store.get(

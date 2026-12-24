@@ -169,6 +169,8 @@ export function freezeVisibleCanvasPresentation(
   const snapshot = root.cloneNode(true) as HTMLElement;
   snapshot.setAttribute('data-canvas-grounding-snapshot', '');
   snapshot.setAttribute('aria-hidden', 'true');
+  // Mounting the clone would restart the Space entrance at zero opacity.
+  snapshot.style.animation = 'none';
   snapshot.style.position = 'fixed';
   snapshot.style.left = `${-Math.ceil(viewport.width) - 100}px`;
   snapshot.style.top = '0';

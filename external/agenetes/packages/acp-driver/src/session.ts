@@ -250,6 +250,9 @@ export interface EnsureAcpSessionOptions {
    * catalogue only after `session/new` returns.
    */
   initialSelections?: Readonly<Record<string, string>>;
+  /** Spawn policy of a host-owned session; see {@link AcpLaunchPolicy}. */
+  reserved?: boolean;
+  sessionNewMeta?: Readonly<Record<string, unknown>>;
   /**
    * Whether a matching closed live entry may override `priorState` during
    * Handle self-repair. Disabled only for the history fallback after native
@@ -1201,6 +1204,15 @@ async function ensureAcpSessionInner(
   }
   const priorSessionId = priorState?.driverState.sessionId;
   const spawnPreferences = resolveSpawnSessionPreferences(opts, priorState);
+  const launchPolicy =
+    opts.reserved !== undefined || opts.sessionNewMeta !== undefined
+      ? {
+          ...(opts.reserved !== undefined && { reserved: opts.reserved }),
+          ...(opts.sessionNewMeta !== undefined && {
+            sessionNewMeta: opts.sessionNewMeta,
+          }),
+        }
+      : undefined;
 
   // Resolve the thread to a live agentlet agent. Each thread owns its
   // own CLI process — the orchestrator either returns the cached spawn
@@ -1219,7 +1231,8 @@ async function ensureAcpSessionInner(
       opts.idleTimeoutSecs,
       opts.workloadType ?? 'Deployment',
       namespace,
-      ...(spawnPreferences ? [spawnPreferences] : []),
+      spawnPreferences,
+      launchPolicy ? { launchPolicy } : undefined,
     );
   const conn = gateway.getSession(agentletId, agentSessionId);
   if (!conn || conn.status !== 'connected') {
