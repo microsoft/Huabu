@@ -4,6 +4,8 @@
 
 Build `beta/chatview` with `pnpm build:web` from the repository root. Deploy the ordinary Huabu web assets (`apps/web/dist`) with the usual Huabu server and a configured agent. Do not use the standalone lab builds below. Alpha and Beta are separate deployments; there is no runtime switch or new server contract.
 
+For a standalone launch after building, run `WEB_DIST_PATH=apps/web/dist node scripts/start-web.mjs` from the Beta checkout with its own deployment settings. An inherited `WEB_DIST_PATH` can otherwise serve another checkout's frontend even when the server bundle is current.
+
 `AIMessage` mounts `ChatViewText` for live and historical text. It projects the host segment into source blocks, renders ordinary fences through ChatView and retains Milkdown for adjacent prose and Mermaid. The host owns message virtualization, paging, tab lifecycle, actions, tools, permissions and the existing agent stream. Only mounted rows keep projection state. Ordinary fences use plain code and copy rather than Milkdown highlighting, comments or canvas drag. Above 32 Ki characters a fence uses one text node instead of one span per line. Markdown spanning a fence can lose context between prose runs. This is a basic chat integration, not a claim of full renderer parity or a resolution of #705.
 
 The isolated frontend labs below were developed from `742bdf890cabcd353888cf34069237b81dbf1268`. To reproduce the historical M2 comparison with the original `MessageList` renderer use revision `782216426`; the reference entry on later revisions follows the application renderer.
