@@ -174,29 +174,65 @@ export class ReadingController {
   }
 
   transaction(update: () => void, reflow = false) {
+    const finish = this.beforeChange(reflow);
+    update();
+    finish();
+  }
+
+  beforeChange(reflow = false) {
     this.capture();
     const anchor = this.anchor;
     const top = anchor?.getBoundingClientRect().top;
     const scrollTop = this.viewport.scrollTop;
-    update();
-    if (this.mode === 'following')
-      this.write(this.viewport.scrollHeight, 'follow-commit');
-    else if (anchor?.isConnected && top !== undefined) {
-      // Remove actual user travel from the residual; never restore a stale scrollTop.
-      const displacement =
-        anchor.getBoundingClientRect().top -
-        top +
-        this.viewport.scrollTop -
-        scrollTop;
-      if (Math.abs(displacement) > 0.1)
-        this.write(
-          this.viewport.scrollTop + displacement,
-          'commit-source-residual',
-        );
-    }
-    this.track(this.mutations.takeRecords(), true);
-    if (reflow) this.refresh();
-    else this.capture();
+    return () => {
+      if (this.disposed) return;
+      if (this.mode === 'following')
+        this.write(this.viewport.scrollHeight, 'follow-commit');
+      else if (anchor?.isConnected && top !== undefined) {
+        // Remove actual user travel from the residual; never restore a stale scrollTop.
+        const displacement =
+          anchor.getBoundingClientRect().top -
+          top +
+          this.viewport.scrollTop -
+          scrollTop;
+        if (Math.abs(displacement) > 0.1)
+          this.write(
+            this.viewport.scrollTop + displacement,
+            'commit-source-residual',
+          );
+      }
+      this.track(this.mutations.takeRecords(), true);
+      if (reflow) this.refresh();
+      else this.capture();
+    };
+  }
+
+  bookmark() {
+    this.capture();
+    if (!this.anchor) return null;
+    return {
+      line: this.anchor.dataset.cvLine,
+      offset:
+        this.anchor.getBoundingClientRect().top -
+        this.viewport.getBoundingClientRect().top,
+    };
+  }
+
+  restore(bookmark: ReturnType<ReadingController['bookmark']>) {
+    if (!bookmark?.line) return this.latest();
+    const line = this.content.querySelector<HTMLElement>(
+      `[data-cv-line="${CSS.escape(bookmark.line)}"]`,
+    );
+    if (!line) return this.latest();
+    this.mode = 'reading';
+    this.write(
+      this.viewport.scrollTop +
+        line.getBoundingClientRect().top -
+        this.viewport.getBoundingClientRect().top -
+        bookmark.offset,
+      'restore-source',
+    );
+    this.capture();
   }
 
   private write(value: number, reason: string) {

@@ -2,7 +2,18 @@
 
 This is an isolated Phase 1–2 experiment on `beta/chatview`, based on `742bdf890cabcd353888cf34069237b81dbf1268`. It is not the fix for #705, a product replacement, a public package or a mainline delivery. It adds no dependencies, backend requests, event subscribers, product routes or permission actions. The recorded PR base `alpha` is metadata only; this experiment must not be pushed or submitted there.
 
-## Run and inspect
+## Single-engine Beta panel (M1)
+
+```bash
+pnpm --filter @huabu/web exec vite build --config vite.chatview.config.ts --mode panel
+pnpm --filter @huabu/web exec vite preview --config vite.chatview.config.ts --mode panel
+```
+
+Open `http://127.0.0.1:5397/` or serve only `apps/web/dist/chatview-panel/` at a separate origin root. This static build mounts the same `ChatPanelView` presentation used by the application, with a memory-only session and ChatView as its only transcript. It does not mount the production ChatPanel container, composer or history hooks. Connections are disabled by CSP. The ordinary Huabu build is unchanged in behavior; the Beta build does not serve ordinary conversations.
+
+The fixture starts following a new synthetic turn. Scroll up to take control, prepend earlier history, expand checks, copy closed code blocks, leave and return to the tab, or explicitly follow latest. At tick 180 the simulator pauses until the user dismisses a simulated request. Dismissal never calls a service. The panel uses CodeMirror's existing Markdown parser for headings, emphasis and inline code, with other syntax preserved as text. The whole Milkdown card depends on canvas state and host actions, so this isolated build does not mount it or claim renderer parity. `getSnapshotBeforeUpdate` captures a source element before React mutates layout; the shared reading controller reconciles the residual before paint. Restoration is by block or code line, not an exact character within wrapped prose.
+
+## Run and inspect the original lab
 
 From the Beta worktree root, with the repository's locked dependencies installed:
 
@@ -49,7 +60,7 @@ This is not a full source-position restoration engine: arbitrary replacement/col
 ## Ordered validation
 
 ```bash
-pnpm --filter @huabu/web exec vitest run src/pages/playground/chatview/core.test.ts
+pnpm --filter @huabu/web exec vitest run src/components/ChatView/core.test.ts src/pages/playground/chatview/replay.test.ts
 pnpm --filter @huabu/web typecheck
 pnpm --filter @huabu/web exec vite build --config vite.chatview.config.ts
 pnpm --filter @huabu/web exec playwright test --config playwright.chatview.config.ts
@@ -71,7 +82,7 @@ The historical #705 artifact was captured at `4e347d26f0263112eab348a21ce1ddce8c
 
 Million-character first readability under 300ms, 1,000-block scrolling near 60 FPS, no reverse motion above 1px and sub-50ms streaming response are challenge values, not achieved guarantees or authorization for later phases. In particular, `content-visibility` is not DOM virtualization: all history DOM and original source remain mounted/stored. Stable React subtrees alone do not establish history-independent browser layout cost. The reports preserve misses rather than treating test-runner success as satisfaction of every challenge.
 
-This document covers the Phase 1–2 implementation and local validation. Preserve completed milestones on the dedicated remote `beta/chatview` branch. Alpha and Beta are separate deployment targets; the lab adds no runtime engine switch or server contract. Production adoption, full declarative profiles, rich-renderer parity, Phase 3–4, new dependencies, PRs and mainline delivery remain excluded.
+This document covers the Phase 1–2 lab and synthetic panel milestones. Preserve completed milestones on the dedicated remote `beta/chatview` branch. Alpha and Beta are separate deployment targets; the lab adds no runtime engine switch or server contract. Production adoption, full declarative profiles, rich-renderer parity, new dependencies, PRs and mainline delivery remain excluded.
 
 ## Observed local run: 2026-12-24
 
@@ -106,10 +117,10 @@ A read-only review of the saved JSON on 2026-12-24 found 8–38 matched interval
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | [`apps/web/chatview.html`](../../apps/web/chatview.html)                        | Independent entry, without application startup or product routing                     |
 | [`vite.chatview.config.ts`](../../apps/web/vite.chatview.config.ts)             | Loopback-only isolated dev/build/preview                                              |
-| [`core.ts`](../../apps/web/src/pages/playground/chatview/core.ts)               | Projected document, block/source identity, synthetic fixtures and layout prediction   |
-| [`scroll.ts`](../../apps/web/src/pages/playground/chatview/scroll.ts)           | Single scroll authority, source-line residuals and observed layout deltas             |
+| [`core.ts`](../../apps/web/src/components/ChatView/core.ts)                     | Projected document, block/source identity, synthetic fixtures and layout prediction   |
+| [`scroll.ts`](../../apps/web/src/components/ChatView/scroll.ts)                 | Single scroll authority, source-line residuals and observed layout deltas             |
 | [`main.tsx`](../../apps/web/src/pages/playground/chatview/main.tsx)             | Streaming Playground, memoized strategies, Inspector and lab controls                 |
-| [`core.test.ts`](../../apps/web/src/pages/playground/chatview/core.test.ts)     | Fragment/replay convergence, stable subscriptions, inert content and input validation |
+| [`core.test.ts`](../../apps/web/src/components/ChatView/core.test.ts)           | Fragment/replay convergence, stable subscriptions, inert content and input validation |
 | [`chatview.spec.ts`](../../apps/web/e2e/chatview.spec.ts)                       | Ordered browser experiments, controls, measurements and JSON report                   |
 | [`chatview-paint.ts`](../../apps/web/e2e/chatview-paint.ts)                     | Composited PNG text-strip matching                                                    |
 | [`playwright.chatview.config.ts`](../../apps/web/playwright.chatview.config.ts) | Production preview without backend or real conversation access                        |

@@ -120,7 +120,10 @@ export function replay(tick: number, page: number, expanded: boolean) {
       ...(tick > permissionTick ? { resolution: { cancelled: true } } : {}),
     });
   if (tick > permissionTick)
-    segments.push({ kind: 'text', text: output.slice(pauseAt, tick * 16) });
+    segments.push({
+      kind: 'text',
+      text: output.slice(pauseAt, tick === endTick ? undefined : tick * 16),
+    });
   const live: ChatMessage = {
     id: 'run:1',
     role: 'assistant',

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { Bookmark, ListIndentIncrease, PanelRightOpen } from 'lucide-react';
+import { Bookmark } from 'lucide-react';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -83,6 +83,7 @@ import { bindingsEqual } from './agentMenu';
 import { AgentSelector, type AgentChoice } from './AgentSelector';
 import { BuiltinSessionSelectors } from './BuiltinSessionSelectors';
 import { ChangeReviewCard } from './ChangeReviewCard';
+import { ChatPanelView } from './ChatPanelView';
 import { PanelAlert } from './PanelAlert';
 import { parseSlashInvocations } from './parseSlashInvocations';
 import { saveChatAsQuestion } from './saveChatAsQuestion';
@@ -95,7 +96,6 @@ import {
 } from '../../../hooks/useAgentStream';
 import { useChatHistory } from '../../../hooks/useChatHistory';
 import { MessageList } from '../../Messages/MessageList';
-import { SidebarPanel } from '../SidebarPanel';
 
 import type { ChatMessage } from '@/store/chatTypes';
 import type { AgentMode, CanvasNodeId } from '@huabu/shared';
@@ -1113,7 +1113,7 @@ export const ChatPanel = ({
   return (
     <ChatSessionProvider value={session}>
       {hideDuplicateTitle && isEditingQuestionTitle && titleControl}
-      <SidebarPanel
+      <ChatPanelView
         title={panelTitle}
         hideHeader={hidePanelHeader}
         tabs={
@@ -1132,9 +1132,7 @@ export const ChatPanel = ({
         }
         isCollapsed={isCollapsed}
         onToggle={onToggle}
-        iconCollapsed={<PanelRightOpen size={16} />}
-        iconExpanded={<ListIndentIncrease size={16} />}
-        compactHeader
+        remote={remote}
         tools={
           activeConversationView ? null : (
             <PreviewHeaderButton
@@ -1153,9 +1151,7 @@ export const ChatPanel = ({
           )
         }
       >
-        <div
-          className={`flex h-full min-w-0 flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
-        >
+        <>
           {acpConnectionStatus === 'failed' && (
             <PanelAlert
               message={t('chat.agentSessionLoadFailed', { agent: agentAlias })}
@@ -1348,8 +1344,8 @@ export const ChatPanel = ({
               ) : null}
             </ThreadChatInput>
           </div>
-        </div>
-      </SidebarPanel>
+        </>
+      </ChatPanelView>
     </ChatSessionProvider>
   );
 };

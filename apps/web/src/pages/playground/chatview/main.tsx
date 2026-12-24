@@ -12,15 +12,24 @@ import {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
+import {
+  ChatDocument,
+  predictedHeight,
+  syntheticParts,
+} from '@/components/ChatView/core';
+import { ReadingController } from '@/components/ChatView/scroll';
 import { Button } from '@/components/Common/Button';
 import { TextInput } from '@/components/Common/TextInput';
 
-import { ChatDocument, predictedHeight, syntheticParts } from './core';
-import { ReadingController } from './scroll';
 import '../../../index.css';
 import './style.css';
 
-import type { Block, Fixture, ProjectedPart, Strategy } from './core';
+import type {
+  Block,
+  Fixture,
+  ProjectedPart,
+  Strategy,
+} from '@/components/ChatView/core';
 
 const FIXTURES: Fixture[] = [
   'history-code',

@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { paintedMotion } from './chatview-paint';
 
 import type { PaintedFrame } from './chatview-paint';
-import type { Fixture, Strategy } from '../src/pages/playground/chatview/core';
+import type { Fixture, Strategy } from '../src/components/ChatView/core';
 
 declare global {
   interface Window {

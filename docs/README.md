@@ -77,7 +77,7 @@ Connected-device browsing and the bundled ACP proxy are documented in [device-fi
 | [preview-workspace.md](./architecture/preview-workspace.md)                     | Right-side node and Chat tabs, groups, session isolation, focus requests, persistence, and validation.   |
 | [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, Space ownership hierarchy, shared metadata summaries, and retained scene projection.    |
 | [web-architecture.md](./architecture/web-architecture.md)                       | Frontend (`apps/web/src/`) layout, dependency rules, and conventions.                                    |
-| [chatview-beta.md](./architecture/chatview-beta.md)                             | Isolated Beta Phase 1–2 ChatView Playground, scroll/layout/streaming experiments and explicit non-adoption boundary. |
+| [chatview-beta.md](./architecture/chatview-beta.md)                             | Synthetic ChatView Beta panel build, host replay, reference and reading labs.                            |
 
 ---
 
