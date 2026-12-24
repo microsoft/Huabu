@@ -28,9 +28,22 @@ export interface DocumentPart extends ProjectedPart {
 type Listener = () => void;
 const EMPTY_IDS: readonly string[] = [];
 
-// Reparse only the addressed projected part. Reuse unchanged block objects;
-// this deliberately does not claim sublinear work within a giant active part.
-export function blocksFor(id: string, part: AssistantPart): Block[] {
+const openingFence = /^ {0,3}(`{3,}|~{3,})([^\n]*)\n?$/;
+
+function closes(line: string, delimiter: string) {
+  const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line);
+  return (
+    closing &&
+    closing[1][0] === delimiter[0] &&
+    closing[1].length >= delimiter.length
+  );
+}
+
+export function blocksFor(
+  id: string,
+  part: AssistantPart,
+  offset = 0,
+): Block[] {
   if (part.kind !== 'text' && part.kind !== 'thinking') {
     return [
       {
@@ -53,12 +66,11 @@ export function blocksFor(id: string, part: AssistantPart): Block[] {
   const source = part.text;
   const lines = source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const result: Block[] = [];
-  let offset = 0;
   let index = 0;
   while (index < lines.length) {
     const start = offset;
     const first = lines[index];
-    const fence = /^ {0,3}(`{3,}|~{3,})([^\n]*)\n?$/.exec(first);
+    const fence = openingFence.exec(first);
     let raw = first;
     let text = first;
     let closed = true;
@@ -71,23 +83,16 @@ export function blocksFor(id: string, part: AssistantPart): Block[] {
         const line = lines[index++];
         raw += line;
         offset += line.length;
-        const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\n?$/.exec(line);
-        if (
-          closing &&
-          closing[1][0] === fence[1][0] &&
-          closing[1].length >= fence[1].length
-        ) {
+        if (closes(line, fence[1])) {
           closed = true;
           break;
         }
+
         text += line;
       }
       if (text.endsWith('\n')) text = text.slice(0, -1);
     } else {
-      while (
-        index < lines.length &&
-        !/^ {0,3}(`{3,}|~{3,})/.test(lines[index])
-      ) {
+      while (index < lines.length && !openingFence.test(lines[index])) {
         const line = lines[index++];
         raw += line;
         offset += line.length;
@@ -108,6 +113,76 @@ export function blocksFor(id: string, part: AssistantPart): Block[] {
   return result;
 }
 
+// Only a verified append may reuse parser state. A host reconciliation can
+// replace earlier bytes, including the opening delimiter.
+export function projectBlocks(
+  id: string,
+  part: AssistantPart,
+  previous?: Pick<DocumentPart, 'part' | 'blocks'>,
+) {
+  const text =
+    part.kind === 'text' || part.kind === 'thinking' ? part.text : undefined;
+  const last = previous?.blocks.at(-1);
+  if (
+    text === undefined ||
+    !last ||
+    !previous ||
+    previous.part.kind !== part.kind ||
+    (previous.part.kind !== 'text' && previous.part.kind !== 'thinking') ||
+    !text.startsWith(previous.part.text)
+  ) {
+    return { blocks: blocksFor(id, part), parsed: text?.length ?? 0 };
+  }
+  const old = previous.part.text;
+  if (text.length === old.length) return { blocks: previous.blocks, parsed: 0 };
+  let start = last.start;
+  const prefix = previous.blocks.slice(0, -1);
+  let parsed = 0;
+  if (last.kind === 'code' && last.closed && old.endsWith('\n')) {
+    prefix.push(last);
+    start = old.length;
+  } else if (
+    last.kind === 'code' &&
+    !last.closed &&
+    last.source.includes('\n')
+  ) {
+    const body = last.start + last.source.indexOf('\n') + 1;
+    const marker = openingFence.exec(text.slice(last.start, body))?.[1];
+    if (!marker) throw new Error('Invalid open fence');
+    // A closing delimiter may straddle the snapshot boundary.
+    let cursor = old.lastIndexOf('\n') + 1;
+    const from = cursor;
+    let closed = false;
+    while (cursor < text.length) {
+      const newline = text.indexOf('\n', cursor);
+      const end = newline < 0 ? text.length : newline + 1;
+      if (closes(text.slice(cursor, end), marker)) {
+        closed = true;
+        break;
+      }
+      cursor = end;
+    }
+    const end = closed ? text.indexOf('\n', cursor) : -1;
+    start = end < 0 ? text.length : end + 1;
+    parsed = start - from;
+    const bodyEnd =
+      cursor > body && text[cursor - 1] === '\n' ? cursor - 1 : cursor;
+    prefix.push({
+      ...last,
+      closed,
+      source: text.slice(last.start, start),
+      text: text.slice(body, bodyEnd),
+    });
+  }
+  const suffix = text.slice(start);
+  const rest = blocksFor(id, { kind: 'text', text: suffix }, start);
+  if (rest[0]?.source === last.source && rest[0].start === last.start)
+    rest[0] = last;
+  return {
+    blocks: prefix.concat(rest),
+    parsed: parsed + suffix.length,
+  };
+}
 export class ChatDocument {
   private parts = new Map<string, DocumentPart>();
   private ids: readonly string[] = EMPTY_IDS;
@@ -165,19 +240,8 @@ export class ChatDocument {
     for (const next of input) {
       const previous = this.parts.get(next.id);
       if (previous && next.sequence <= previous.sequence) continue;
-      const blocks = blocksFor(next.id, next.part).map((block, index) => {
-        const old = previous?.blocks[index];
-        return old?.id === block.id &&
-          old.source === block.source &&
-          old.closed === block.closed &&
-          old.kind === block.kind
-          ? old
-          : block;
-      });
-      this.stats.parsedCharacters +=
-        next.part.kind === 'text' || next.part.kind === 'thinking'
-          ? next.part.text.length
-          : 0;
+      const { blocks, parsed } = projectBlocks(next.id, next.part, previous);
+      this.stats.parsedCharacters += parsed;
       this.parts.set(next.id, { ...next, blocks });
       if (!previous) added.push(next.id);
       changed.push(next.id);

@@ -85,9 +85,52 @@ describe('projected ChatView document', () => {
       kind: 'text',
       text: '````ts\nx\n```\n~~~\n',
     });
+
     expect(blocks).toHaveLength(1);
     expect(blocks[0]?.closed).toBe(false);
     expect(blocks[0]?.text).toContain('~~~');
+  });
+
+  it('continues a large open fence across split delimiters and reconciles replacements', () => {
+    const doc = new ChatDocument();
+    const body = 'const value = 1;\n'.repeat(60000);
+    let text = 'Settled\n\n````ts\n' + body;
+    let sequence = 0;
+    const update = () =>
+      doc.apply([
+        {
+          id: 'a',
+          messageId: 'm',
+          sequence: sequence++,
+          complete: false,
+          part: { kind: 'text', text },
+        },
+      ]);
+    update();
+    const first = doc.get('a')?.blocks[0];
+    const before = doc.stats.parsedCharacters;
+    for (const delta of [
+      'tail',
+      '\n``',
+      '`',
+      '`\r\n',
+      'Next\n\n',
+      '~~~\nline\n',
+      '~~~\n',
+    ]) {
+      text += delta;
+      update();
+      expect(doc.get('a')?.blocks[0]).toBe(first);
+    }
+    expect(doc.stats.parsedCharacters - before).toBeLessThan(100);
+    expect(doc.get('a')?.blocks).toEqual(
+      blocksFor('a', { kind: 'text', text }),
+    );
+    text = 'Reconciled\n\n```js\nchanged';
+    update();
+    expect(doc.get('a')?.blocks).toEqual(
+      blocksFor('a', { kind: 'text', text }),
+    );
   });
 
   it('keeps permission and all tool variants inert and source-addressable', () => {
