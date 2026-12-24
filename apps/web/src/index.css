@@ -303,6 +303,15 @@
   --sketch-reference-opacity: 0.45;
 }
 
+@keyframes upload-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
 /* Extending Tailwind theme with utility classes.*/
 @theme inline {
   /* --- System design tokens --- */

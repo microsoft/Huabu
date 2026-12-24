@@ -1563,6 +1563,7 @@
     "inputPlaceholder": "Спросите что угодно или введите @, чтобы сослаться на узел…",
     "operatePlaceholder": "Опишите изменение или введите @, чтобы сослаться на узел…",
     "attachmentFallbackImage": "Изображение",
+    "previewImage": "Просмотреть изображение: {{name}}",
     "attachmentFallbackPdf": "PDF",
     "attachmentFallbackFile": "Файл",
     "attachmentFallbackText": "текст",

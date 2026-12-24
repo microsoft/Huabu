@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import equal from 'fast-deep-equal';
-import { create } from 'zustand';
+import { create, type StoreApi } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { createId } from '@huabu/shared';
@@ -55,6 +55,10 @@ function defaultActionForBinding(binding: AgentBinding): AgentMode {
  */
 /** Stable inline-edit row identity, omitted from agent requests and history. */
 export type DraftQuotedComment = QuotedComment & { draftId: string };
+
+export type DraftAttachment = ChatAttachment & {
+  upload?: { file: File; progress: StoreApi<number | null> | null };
+};
 
 export interface QueuedAgentTurn {
   id: string;
@@ -139,7 +143,7 @@ export interface ChatThreadState {
    * files, dropped images. Thread-local so staging something in one Chat
    * cannot ride along on a different Chat's send.
    */
-  pendingAttachments: ChatAttachment[];
+  pendingAttachments: DraftAttachment[];
   /** Read-only FIFO projection; every element is the corresponding record's attempt. */
   readonly queuedTurns: readonly QueuedAgentTurn[];
   queuePaused: boolean;
@@ -289,7 +293,12 @@ export interface ChatState {
   ) => void;
 
   /** Stage an attachment (e.g. from PDF capture) on a thread's next message. */
-  addPendingAttachment: (threadId: string, attachment: ChatAttachment) => void;
+  addPendingAttachment: (threadId: string, attachment: DraftAttachment) => void;
+  replacePendingAttachment: (
+    threadId: string,
+    previous: DraftAttachment,
+    next: DraftAttachment,
+  ) => void;
   /** Remove one of a thread's staged attachments by index. */
   removePendingAttachment: (threadId: string, index: number) => void;
   /** Clear a thread's staged attachments (called after its message is sent). */
@@ -843,6 +852,17 @@ export const useChatStore = create<ChatState>()(
           }),
         ),
 
+      replacePendingAttachment: (threadId, previous, next) =>
+        set((state) => {
+          // Each upload attempt owns exactly one slot, even after earlier removals.
+          const attachments = threadOf(state, threadId).pendingAttachments;
+          const index = attachments.indexOf(previous);
+          if (index < 0) return state;
+          const pendingAttachments = attachments.slice();
+          pendingAttachments[index] = next;
+          return patchThread(state, threadId, { pendingAttachments });
+        }),
+
       removePendingAttachment: (threadId, index) =>
         set((state) =>
           patchThread(state, threadId, {
@@ -1296,4 +1316,4 @@ export const selectThreadSettings = (
 export const selectThreadPendingAttachments = (
   state: ChatState,
   threadId: string,
-): ChatAttachment[] => threadOf(state, threadId).pendingAttachments;
+): DraftAttachment[] => threadOf(state, threadId).pendingAttachments;
