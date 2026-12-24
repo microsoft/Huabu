@@ -22,7 +22,10 @@ export interface StudioTopicGeometry {
   affinities: readonly TopicNavigationRelation[];
 }
 
-export function readTopicRects(nodes: Node[]): {
+export function readTopicRects(
+  nodes: Node[],
+  includeSketches = false,
+): {
   rects: Map<string, Rect>;
   proximityRects: Map<string, Rect>;
 } {
@@ -70,7 +73,8 @@ export function readTopicRects(nodes: Node[]): {
     if (!position) continue;
     const rect = { ...position, ...getNodeSize(node) };
     rects.set(node.id, rect);
-    if (!isInstruction(node.id)) proximityRects.set(node.id, rect);
+    if ((includeSketches || node.type !== 'sketch') && !isInstruction(node.id))
+      proximityRects.set(node.id, rect);
   }
   return { rects, proximityRects };
 }

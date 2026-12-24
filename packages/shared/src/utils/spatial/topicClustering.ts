@@ -174,11 +174,12 @@ function lookupActivityOverride(
 }
 
 /**
- * Baseline connection-based topic clustering (Milestone 1).
+ * Connection-based navigation topic clustering.
  *
  * Groups visible Space nodes into connected topic clusters using:
  * - Explicit canvas edges (remapping PDF companion `noteNodeId` endpoints to their PDF node)
  * - Parent Frame membership (`parentId`)
+ * - Optional computed affinities (attachment references remain independent)
  *
  * Prompt and Skill instruction Frames (`classifySpaceInstructionFrame`) keep their own
  * child notes grouped together (`isInstruction: true`), while scoping edges between an

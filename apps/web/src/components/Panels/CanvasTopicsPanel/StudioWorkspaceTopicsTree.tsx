@@ -582,6 +582,16 @@ export function StudioWorkspaceTopicsTree({
     return combined;
   }, [canvasId, pooledDocuments, primaryNodes]);
 
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey,
+    setShowMissingOnly,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(allLoadedNodes);
+
   const [geometrySpaceIds, setGeometrySpaceIds] = useState(
     () => new Set<string>(),
   );
@@ -605,6 +615,7 @@ export function StudioWorkspaceTopicsTree({
   const geometryBySpace = useStudioTopicGeometry(
     geometrySources,
     Boolean(isContentMounted && !isCollapsed && !isSearchActive),
+    selectedKeys.has('sketch') || showMissingOnly,
   );
   const [snapshotCache] = useState(
     () =>
@@ -625,16 +636,6 @@ export function StudioWorkspaceTopicsTree({
       if (id !== canvasId && !pooledDocuments[id]) snapshotCache.delete(id);
     }
   }, [canvasId, pooledDocuments, snapshotCache]);
-
-  const {
-    selectedKeys,
-    showMissingOnly,
-    toggleKey,
-    setShowMissingOnly,
-    availableKeys,
-    missingNodeCount,
-    isFilterActive,
-  } = useLayerFilterModel(allLoadedNodes);
 
   const { visibleSpaces, hiddenSpacesCount, nonHiddenSpaceIds } =
     useMemo(() => {

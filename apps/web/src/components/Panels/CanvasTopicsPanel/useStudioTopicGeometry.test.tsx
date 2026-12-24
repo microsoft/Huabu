@@ -74,3 +74,50 @@ it('isolates Spaces, ignores non-geometric changes, settles remote batches and c
   act(() => vi.advanceTimersByTime(500));
   expect(update).toHaveBeenCalledTimes(4);
 });
+
+it('rebuilds proximity when Sketch eligibility changes without changing the node array', () => {
+  vi.useFakeTimers();
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const nodes: Node[] = [
+    {
+      id: 'b',
+      type: 'note',
+      position: { x: 0, y: 0 },
+      style: { width: 100, height: 100 },
+      data: {},
+    },
+    {
+      id: 'a-sketch',
+      type: 'sketch',
+      position: { x: 450, y: 0 },
+      style: { width: 100, height: 100 },
+      data: {},
+    },
+    {
+      id: 'c',
+      type: 'note',
+      position: { x: 900, y: 0 },
+      style: { width: 100, height: 100 },
+      data: {},
+    },
+  ];
+  const sources = new Map([['A', nodes]]);
+  let includeSketches = false;
+  function Probe() {
+    const snapshots = useStudioTopicGeometry(sources, true, includeSketches);
+    return <span>{snapshots.get('A')?.affinities.length}</span>;
+  }
+  const render = () => act(() => root.render(<Probe />));
+  render();
+  expect(container.textContent).toBe('0');
+  includeSketches = true;
+  render();
+  act(() => vi.advanceTimersByTime(300));
+  expect(container.textContent).toBe('2');
+  includeSketches = false;
+  render();
+  act(() => vi.advanceTimersByTime(300));
+  expect(container.textContent).toBe('0');
+  act(() => root.unmount());
+});
