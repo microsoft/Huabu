@@ -118,6 +118,7 @@ export function useAgentStream(
         session.threadId,
       );
       const pending = selectThreadPendingAttachments(chat, session.threadId);
+      if (pending.some((attachment) => attachment.upload)) return;
       const excerpt =
         session.canvasId === session.ownerCanvasId
           ? chat.selectionAttachment

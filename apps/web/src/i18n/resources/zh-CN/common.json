@@ -1531,6 +1531,7 @@
     "inputPlaceholder": "在这里提问，输入 @ 引用节点…",
     "operatePlaceholder": "描述想要的改动，输入 @ 引用节点…",
     "attachmentFallbackImage": "图片",
+    "previewImage": "预览图片：{{name}}",
     "attachmentFallbackPdf": "PDF",
     "attachmentFallbackFile": "文件",
     "attachmentFallbackText": "文本",

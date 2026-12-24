@@ -1531,6 +1531,7 @@
     "inputPlaceholder": "Ask anything, type @ to reference a node…",
     "operatePlaceholder": "Describe a change, type @ to reference a node…",
     "attachmentFallbackImage": "Image",
+    "previewImage": "Preview image: {{name}}",
     "attachmentFallbackPdf": "PDF",
     "attachmentFallbackFile": "File",
     "attachmentFallbackText": "text",

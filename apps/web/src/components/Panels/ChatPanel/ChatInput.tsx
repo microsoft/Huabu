@@ -4,6 +4,7 @@
 import { ArrowUp, CornerDownRight, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { createStore } from 'zustand/vanilla';
 
 import { uploadImage, uploadPdf } from '@/api/artifact';
 import { POPOVER_SURFACE_CLASS } from '@/components/Common/Popover';
@@ -13,6 +14,7 @@ import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadMessages,
+  selectThreadPendingAttachments,
   selectThreadQuotedComments,
   useChatStore,
 } from '@/store/chatStore';
@@ -34,7 +36,13 @@ import { useSlashCommandTypeahead } from './useSlashCommandTypeahead';
 import { Button } from '../../Common/Button';
 
 import type { SessionUsageProps } from './SessionUsage';
-import type { AgentMode, AvailableCommand, QuotedComment } from '@huabu/shared';
+import type { DraftAttachment } from '@/store/chatStore';
+import type {
+  AgentMode,
+  AvailableCommand,
+  ChatAttachment,
+  QuotedComment,
+} from '@huabu/shared';
 
 export interface ChatInputProps {
   value: string;
@@ -203,12 +211,15 @@ export const ChatInput = ({
     (state) => state.removeQuotedComment,
   );
   const setQuotedComments = useChatStore((state) => state.setQuotedComments);
+  const hasUnfinishedUploads = useChatStore((state) =>
+    selectThreadPendingAttachments(state, threadId).some((item) => item.upload),
+  );
   const isSubmitDisabled =
     disabled ||
     submitDisabled ||
+    hasUnfinishedUploads ||
     (!value.trim() && quotedComments.length === 0) ||
     quotedComments.some((item) => !item.comment.trim());
-  const addPendingAttachment = useChatStore((s) => s.addPendingAttachment);
   const [isDragOver, setIsDragOver] = useState(false);
 
   // Focus the textarea when a surface asks for *this* thread's composer.
@@ -258,58 +269,65 @@ export const ChatInput = ({
     mention.syncCaret();
   };
 
-  // Upload a file and add it as a pending attachment
   const attachFile = useCallback(
-    async (file: File) => {
+    async (file: File, retry?: DraftAttachment) => {
       if (!canvasId) return;
-      try {
-        await pageLifecycle.run('importing', async () => {
-          if (file.type.startsWith('image/')) {
-            const url = await uploadImage(file, canvasId);
-            addPendingAttachment(threadId, {
-              type: 'image',
-              source: 'upload',
-              url,
-              label: file.name || t('chat.attachmentFallbackImage'),
-            });
-          } else if (file.type === 'application/pdf') {
-            const url = await uploadPdf(file, canvasId);
-            addPendingAttachment(threadId, {
+      const { addPendingAttachment, replacePendingAttachment } =
+        useChatStore.getState();
+      const attachment: ChatAttachment = file.type.startsWith('image/')
+        ? {
+            type: 'image',
+            source: 'upload',
+            label: file.name || t('chat.attachmentFallbackImage'),
+          }
+        : file.type === 'application/pdf'
+          ? {
               type: 'pdf',
               source: 'upload',
-              url,
               label: file.name || t('chat.attachmentFallbackPdf'),
               filename: file.name,
-            });
-          } else {
-            // Read text content for text-based files
-            const isText =
-              file.type.startsWith('text/') ||
-              /\.(md|txt|csv|json|xml|yaml|yml|log)$/i.test(file.name);
-            const textContent = isText ? await file.text() : undefined;
-
-            const url = await uploadImage(file, canvasId);
-            addPendingAttachment(threadId, {
+            }
+          : {
               type: 'file',
               source: 'upload',
-              url,
-              content: textContent,
               label: file.name || t('chat.attachmentFallbackFile'),
               filename: file.name,
-            });
+            };
+      // Byte events should update only this chip, not persist the entire chat store.
+      const progress = createStore<number | null>(() => null);
+      const pending = { ...attachment, upload: { file, progress } };
+      if (retry) replacePendingAttachment(threadId, retry, pending);
+      else {
+        addPendingAttachment(threadId, pending);
+        onCommit?.();
+      }
+      try {
+        await pageLifecycle.run('importing', async () => {
+          if (
+            attachment.type === 'file' &&
+            (file.type.startsWith('text/') ||
+              /\.(md|txt|csv|json|xml|yaml|yml|log)$/i.test(file.name))
+          ) {
+            attachment.content = await file.text();
           }
-          onCommit?.();
+          const upload = attachment.type === 'pdf' ? uploadPdf : uploadImage;
+          attachment.url = await upload(file, canvasId, progress.setState);
+          replacePendingAttachment(threadId, pending, attachment);
         });
       } catch (err) {
         console.error('Failed to upload file:', err);
+        replacePendingAttachment(threadId, pending, {
+          ...pending,
+          upload: { file, progress: null },
+        });
       }
     },
-    [addPendingAttachment, canvasId, onCommit, t, threadId],
+    [canvasId, onCommit, t, threadId],
   );
 
   // Handle paste — upload pasted images/files as attachments
   const handlePaste = useCallback(
-    async (e: React.ClipboardEvent) => {
+    (e: React.ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
 
@@ -318,7 +336,7 @@ export const ChatInput = ({
         const file = item.getAsFile();
         if (!file) continue;
         e.preventDefault();
-        await attachFile(file);
+        void attachFile(file);
       }
     },
     [attachFile],
@@ -380,7 +398,7 @@ export const ChatInput = ({
       const files = e.dataTransfer?.files;
       if (!files) return;
       for (const file of files) {
-        await attachFile(file);
+        void attachFile(file);
       }
     },
     [
@@ -509,6 +527,8 @@ export const ChatInput = ({
             />
           ) : null}
           <ChatContextSources
+            key={threadId}
+            onRetry={attachFile}
             adjacentNodeSourceId={adjacentNodeSourceId}
             adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}

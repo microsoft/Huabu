@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as artifactApi from '@/api/artifact';
 import * as canvasApi from '@/api/canvas';
 import * as toastApi from '@/components/Common/Toast';
 import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
@@ -25,6 +26,7 @@ import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { ChatContextSources } from './ChatContextSources';
+import { ChatInput } from './ChatInput';
 
 import type { ChatSession } from '@/hooks/useChatSession';
 import type { ChatAttachment } from '@huabu/shared';
@@ -33,6 +35,7 @@ import type { Node } from '@xyflow/react';
 vi.mock('@/components/Nodes/NodeRef/NodeRef', () => ({
   NodeRef: ({ nodeId }: { nodeId: string }) => <span>{nodeId}</span>,
 }));
+vi.mock('./ContextUsageRing', () => ({ ContextUsageRing: () => null }));
 
 const translations = createInstance();
 void translations.init({
@@ -130,6 +133,181 @@ afterEach(() => {
 });
 
 describe('ChatContextSources', () => {
+  function renderComposer() {
+    const submit = vi.fn();
+    act(() =>
+      root.render(
+        <I18nextProvider i18n={translations}>
+          <ChatSessionProvider value={session}>
+            <ChatInput
+              value="Compare"
+              onChange={vi.fn()}
+              onSubmit={submit}
+              onStop={vi.fn()}
+              mode="ask"
+            />
+          </ChatSessionProvider>
+        </I18nextProvider>,
+      ),
+    );
+    const input = container.querySelector('textarea');
+    const send = container.querySelector<HTMLButtonElement>(
+      'button[type=submit]',
+    );
+    if (!input || !send) throw new Error('Missing composer controls');
+    const paste = (...files: File[]) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          items: files.map((file) => ({ kind: 'file', getAsFile: () => file })),
+        },
+      });
+      act(() => {
+        input.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    return { input, send, submit, paste };
+  }
+
+  it('reserves slots across pastes, blocks early sends and ignores a removed upload finishing late', async () => {
+    const files = ['a', 'b', 'c'].map(
+      (value) => new File([value], 'image.png', { type: 'image/png' }),
+    );
+    const finish: ((url: string) => void)[] = [];
+    const uploads = vi
+      .spyOn(artifactApi, 'uploadImage')
+      .mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(
+      (blob) => `blob:${files.findIndex((file) => file === blob)}`,
+    );
+    const revoke = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {});
+    const { input, send, submit, paste } = renderComposer();
+    paste(files[0], files[1]);
+    paste(files[2]);
+    const images = () =>
+      Array.from(container.querySelectorAll('img'), (image) =>
+        image.getAttribute('src'),
+      );
+    expect(images()).toEqual(['blob:0', 'blob:1', 'blob:2']);
+    const progress = () =>
+      Array.from(container.querySelectorAll('[role=progressbar]'), (el) =>
+        el.getAttribute('aria-valuenow'),
+      );
+    expect(progress()).toEqual([null, null, null]);
+    act(() => {
+      uploads.mock.calls[1][2]?.(0.75);
+      uploads.mock.calls[0][2]?.(0.25);
+      uploads.mock.calls[2][2]?.(1);
+    });
+    expect(progress()).toEqual(['25', '75', null]);
+    expect(container.querySelector('[data-loading-spinner]')).toBeNull();
+    expect(send.disabled).toBe(true);
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => {
+      finish[2]('c.png');
+    });
+    act(() => button('Remove attachment').click());
+    expect(progress()).toEqual(['75']);
+    await act(async () => {
+      finish[0]('a.png');
+      finish[1]('b.png');
+    });
+    expect(images()).toEqual([
+      '/api/canvas/canvas-test/artifact/b.png',
+      '/api/canvas/canvas-test/artifact/c.png',
+    ]);
+    expect(revoke).toHaveBeenCalledWith('blob:0');
+    expect(progress()).toEqual([]);
+    expect(send.disabled).toBe(false);
+    for (const image of container.querySelectorAll('img')) {
+      act(() => image.click());
+      expect(
+        document.querySelector('[role=dialog] img')?.getAttribute('src'),
+      ).toBe(image.getAttribute('src'));
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      });
+      expect(document.querySelector('[role=dialog]')).toBeNull();
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed original previewable and retries the same file in place', async () => {
+    const file = new File(['original'], 'image.png', { type: 'image/png' });
+    let finishRetry: ((url: string) => void) | undefined;
+    const upload = vi
+      .spyOn(artifactApi, 'uploadImage')
+      .mockImplementationOnce(async (_file, _canvas, onProgress) => {
+        onProgress?.(0.8);
+        throw new Error('Offline');
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRetry = resolve;
+          }),
+      );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:original');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const { paste, send } = renderComposer();
+    await act(async () => {
+      paste(file);
+    });
+    expect(send.disabled).toBe(true);
+    expect(container.querySelector('[role=progressbar]')).toBeNull();
+    act(() => button('Preview image: image.png').click());
+    const labelId = document
+      .querySelector('[role=dialog]')
+      ?.getAttribute('aria-labelledby');
+    const label = labelId && document.getElementById(labelId);
+    expect(label).toMatchObject({ hidden: true, textContent: 'image.png' });
+    expect(
+      document.querySelector('[role=dialog] img')?.getAttribute('src'),
+    ).toBe('blob:original');
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>('[role=dialog] button')
+        ?.click(),
+    );
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    await act(async () => {
+      button('Retry').click();
+    });
+    expect(upload).toHaveBeenLastCalledWith(
+      file,
+      session.ownerCanvasId,
+      expect.any(Function),
+    );
+    expect(
+      container
+        .querySelector('[role=progressbar]')
+        ?.getAttribute('aria-valuenow'),
+    ).toBeNull();
+    act(() => {
+      upload.mock.calls[1][2]?.(1);
+    });
+    expect(send.disabled).toBe(true);
+    expect(container.querySelector('[role=progressbar]')).not.toBeNull();
+    await act(async () => {
+      finishRetry?.('saved.png');
+    });
+    expect(
+      selectThreadPendingAttachments(useChatStore.getState(), session.threadId),
+    ).toEqual([
+      { type: 'image', source: 'upload', label: 'image.png', url: 'saved.png' },
+    ]);
+    expect(send.disabled).toBe(false);
+  });
+
   it('does not offer parent selection, adjacent previews or global excerpts to a child conversation', () => {
     setNodes([node('parent-note', { selected: true }), node('adjacent')]);
     useChatStore.setState({ selectionAttachment: excerpt });

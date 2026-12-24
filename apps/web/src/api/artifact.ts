@@ -3,7 +3,7 @@
 
 import { parseArtifactUrl } from '@huabu/shared';
 
-import { apiFetch, apiUrl } from './_client';
+import { apiFetch, apiUpload, apiUrl } from './_client';
 import { routes } from './_routes';
 import { API_CONFIG } from '../config/api';
 
@@ -81,30 +81,36 @@ async function uploadArtifact(
   file: File,
   type: ArtifactType,
   canvasId: string,
+  onProgress?: (fraction: number) => void,
 ): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
 
-  const data = await apiFetch<ArtifactUploadResponse>(
+  const fallbackMessage = `Failed to upload ${type}`;
+  const data = await apiUpload<ArtifactUploadResponse>(
     routes.canvasArtifact(canvasId, type),
-    {
-      method: 'POST',
-      formData,
-      fallbackMessage: `Failed to upload ${type}`,
-    },
+    formData,
+    fallbackMessage,
+    onProgress,
   );
+  if (!data?.uri) throw new Error(fallbackMessage);
   return data.uri;
 }
 
 export async function uploadImage(
   file: File,
   canvasId: string,
+  onProgress?: (fraction: number) => void,
 ): Promise<string> {
-  return uploadArtifact(file, 'image', canvasId);
+  return uploadArtifact(file, 'image', canvasId, onProgress);
 }
 
-export async function uploadPdf(file: File, canvasId: string): Promise<string> {
-  return uploadArtifact(file, 'pdf', canvasId);
+export async function uploadPdf(
+  file: File,
+  canvasId: string,
+  onProgress?: (fraction: number) => void,
+): Promise<string> {
+  return uploadArtifact(file, 'pdf', canvasId, onProgress);
 }
 
 export async function uploadOffice(

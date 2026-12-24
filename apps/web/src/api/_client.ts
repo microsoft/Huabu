@@ -206,6 +206,49 @@ export async function apiFetch<T>(
     (plainRead ? await takeStartupResponse(url) : null) ??
     (await fetch(url, init));
 
+  return readApiResponse<T>(response, path, fallbackMessage, raw);
+}
+
+/** Fetch has no upload progress events. Keep the same response and error handling for multipart POSTs. */
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  fallbackMessage: string,
+  onProgress?: (fraction: number) => void,
+): Promise<T> {
+  if (!onProgress) return apiFetch<T>(path, { formData, fallbackMessage });
+  invalidateStartupPrefetch();
+  const response = await new Promise<Response>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total > 0) onProgress(loaded / total);
+    };
+    request.open('POST', apiUrl(path));
+    request.onerror = request.onabort = () =>
+      reject(new Error(fallbackMessage));
+    request.onload = () => {
+      const headers = new Headers();
+      const retryAfter = request.getResponseHeader('retry-after');
+      if (retryAfter) headers.set('retry-after', retryAfter);
+      resolve(
+        new Response(request.responseText || null, {
+          status: request.status,
+          statusText: request.statusText,
+          headers,
+        }),
+      );
+    };
+    request.send(formData);
+  });
+  return readApiResponse<T>(response, path, fallbackMessage);
+}
+
+async function readApiResponse<T>(
+  response: Response,
+  path: string,
+  fallbackMessage?: string,
+  raw?: boolean,
+): Promise<T> {
   if (!response.ok) {
     throw await apiErrorFromResponse(
       response,
