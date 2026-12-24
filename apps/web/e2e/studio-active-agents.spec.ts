@@ -8,6 +8,116 @@ import { openNewCanvas } from './helpers';
 import type * as CanvasModule from '../src/store/canvasStore';
 import type * as PanelModule from '../src/store/panelStore';
 
+test('Studio attachments retain shared references and refresh settled geometry without reopening', async ({
+  page,
+}) => {
+  await openNewCanvas(page);
+  const canvasId = page.url().split('/canvas/')[1];
+  await page.goto(`/studio/${canvasId}`);
+  await expect(page.locator('[data-canvas-panel="left"]')).toBeAttached();
+  await page.evaluate(async () => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const panelPath = '/src/store/panelStore.ts';
+    const [{ default: canvas }, { usePanelStore }] = await Promise.all([
+      import(canvasPath) as Promise<typeof CanvasModule>,
+      import(panelPath) as Promise<typeof PanelModule>,
+    ]);
+    canvas.setState({
+      nodes: [
+        {
+          id: 'a',
+          type: 'question',
+          position: { x: 0, y: 0 },
+          data: { label: 'Agent A', lastActivityAt: 200 },
+        },
+        {
+          id: 'b',
+          type: 'question',
+          position: { x: 3000, y: 0 },
+          data: { label: 'Agent B', lastActivityAt: 100 },
+        },
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 100 },
+          data: { label: 'Upper', content: 'Shared note' },
+        },
+        {
+          id: 'n2',
+          type: 'note',
+          position: { x: 0, y: 200 },
+          data: { label: 'Lower', content: 'Other note' },
+        },
+        {
+          id: 'nearby',
+          type: 'note',
+          position: { x: 10_000, y: 0 },
+          data: { label: 'Nearby candidate' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'a', target: 'n1' },
+        { id: 'e2', source: 'n1', target: 'b' },
+        { id: 'e3', source: 'a', target: 'n2' },
+      ],
+    });
+    usePanelStore.getState().setLeftMode('topics');
+    usePanelStore.getState().setLeftCollapsed(false);
+  });
+  const rows = page.locator('[data-topic-row]');
+  const ids = () =>
+    rows.evaluateAll((elements) =>
+      elements.map((element) =>
+        element.getAttribute('data-testid')?.replace('topic-node-', ''),
+      ),
+    );
+  await expect.poll(ids).toEqual(['a', 'n1', 'n2', 'b', 'n1', 'nearby']);
+  const agentA = page.getByTestId('topic-node-a');
+  await agentA.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('topic-node-n1')).toHaveCount(1);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('topic-node-n1')).toHaveCount(2);
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(path)) as typeof CanvasModule;
+    canvas.setState({
+      nodes: canvas
+        .getState()
+        .nodes.map((node) =>
+          node.id === 'n2' ? { ...node, position: { x: 0, y: 50 } } : node,
+        ),
+    });
+  });
+  await expect.poll(ids).toEqual(['a', 'n2', 'n1', 'b', 'n1', 'nearby']);
+  await page.getByTestId('topic-node-b').focus();
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(path)) as typeof CanvasModule;
+    canvas.setState({
+      nodes: canvas
+        .getState()
+        .nodes.map((node) =>
+          node.id === 'nearby' ? { ...node, position: { x: 300, y: 0 } } : node,
+        ),
+      edges: canvas.getState().edges.filter((edge) => edge.id !== 'e2'),
+    });
+  });
+  await expect(page.getByTestId('topic-node-n1')).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const agentSection = agentA.locator('..');
+      return agentSection.locator('[data-testid="topic-node-nearby"]').count();
+    })
+    .toBe(1);
+  await expect(agentA).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('topic-node-b')).not.toHaveAttribute(
+    'aria-expanded',
+  );
+  await expect(page.getByTestId('topic-node-b')).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`/studio/${canvasId}$`));
+});
+
 for (const width of [1280, 390]) {
   test(`Studio Active and Spaces scroll independently at ${width}px`, async ({
     page,
