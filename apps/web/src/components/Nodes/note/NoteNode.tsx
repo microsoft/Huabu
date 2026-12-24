@@ -31,7 +31,6 @@ import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { useToolStore } from '@/store/toolStore';
 import {
   canMoveHuabuPayload,
   canReadHuabuPayload,
@@ -186,8 +185,6 @@ export const NoteNode = memo(
     const [hostHeight, setHostHeight] = useState(0);
     const [contentHeight, setContentHeight] = useState(0);
     const hydrated = useDeferredHydration(!exposed, true) && exposed;
-    const selectTool = useToolStore((s) => s.mouseToolPreference === 'select');
-    const selectable = scrollingEnabled && !isNotMouse && selectTool;
     const flow = useStoreApi();
     useLayoutEffect(() => {
       const host = previewHostRef.current;
@@ -503,12 +500,7 @@ export const NoteNode = memo(
                     noteImageSizes={noteImageSizes ?? null}
                     onLinkClick={handleCardLinkClick}
                     canvasId={canvasId ?? undefined}
-                    className={clsx(
-                      'w-full',
-                      selectable
-                        ? 'nodrag select-text'
-                        : 'pointer-events-none select-none',
-                    )}
+                    className="pointer-events-none w-full select-none"
                   />
                 )}
                 {visible && (

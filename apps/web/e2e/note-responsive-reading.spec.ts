@@ -39,35 +39,38 @@ async function mountNote(page: Page, content: string) {
   return page.locator('.react-flow__node[data-id="node-reader"]');
 }
 
-test('normal Note text selection does not offer comments', async ({ page }) => {
+test('dragging text moves the Note before and after selection', async ({
+  page,
+}) => {
   const card = await mountNote(page, 'Select this passage.');
   const paragraph = card.locator('.ProseMirror p');
   await paragraph.waitFor();
-  await card.click({ position: { x: 30, y: 20 } });
-  const pan = (x: number) =>
-    page.evaluate(async (x) => {
-      const path = '/src/store/canvasStore.ts';
-      const { default: canvas } = await import(path);
-      await canvas.getState().rfInstance.setViewport({ x, y: 20, zoom: 1 });
-    }, x);
-  const action = page.getByRole('button', { name: 'Comment on selection' });
-  const select = async () => {
+  for (const selected of [false, true]) {
+    if (selected) await card.click({ position: { x: 30, y: 20 } });
+    else await page.mouse.click(20, 300);
+    await expect(card.locator('[data-note-content-viewport]')).toHaveAttribute(
+      'data-note-scroll-enabled',
+      String(selected),
+    );
+    const before = await card.boundingBox();
     const box = await paragraph.boundingBox();
-    if (!box) throw new Error('Missing paragraph');
-    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    if (!box || !before) throw new Error('Missing paragraph or card');
+    await page.mouse.move(box.x + 10, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 6 });
+    // React Flow starts tracking displacement after the drag threshold.
+    await page.mouse.move(box.x + 22, box.y + box.height / 2);
+    await page.mouse.move(box.x + 92, box.y + box.height / 2, { steps: 6 });
     await page.mouse.up();
     await expect
-      .poll(() => page.evaluate(() => document.getSelection()?.toString()))
-      .toContain('Select');
-    await expect(action).toHaveCount(0);
-  };
-  await select();
-  await pan(50);
-  await expect(action).toHaveCount(0);
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
-  await select();
+      .poll(async () => (await card.boundingBox())?.x)
+      .toBeCloseTo(before.x + 70, 0);
+    expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
+      '',
+    );
+    await expect(
+      page.getByRole('button', { name: 'Comment on selection' }),
+    ).toHaveCount(0);
+  }
 });
 
 test('mixed-case Mermaid fences redraw in place when the theme changes', async ({
@@ -87,7 +90,7 @@ test('mixed-case Mermaid fences redraw in place when the theme changes', async (
   expect(await image.getAttribute('src')).not.toBe(original);
 });
 
-test('read-only Milkdown keeps the document, selection and geometry across scroll and zoom', async ({
+test('read-only Milkdown keeps the document and geometry across scroll and zoom', async ({
   page,
 }) => {
   const images: string[] = [];
@@ -145,23 +148,6 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
   ).toHaveCount(0);
   await card.click({ position: { x: 30, y: 20 } });
   await expect(viewport).toHaveAttribute('data-note-scroll-enabled', 'true');
-  const paragraph = reader.getByText('Select this passage.');
-  const rect = await paragraph.evaluate((el) => {
-    const range = document.createRange();
-    if (!el.firstChild) throw new Error('Missing passage');
-    range.setStart(el.firstChild, 7);
-    range.setEnd(el.firstChild, 11);
-    return range.getBoundingClientRect().toJSON();
-  });
-  await page.mouse.move(rect.left + 1, rect.top + rect.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(rect.right - 1, rect.top + rect.height / 2, {
-    steps: 6,
-  });
-  await page.mouse.up();
-  await expect(
-    page.getByRole('button', { name: 'Comment on selection' }),
-  ).toHaveCount(0);
   await viewport.evaluate((el) => {
     el.scrollTop = 18000;
   });
@@ -169,21 +155,6 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
     .poll(() => viewport.evaluate((el) => el.scrollTop))
     .toBeGreaterThan(17000);
   await expect(reader.locator('h1')).not.toBeInViewport();
-  expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
-    'this',
-  );
-  for (const key of ['Backspace', 'Delete']) {
-    await page.keyboard.press(key);
-    await expect(card).toBeAttached();
-  }
-  await viewport.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  await expect(reader.locator('h1')).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: 'Comment on selection' }),
-  ).toHaveCount(0);
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
   await viewport.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
