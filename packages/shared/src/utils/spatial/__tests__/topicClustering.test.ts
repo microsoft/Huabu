@@ -9,6 +9,47 @@ import {
 } from '../topicClustering.js';
 
 describe('computeTopicClusters', () => {
+  it('includes explicit and participation Sketch attachments without changing clustering or crossing instruction boundaries', () => {
+    const nodes = [
+      { id: 'a', type: 'question', data: { threadId: 'ta' } },
+      { id: 'b', type: 'question', data: { threadId: 'tb' } },
+      {
+        id: 'sketch',
+        type: 'sketch',
+        data: { agentSources: [{ threadId: 'tb', kind: 'update', at: 1 }] },
+      },
+      {
+        id: 'prompt',
+        type: 'frame',
+        data: { label: 'prompt: boundary', labelSource: 'user' },
+      },
+      { id: 'scoped', type: 'sketch', parentId: 'prompt', data: {} },
+    ];
+    const edges = [
+      { source: 'sketch', target: 'a' },
+      { source: 'a', target: 'scoped' },
+      { source: 'a', target: 'missing' },
+    ];
+    const options = {
+      virtualRelations: getAgentSourceAttachmentRelations(nodes),
+    };
+    const { attachmentsByAgent: original, ...originalTopics } =
+      computeTopicClusters(nodes, edges, options);
+    const { attachmentsByAgent, ...topics } = computeTopicClusters(
+      nodes,
+      edges,
+      {
+        ...options,
+        includeSketchAttachments: true,
+      },
+    );
+    expect(original.size).toBe(0);
+    expect(topics).toEqual(originalTopics);
+    expect(attachmentsByAgent.get('a')).toEqual(['sketch']);
+    expect(attachmentsByAgent.get('b')).toEqual(['sketch']);
+    expect(topics.standaloneAgentIds).toEqual(['b', 'a']);
+  });
+
   it('projects recent creators and editors as shared references without changing Topic membership', () => {
     const nodes = [
       { id: 'a', type: 'question', data: { threadId: 'ta' } },
