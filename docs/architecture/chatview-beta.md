@@ -12,6 +12,12 @@ The isolated frontend labs below were developed from `742bdf890cabcd353888cf3406
 
 Within a tall message the viewport bookmarks the ChatView block intersecting its top edge by segment index and source offset, falling back to the message offset when unavailable. Passive row resizes reconcile immediately rather than scheduling a later scroll write against a stale bookmark. The paged viewport remains the only scroll writer; the standalone lab controller is not mounted alongside it.
 
+## Cached turn boundary probe
+
+From `apps/web`, run `VITE_CHAT_PERFORMANCE_FIXTURE=true pnpm exec vite build` followed by `pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'ChatView turn boundary' --repeat-each=2`. This fixture build replaces the local `dist`; rebuild normally before deployment.
+
+The probe uses three in-memory turns and no history requests. It compares the ordinary virtual list with the existing local Find path that mounts all nine messages. Four downward finger drags at either six or eighteen steps start inside a tall answer and reveal the preceding turn. The `boundary-samples` attachment records visible row identities, positions, seek skeletons and the full loading overlay per animation frame. Reverse displacement compares only the same DOM node in adjacent samples. An initial eight-run Chromium comparison saw no sampled reversals, visible skeletons or overlays in either mode. This does not exclude a flash inside a row, dropped frames, compositor-only changes or Android-specific behavior. The control is not a proposed unbounded production renderer.
+
 ## Single-engine Beta panel (M1)
 
 ```bash

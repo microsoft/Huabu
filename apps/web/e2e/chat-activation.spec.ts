@@ -403,6 +403,152 @@ for (const gesture of ['scrollbar', 'wheel'] as const) {
   });
 }
 
+test.describe('ChatView turn boundary', () => {
+  test.use({ hasTouch: true, viewport: { width: 820, height: 900 } });
+
+  for (const steps of [18, 6]) {
+    for (const mode of ['virtual', 'materialized'] as const) {
+      test(`crosses a cached user input by touch (${mode}, ${steps} steps)`, async ({
+        page,
+      }, info) => {
+        await page.goto('/playground/chat-performance?mode=activation&turns=3');
+        const viewport = scroll(page);
+        await expect(panel(page)).toHaveAttribute('data-cached-messages', '9');
+        await expect(
+          viewport.locator('[data-chat-message-id="a-turn-3-answer"] h3'),
+        ).toBeVisible();
+        await page
+          .getByRole('button', { name: 'Append output', exact: true })
+          .dblclick();
+        if (mode === 'materialized') {
+          await viewport.evaluate((el) =>
+            el.dispatchEvent(new Event('chat-find-open')),
+          );
+          await expect(viewport.locator('[data-chat-message-id]')).toHaveCount(
+            9,
+          );
+        }
+        await settle(page);
+        await viewport.evaluate((el) => {
+          const tail = el.querySelector(
+            '[data-chat-message-id="a-turn-3-answer"]',
+          );
+          if (!tail || tail.clientHeight < el.clientHeight * 2)
+            throw new Error('Expected a tall answer');
+          el.dispatchEvent(
+            new WheelEvent('wheel', { bubbles: true, deltaY: -1 }),
+          );
+          el.scrollTop +=
+            tail.getBoundingClientRect().top -
+            el.getBoundingClientRect().top +
+            550;
+        });
+        await settle(page);
+        const rect = await viewport.boundingBox();
+        if (!rect) throw new Error('No chat viewport');
+        const sampling = viewport.evaluate(async (el) => {
+          const samples = [];
+          const start = performance.now();
+          const identities = new Map<Element, number>();
+          while (
+            !el.hasAttribute('data-sampling-done') &&
+            performance.now() - start < 12000
+          ) {
+            await new Promise(requestAnimationFrame);
+            const view = el.getBoundingClientRect();
+            const visible = [];
+            for (const row of el.querySelectorAll<HTMLElement>(
+              '[data-chat-message-id]',
+            )) {
+              const bounds = row.getBoundingClientRect();
+              if (bounds.bottom <= view.top || bounds.top >= view.bottom)
+                continue;
+              if (!identities.has(row)) identities.set(row, identities.size);
+              visible.push({
+                id: row.dataset.chatMessageId,
+                node: identities.get(row),
+                top: bounds.top - view.top,
+                placeholder: row.hasAttribute('data-chat-seek-placeholder'),
+              });
+            }
+            samples.push({
+              ms: performance.now() - start,
+              visible,
+              overlay: !!el.querySelector('[data-chat-scroll-loading]'),
+            });
+          }
+          return samples;
+        });
+        const client = await page.context().newCDPSession(page);
+        const x = rect.x + rect.width / 2;
+        for (let swipe = 0; swipe < 4; swipe++) {
+          for (let step = 0; step <= steps; step++) {
+            await client.send('Input.dispatchTouchEvent', {
+              type: step === 0 ? 'touchStart' : 'touchMove',
+              touchPoints: [
+                { x, y: rect.y + rect.height * (0.15 + (0.65 * step) / steps) },
+              ],
+            });
+            await page.waitForTimeout(12);
+          }
+          await page.waitForTimeout(85);
+          await client.send('Input.dispatchTouchEvent', {
+            type: 'touchEnd',
+            touchPoints: [],
+          });
+        }
+        await client.detach();
+        await settle(page);
+        await viewport.evaluate((el) =>
+          el.setAttribute('data-sampling-done', ''),
+        );
+        const samples = await sampling;
+        await info.attach('boundary-samples', {
+          body: JSON.stringify(samples),
+          contentType: 'application/json',
+        });
+        const user = samples.flatMap((s) =>
+          s.visible.filter((r) => r.id === 'a-turn-3-user'),
+        );
+        const metrics = {
+          samples: samples.length,
+          reversePx: Math.max(
+            0,
+            ...samples.flatMap((sample, index) =>
+              sample.visible.map((row) => {
+                const previous = samples[index - 1]?.visible.find(
+                  (item) => item.node === row.node,
+                );
+                return previous ? previous.top - row.top : 0;
+              }),
+            ),
+          ),
+          placeholderFrames: samples.filter((s) =>
+            s.visible.some((r) => r.placeholder),
+          ).length,
+          userPlaceholderFrames: user.filter((r) => r.placeholder).length,
+          userNodes: new Set(user.map((r) => r.node)).size,
+          overlayFrames: samples.filter((s) => s.overlay).length,
+        };
+        console.log(mode, steps, metrics);
+        expect(samples[0].visible.map((r) => r.id)).toEqual([
+          'a-turn-3-answer',
+        ]);
+        expect(user.length).toBeGreaterThan(0);
+        expect(
+          samples.some((s) =>
+            s.visible.some((r) => r.id === 'a-turn-2-answer' && !r.placeholder),
+          ),
+        ).toBe(true);
+        if (mode === 'materialized') {
+          expect(metrics.placeholderFrames).toBe(0);
+          expect(metrics.userNodes).toBe(1);
+        }
+      });
+    }
+  }
+});
+
 test('ordinary fast wheel scrolling uses row placeholders without a full loading surface', async ({
   page,
 }) => {
