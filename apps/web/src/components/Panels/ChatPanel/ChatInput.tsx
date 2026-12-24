@@ -528,7 +528,10 @@ export const ChatInput = ({
           ) : null}
           <ChatContextSources
             key={threadId}
-            onRetry={attachFile}
+            onRetry={(file, attachment) => {
+              focusComposer();
+              void attachFile(file, attachment);
+            }}
             adjacentNodeSourceId={adjacentNodeSourceId}
             adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}

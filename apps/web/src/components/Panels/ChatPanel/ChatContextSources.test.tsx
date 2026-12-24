@@ -279,9 +279,14 @@ describe('ChatContextSources', () => {
         ?.click(),
     );
     expect(document.querySelector('[role=dialog]')).toBeNull();
+    await new Promise(requestAnimationFrame);
     await act(async () => {
-      button('Retry').click();
+      const retry = button('Retry');
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      retry.click();
     });
+    expect(document.activeElement).toBe(container.querySelector('textarea'));
     expect(upload).toHaveBeenLastCalledWith(
       file,
       session.ownerCanvasId,
