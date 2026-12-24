@@ -28,6 +28,7 @@ export interface PreviewScrollPosition {
   messageAnchor?: {
     messageId: string;
     offsetTop: number;
+    source?: { block: string; offsetTop: number };
   };
 }
 
@@ -197,20 +198,52 @@ export function captureMessageListScrollAnchor(
     container.querySelectorAll<HTMLElement>('[data-chat-message-id]'),
   ).find((element) => element.getBoundingClientRect().bottom > containerTop);
   const messageId = anchor?.dataset.chatMessageId;
-  return anchor && messageId
-    ? {
-        messageId,
-        offsetTop: anchor.getBoundingClientRect().top - containerTop,
-      }
-    : undefined;
+  if (!anchor || !messageId) return;
+  const offsetTop = anchor.getBoundingClientRect().top - containerTop;
+  if (offsetTop < 0) {
+    for (const element of anchor.querySelectorAll<HTMLElement>(
+      '[data-cv-block]',
+    )) {
+      const rect = element.getBoundingClientRect();
+      if (rect.top > containerTop) break;
+      const block = element.dataset.cvBlock;
+      if (block && rect.bottom > containerTop)
+        return {
+          messageId,
+          offsetTop,
+          source: { block, offsetTop: rect.top - containerTop },
+        };
+    }
+  }
+  return { messageId, offsetTop };
+}
+
+export function messageAnchorDelta(
+  row: HTMLElement,
+  containerTop: number,
+  saved: NonNullable<PreviewScrollPosition['messageAnchor']>,
+) {
+  if (saved.source) {
+    for (const element of row.querySelectorAll<HTMLElement>(
+      '[data-cv-block]',
+    )) {
+      if (element.dataset.cvBlock === saved.source.block)
+        return (
+          element.getBoundingClientRect().top -
+          containerTop -
+          saved.source.offsetTop
+        );
+    }
+  }
+  return row.getBoundingClientRect().top - containerTop - saved.offsetTop;
 }
 
 export function rememberMessageListScrollAnchor(
   container: HTMLElement,
   viewKey: string | undefined,
+  nextAnchor = captureMessageListScrollAnchor(container),
 ): void {
   if (!viewKey) return;
-  const nextAnchor = captureMessageListScrollAnchor(container);
   const existing = scrollPositionByViewKey.get(viewKey);
   if (!nextAnchor && existing?.messageAnchor) return;
   scrollPositionByViewKey.set(viewKey, {
@@ -239,10 +272,11 @@ export function restorePreviewScrollPosition(
       return false;
     }
     const containerTop = container.getBoundingClientRect().top;
-    container.scrollTop +=
-      anchor.getBoundingClientRect().top -
-      containerTop -
-      position.messageAnchor.offsetTop;
+    container.scrollTop += messageAnchorDelta(
+      anchor,
+      containerTop,
+      position.messageAnchor,
+    );
     return true;
   }
   container.scrollTop = position.scrollTop;

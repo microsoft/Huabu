@@ -25,6 +25,7 @@ import {
 } from '@/store/chatHistoryCache';
 import {
   captureMessageListScrollAnchor,
+  messageAnchorDelta,
   readMessageListScrollBookmark,
   rememberMessageListScrollAnchor,
 } from '@/store/previewWorkspace/scrollMemory';
@@ -343,7 +344,7 @@ function VirtualMessageList({
     const next = captureMessageListScrollAnchor(scroller);
     if (!next) return;
     anchor.current = next;
-    rememberMessageListScrollAnchor(scroller, viewKey);
+    rememberMessageListScrollAnchor(scroller, viewKey, next);
   }, [scroller, viewKey]);
 
   const correctAnchor = useCallback(() => {
@@ -377,10 +378,11 @@ function VirtualMessageList({
         row.getBoundingClientRect().height <= -saved.offsetTop
       )
         return;
-      const delta =
-        row.getBoundingClientRect().top -
-        scroller.getBoundingClientRect().top -
-        saved.offsetTop;
+      const delta = messageAnchorDelta(
+        row,
+        scroller.getBoundingClientRect().top,
+        saved,
+      );
       if (Math.abs(delta) > 0.5) {
         anchorCorrectionUntil.current = performance.now() + 200;
         scroller.scrollTop += delta;
@@ -501,7 +503,7 @@ function VirtualMessageList({
   );
 
   const jump = useCallback(
-    (id?: string, offset = 0) => {
+    (id?: string, bookmark?: typeof anchor.current) => {
       const index = id ? ids.indexOf(id) : ids.length - 1;
       if (index < 0) return;
       if (id) following.current = false;
@@ -511,7 +513,9 @@ function VirtualMessageList({
       targetIndex.current = index;
       bottomRequest.current = !id;
       positionDeadline.current = performance.now() + 500;
-      anchor.current = id ? { messageId: id, offsetTop: offset } : undefined;
+      anchor.current = id
+        ? (bookmark ?? { messageId: id, offsetTop: 0 })
+        : undefined;
       list.current?.scrollToIndex({
         index,
         align: id ? 'start' : 'end',
@@ -618,7 +622,7 @@ function VirtualMessageList({
       if (saved && !ids.includes(saved.messageId)) {
         jump();
       } else {
-        jump(saved?.messageId, saved?.offsetTop);
+        jump(saved?.messageId, saved);
       }
     }
     return () => {
@@ -727,8 +731,9 @@ function VirtualMessageList({
         positioning.current
       )
         return;
-      positioning.current = true;
-      settlePosition();
+      // Passive reflow must not reserve the next two frames: a wheel input
+      // can move the reader before a deferred correction runs.
+      correctAnchor();
     });
     const rows = scroller.querySelectorAll<HTMLElement>(
       '[data-chat-message-id]',
@@ -751,6 +756,7 @@ function VirtualMessageList({
     ids,
     range,
     isActive,
+    correctAnchor,
     settlePosition,
     byId,
     updateVisibleLoading,

@@ -884,7 +884,7 @@ test('history failure waits for retry and prepend preserves the reading anchor',
   await settle(page);
   await go(page, 0);
   await expect(page.getByRole('alert')).toContainText(
-    'History temporarily unavailable',
+    'Failed to load earlier turns',
   );
   const saved = await anchor(page);
   const count = requests.length;

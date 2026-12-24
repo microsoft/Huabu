@@ -8,6 +8,8 @@ Build `beta/chatview` with `pnpm build:web` from the repository root. Deploy the
 
 The isolated frontend labs below were developed from `742bdf890cabcd353888cf34069237b81dbf1268`. To reproduce the historical M2 comparison with the original `MessageList` renderer use revision `782216426`; the reference entry on later revisions follows the application renderer.
 
+Within a tall message the viewport bookmarks the ChatView block intersecting its top edge by segment index and source offset, falling back to the message offset when unavailable. Passive row resizes reconcile immediately rather than scheduling a later scroll write against a stale bookmark. The paged viewport remains the only scroll writer; the standalone lab controller is not mounted alongside it.
+
 ## Single-engine Beta panel (M1)
 
 ```bash
@@ -98,7 +100,7 @@ The historical #705 artifact was captured at `4e347d26f0263112eab348a21ce1ddce8c
 
 Million-character first readability under 300ms, 1,000-block scrolling near 60 FPS, no reverse motion above 1px and sub-50ms streaming response are challenge values, not achieved guarantees or authorization for later phases. In particular, `content-visibility` is not DOM virtualization: all history DOM and original source remain mounted/stored. Stable React subtrees alone do not establish history-independent browser layout cost. The reports preserve misses rather than treating test-runner success as satisfaction of every challenge.
 
-This document covers the Phase 1–2 lab and synthetic panel milestones. Preserve completed milestones on the dedicated remote `beta/chatview` branch. Alpha and Beta are separate deployment targets; the lab adds no runtime engine switch or server contract. Production adoption, full declarative profiles, rich-renderer parity, new dependencies, PRs and mainline delivery remain excluded.
+The ordinary Beta integration follows the Phase 1–2 labs and synthetic panel milestones. Preserve completed milestones on the dedicated remote `beta/chatview` branch. Alpha and Beta are separate deployment targets. Full declarative profiles, rich-renderer parity, new dependencies, PRs and mainline delivery remain excluded.
 
 ## Observed local run: 2026-12-24
 

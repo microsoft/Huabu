@@ -288,6 +288,26 @@ describe('automatic viewport fill', () => {
 });
 
 describe('manual virtual chat', () => {
+  it('restores the visible block after earlier content in the same message grows', async () => {
+    const { captureMessageListScrollAnchor, messageAnchorDelta } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewport = document.createElement('div');
+    const row = document.createElement('div');
+    row.dataset.chatMessageId = 'answer';
+    row.getBoundingClientRect = () => new DOMRect(0, -350, 300, 900);
+    const code = document.createElement('section');
+    code.dataset.cvBlock = '0:128';
+    code.getBoundingClientRect = () => new DOMRect(0, -80, 300, 520);
+    row.append(code);
+    viewport.append(row);
+    const saved = captureMessageListScrollAnchor(viewport);
+    if (!saved) throw new Error('No reading bookmark');
+    code.getBoundingClientRect = () => new DOMRect(0, -20, 300, 520);
+    expect(messageAnchorDelta(row, 0, saved)).toBe(60);
+    code.remove();
+    expect(messageAnchorDelta(row, 0, saved)).toBe(0);
+  });
+
   it('reports the latest end only after hydration and placement, and clears it when hidden', () => {
     const onLatestVisibleChange = vi.fn();
     render({ onLatestVisibleChange, isHistoryReady: false });
