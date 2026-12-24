@@ -28,13 +28,13 @@ test('Studio attachments retain shared references and refresh settled geometry w
           id: 'a',
           type: 'question',
           position: { x: 0, y: 0 },
-          data: { label: 'Agent A', lastActivityAt: 200 },
+          data: { label: 'Agent A', threadId: 'ta', lastActivityAt: 200 },
         },
         {
           id: 'b',
           type: 'question',
           position: { x: 3000, y: 0 },
-          data: { label: 'Agent B', lastActivityAt: 100 },
+          data: { label: 'Agent B', threadId: 'tb', lastActivityAt: 100 },
         },
         {
           id: 'n1',
@@ -115,6 +115,54 @@ test('Studio attachments retain shared references and refresh settled geometry w
     'aria-expanded',
   );
   await expect(page.getByTestId('topic-node-b')).toBeFocused();
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(path)) as typeof CanvasModule;
+    canvas.setState({
+      edges: [],
+      nodes: canvas.getState().nodes.map((node) =>
+        node.id === 'nearby' || node.id === 'n1'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                agentSources: [
+                  {
+                    threadId: node.id === 'nearby' ? 'tb' : 'ta',
+                    kind: node.id === 'nearby' ? 'update' : 'create',
+                    at: 1,
+                  },
+                ],
+              },
+            }
+          : node,
+      ),
+    });
+  });
+  await expect(page.getByTestId('topic-node-b')).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await page.getByTestId('topic-node-b').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('topic-node-nearby')).toBeFocused();
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(path)) as typeof CanvasModule;
+    canvas.setState({
+      nodes: canvas
+        .getState()
+        .nodes.map((node) =>
+          node.id === 'nearby'
+            ? { ...node, data: { ...node.data, agentSources: [] } }
+            : node,
+        ),
+    });
+  });
+  await expect(page.getByTestId('topic-node-b')).not.toHaveAttribute(
+    'aria-expanded',
+  );
+  await expect(page.getByTestId('topic-node-nearby')).toHaveCount(1);
   await expect(page).toHaveURL(new RegExp(`/studio/${canvasId}$`));
 });
 

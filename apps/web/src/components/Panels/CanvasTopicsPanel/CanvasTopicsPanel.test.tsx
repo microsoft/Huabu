@@ -22,6 +22,7 @@ import { registerAppNavigate } from '@/utils/appNavigation';
 import { readChatNodesDragData } from '@/utils/io/chatNodeDrop';
 
 import { useSidebarSelectionStore } from '../sidebarMultiSelection';
+import { StudioTopicProximity } from './studioTopicGeometry';
 
 import { CanvasTopicsPanel } from './index';
 
@@ -153,6 +154,119 @@ describe('CanvasTopicsPanel', () => {
     container?.remove();
     root = null;
     container = null;
+  });
+
+  it('refreshes participation attachments across Topics without distance work or stale source references', async () => {
+    const distance = vi.spyOn(StudioTopicProximity.prototype, 'updateSteps');
+    const sources = [
+      { threadId: 'ta', kind: 'create', at: 1 },
+      { threadId: 'tb', kind: 'update', at: 2 },
+    ];
+    const nodes: Node[] = [
+      {
+        id: 'a',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: { label: 'A', threadId: 'ta' },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 3000, y: 0 },
+        data: { label: 'B', threadId: 'tb' },
+      },
+      {
+        id: 'n',
+        type: 'note',
+        position: { x: 6000, y: 0 },
+        data: { label: 'Note' },
+      },
+    ];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges: [] });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const referenceCount = () =>
+      container?.querySelectorAll('[data-testid="topic-node-n"]').length;
+    const agent = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+    const updateSources = (agentSources: typeof sources) => {
+      act(() =>
+        useCanvasStore.setState({
+          nodes: useCanvasStore
+            .getState()
+            .nodes.map((node) =>
+              node.id === 'n'
+                ? { ...node, data: { ...node.data, agentSources } }
+                : node,
+            ),
+        }),
+      );
+    };
+    const initialWork = distance.mock.calls.length;
+    expect(initialWork).toBe(1);
+    updateSources(sources);
+    expect(referenceCount()).toBe(2);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      container?.querySelector('[data-testid="topic-section-unclustered"]'),
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-testid^="topic-section-topic:"]'),
+    ).toBeNull();
+    updateSources(
+      [...sources]
+        .reverse()
+        .map((source) => ({ ...source, at: 10, turn: 'new-turn' })),
+    );
+    expect(referenceCount()).toBe(2);
+    act(() =>
+      useCanvasStore.setState({
+        nodes: useCanvasStore
+          .getState()
+          .nodes.map((node) =>
+            node.id === 'b'
+              ? { ...node, data: { ...node.data, threadId: 'replacement' } }
+              : node,
+          ),
+      }),
+    );
+    expect(referenceCount()).toBe(1);
+    expect(agent('b')?.getAttribute('aria-expanded')).toBeNull();
+    updateSources(
+      sources.map((source) =>
+        source.threadId === 'tb'
+          ? { ...source, threadId: 'replacement' }
+          : source,
+      ),
+    );
+    expect(referenceCount()).toBe(2);
+    act(() =>
+      useCanvasStore.setState({
+        edges: [{ id: 'explicit', source: 'n', target: 'a' }],
+      }),
+    );
+    updateSources([{ threadId: 'replacement', kind: 'update', at: 3 }]);
+    expect(referenceCount()).toBe(2);
+    act(() => useCanvasStore.setState({ edges: [] }));
+    expect(referenceCount()).toBe(1);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBeNull();
+    updateSources([]);
+    expect(referenceCount()).toBe(1);
+    expect(agent('b')?.getAttribute('aria-expanded')).toBeNull();
+    expect(
+      container?.querySelector('[data-testid="topic-section-unclustered"]'),
+    ).not.toBeNull();
+    expect(distance.mock.calls.length).toBe(initialWork);
+    expect(useCanvasStore.getState().edges).toEqual([]);
+    expect(
+      useCanvasStore
+        .getState()
+        .nodes.some((node) => node.selected || node.parentId),
+    ).toBe(false);
+    distance.mockRestore();
   });
 
   it('expands shared direct attachments in spatial order and refreshes without reopening the Space', async () => {

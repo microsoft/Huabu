@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { readAgentSources } from '../../canvas-engine/agentSources.js';
 import {
   classifySpaceInstructionFrame,
   getQuestionNodeStatus,
@@ -44,6 +45,35 @@ export interface TopicClusterableEdge {
 export type TopicNavigationRelation =
   | { kind: 'affinity'; source: string; target: string }
   | { kind: 'attachment'; source: string; target: string };
+
+/** Recent Agent participation supplies references, not Topic affinities or ownership. */
+export function getAgentSourceAttachmentRelations(
+  nodes: readonly TopicClusterableNode[],
+): TopicNavigationRelation[] {
+  const agentByThread = new Map<string, string>();
+  for (const node of nodes) {
+    if (
+      node.type === 'question' &&
+      typeof node.data.threadId === 'string' &&
+      node.data.threadId.length > 0
+    ) {
+      agentByThread.set(node.data.threadId, node.id);
+    }
+  }
+  const relations: TopicNavigationRelation[] = [];
+  for (const node of nodes) {
+    if (node.type === 'question' || node.type === 'frame') continue;
+    const agents = new Set<string>();
+    for (const source of readAgentSources(node.data)) {
+      const agentId = agentByThread.get(source.threadId);
+      if (agentId) agents.add(agentId);
+    }
+    for (const source of agents) {
+      relations.push({ kind: 'attachment', source, target: node.id });
+    }
+  }
+  return relations;
+}
 
 export interface TopicCluster {
   /** Stable cluster identifier derived from the anchor node (`topic:<anchorNodeId>`). */

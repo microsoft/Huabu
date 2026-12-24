@@ -3,9 +3,105 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { computeTopicClusters } from '../topicClustering.js';
+import {
+  computeTopicClusters,
+  getAgentSourceAttachmentRelations,
+} from '../topicClustering.js';
 
 describe('computeTopicClusters', () => {
+  it('projects recent creators and editors as shared references without changing Topic membership', () => {
+    const nodes = [
+      { id: 'a', type: 'question', data: { threadId: 'ta' } },
+      { id: 'b', type: 'question', data: { threadId: 'tb' } },
+      {
+        id: 'n',
+        type: 'note',
+        data: {
+          agentSources: [
+            { threadId: 'ta', kind: 'create', at: 1 },
+            { threadId: 'tb', kind: 'update', at: 2 },
+            { threadId: 'missing', kind: 'create', at: 3 },
+            { threadId: 'ta', kind: 'update', at: 4 },
+          ],
+        },
+      },
+    ];
+    const virtualRelations = getAgentSourceAttachmentRelations(nodes);
+    expect(virtualRelations).toEqual([
+      { kind: 'attachment', source: 'a', target: 'n' },
+      { kind: 'attachment', source: 'b', target: 'n' },
+    ]);
+    const { attachmentsByAgent, ...topics } = computeTopicClusters(nodes, [], {
+      virtualRelations,
+    });
+    const { attachmentsByAgent: original, ...originalTopics } =
+      computeTopicClusters(nodes, []);
+    expect(original.size).toBe(0);
+    expect(topics).toEqual(originalTopics);
+    expect(attachmentsByAgent.get('a')).toEqual(['n']);
+    expect(attachmentsByAgent.get('b')).toEqual(['n']);
+    const remaining = virtualRelations.filter(
+      (relation) => relation.source === 'b',
+    );
+    expect(
+      computeTopicClusters(nodes, [{ source: 'n', target: 'a' }], {
+        virtualRelations: remaining,
+      }).attachmentsByAgent.get('a'),
+    ).toEqual(['n']);
+    expect(
+      computeTopicClusters(nodes, [], {
+        virtualRelations: remaining,
+      }).attachmentsByAgent.has('a'),
+    ).toBe(false);
+  });
+
+  it('normalizes participation references through PDF and instruction rules without nesting Agents or Frames', () => {
+    const sources = [{ threadId: 'ta', kind: 'update', at: 1 }];
+    const nodes = [
+      { id: 'a', type: 'question', data: { threadId: 'ta' } },
+      {
+        id: 'b',
+        type: 'question',
+        data: { threadId: 'tb', agentSources: sources },
+      },
+      { id: 'pdf', type: 'pdf', data: { noteNodeId: 'owned' } },
+      { id: 'owned', type: 'note', data: { agentSources: sources } },
+      {
+        id: 'p',
+        type: 'frame',
+        data: {
+          label: 'prompt: boundary',
+          labelSource: 'user',
+          agentSources: sources,
+        },
+      },
+      {
+        id: 'scoped',
+        type: 'note',
+        parentId: 'p',
+        data: { agentSources: sources },
+      },
+      { id: 'sketch', type: 'sketch', data: { agentSources: sources } },
+    ];
+    const virtualRelations = getAgentSourceAttachmentRelations(nodes);
+    expect(
+      virtualRelations.some(
+        (relation) => relation.target === 'b' || relation.target === 'p',
+      ),
+    ).toBe(false);
+    expect(
+      computeTopicClusters(nodes, [], {
+        virtualRelations,
+      }).attachmentsByAgent.get('a'),
+    ).toEqual(['pdf']);
+    expect(
+      computeTopicClusters(nodes, [], {
+        virtualRelations,
+        includeSketches: true,
+      }).attachmentsByAgent.get('a'),
+    ).toEqual(['pdf', 'sketch']);
+  });
+
   it('keeps affinities symmetric and directed attachment references independent of membership', () => {
     const nodes = [
       { id: 'a', type: 'question', data: { label: 'A' } },

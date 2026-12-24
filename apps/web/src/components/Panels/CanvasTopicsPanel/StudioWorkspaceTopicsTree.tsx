@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 
 import {
   computeTopicClusters,
+  getAgentSourceAttachmentRelations,
   getNodeLastActivityAt,
   getTopicAgentAttentionStatus,
   TOPIC_ATTENTION_PRIORITY,
@@ -25,6 +26,7 @@ import {
   type TopicNavigationRelation,
   type TopicWorkingItem,
 } from '@huabu/shared';
+import { readAgentSources } from '@huabu/shared/canvas-engine';
 
 import { hasNodePreview } from '@/components/Nodes/previewableNodeTypes';
 import { renameSpaceTitle } from '@/components/Nodes/spacePreview/spaceRename';
@@ -802,6 +804,16 @@ export function StudioWorkspaceTopicsTree({
               node.data.label,
               node.data.labelSource,
               node.data.noteNodeId,
+              node.type === 'question' ? node.data.threadId : null,
+              node.type !== 'question' && node.type !== 'frame'
+                ? Array.from(
+                    new Set(
+                      readAgentSources(node.data).map(
+                        (source) => source.threadId,
+                      ),
+                    ),
+                  ).sort()
+                : null,
               node.type === 'question'
                 ? getTopicAgentAttentionStatus(node.data)
                 : null,
@@ -818,7 +830,10 @@ export function StudioWorkspaceTopicsTree({
               cached.optionsKey === optionsKey
             ? cached.result
             : computeTopicClusters(nodes, edges, {
-                virtualRelations: affinities,
+                virtualRelations: [
+                  ...(affinities ?? []),
+                  ...getAgentSourceAttachmentRelations(nodes),
+                ],
                 sortStatusOverrides,
                 sortActivityOverrides:
                   Object.keys(sortActivityOverrides).length > 0
@@ -1798,7 +1813,12 @@ export function StudioWorkspaceTopicsTree({
       attentionStatus: TopicAttentionStatus = 'idle',
       cluster?: TopicCluster,
     ) => {
-      if (nodeIds.length === 0) return null;
+      if (
+        !nodeIds.some(
+          (id) => entry.nodeById.has(id) && !entry.attachments.attached.has(id),
+        )
+      )
+        return null;
       const defaultCollapsed = Boolean(cluster?.isInstruction);
       const sectionCollapsed = isSubSectionCollapsed(
         entry.canvasId,
