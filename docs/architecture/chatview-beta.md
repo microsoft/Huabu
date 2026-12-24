@@ -1,0 +1,109 @@
+# ChatView Beta Lab
+
+This is an isolated Phase 1–2 experiment on `beta/chatview`, based on `742bdf890cabcd353888cf34069237b81dbf1268`. It is not the fix for #705, a product replacement, a public package or a mainline delivery. It adds no dependencies, backend requests, event subscribers, product routes or permission actions. The recorded PR base `alpha` is metadata only; this experiment must not be pushed or submitted there.
+
+## Run and inspect
+
+From the Beta worktree root, with the repository's locked dependencies installed:
+
+```bash
+pnpm --filter @huabu/web exec vite --config vite.chatview.config.ts
+```
+
+Open `http://127.0.0.1:5397/chatview.html`. The separate Vite entry binds only to loopback and fails rather than reusing or silently changing an occupied port. It does not initialize Huabu, load a real conversation or require a backend. Do not expose this synthetic lab as an authenticated product surface.
+
+Streaming starts at 25 updates/second. Pause or complete the reply, load a completed single-response or multi-message fixture, prepend older synthetic content, switch rendering strategy, grow a synthetic resource above the transcript, toggle wrapping, change font size or explicitly follow the latest output. Manual wheel, pointer and scroll-key input cancels following. The section-count field accepts 1–2,000 sections; fixture reloads reset live content and layout overrides.
+
+The Inspector polls every 300ms and shows mounted block/line counts, visible block identities and predicted/actual dimensions, source-update cost, render-to-layout-effect totals, commit durations, size-change records and requested/effective scroll compensation. Layout records and scroll writes retain the latest 120 entries; commit durations retain 240. Render-to-layout-effect totals overlap across components and are not exclusive CPU time. Inspector sampling and measurement instrumentation add overhead.
+
+## Document and rendering boundary
+
+```text
+Synthetic AssistantPart projection + stable host envelope
+  -> ChatDocument: ordered parts, per-part subscriptions, block identity/source
+  -> memoized source/tint/contained blocks
+  -> normal document flow + ReadingController
+  -> Inspector and ordered browser labs
+```
+
+The only input is the existing shared `AssistantPart` union wrapped in a host-owned ID, message ID, monotonically increasing per-part sequence and completion flag. The Core consumes cumulative projected parts, not raw events or append deltas. A newer sequence replaces that projected part; old/replayed sequences are ignored. Duplicate identities in a batch, invalid sequences and moving an existing identity between messages throw before publication. Adding/prepending parts changes the order snapshot; an existing part update only notifies that part's subscribers.
+
+The Core reparses the addressed text/thinking part, retaining exact original source and source offsets. Unchanged blocks retain object identity; block IDs combine the part identity and source start. Parsing cost is proportional to the active part, not the complete history. Order insertion still copies the ID array. This is intentionally a small fence/paragraph splitter: tables, references, lists, headings and inline Markdown remain readable source, not a CommonMark rendering promise. Arbitrary chunk boundaries converge to the same final source/block projection as a whole snapshot, including unfinished fences. Tool variants remain distinguishable inert summaries; permissions never become executable controls. Thinking uses a disclosure.
+
+The three strategies are `source` (accessible DOM source text), `tint` (the same DOM line geometry with synthetic keyword/string coloring), and `contained` (tint plus browser `content-visibility: auto`). Tint is not CodeMirror or a complete syntax highlighter. No Milkdown, assistant-ui, event normalizer or configuration framework was introduced. The existing Common `Button` and `TextInput`, shared `AssistantPart`, semantic design tokens, React, Vite, Vitest and Playwright are reused. The minimal Core/controller are new because the experiment must not inherit the product list's virtualizer/scroll compensation or production state.
+
+## Verified layout and scroll ownership
+
+For an unwrapped block with fixed 22px line height and 12px vertical padding, the predicted border-box height is `max(1, lines) * 22 + 24`. The browser `contain-intrinsic-size` fallback uses the corresponding **content-box** height, excluding padding. Both values are checked against real browser geometry. Color-only enhancement does not change font family, line height or padding. The unwrapped prediction is invalid when soft wrapping changes line count; the Inspector deliberately exposes that error rather than relabeling it as a valid estimate.
+
+`ReadingController` is the only programmatic viewport writer. Browser anchoring is disabled, and no virtualizer or renderer writes outer scroll position. Reading, explicit following and one-shot navigation are distinct states. A synchronous document/layout transaction captures a visible source-line element, commits, then corrects only the remaining layout displacement after subtracting actual viewport travel. A `ResizeObserver` handles asynchronous height changes above the anchor block by height deltas, not by restoring an old scroll position. Mutation records restrict routine observer/cache updates to changed/inserted/removed blocks; width/font/strategy reflows explicitly remeasure.
+
+This is not a full source-position restoration engine: arbitrary replacement/collapse, changes within a wrapped source line, hidden-tab restoration, focus/selection residency, native touch momentum, giant-code line windowing, deferred rich resources and product navigation are not qualified. The synthetic resource has an independently observed block above history; this does not prove arbitrary late-image behavior inside the currently anchored block.
+
+## Ordered validation
+
+```bash
+pnpm --filter @huabu/web exec vitest run src/pages/playground/chatview/core.test.ts
+pnpm --filter @huabu/web typecheck
+pnpm --filter @huabu/web exec vite build --config vite.chatview.config.ts
+pnpm --filter @huabu/web exec playwright test --config playwright.chatview.config.ts
+```
+
+The browser suite uses the isolated production build and a new loopback-only preview server, without reusing a product server. It runs **Scroll Lab, Layout Lab, then Streaming Lab**. Its JSON report is written under `apps/web/test-results/` and attached to the Playwright result, including failures. Each scroll case also retains the complete received PNG screencast frames in `paint-N.json.gz`; the reverse-control pair and million-character screenshot are saved as PNG files.
+
+Scroll Lab compares matched-height completed plain/code histories, a single 30-fence answer, color enhancement, containment and concurrent synthetic streaming. Each normal trial sends 40 trusted upward wheel events of 48px from an unclamped midpoint. PNG screencast frames are decoded in a separate page; unique 12px painted text strips are matched across adjacent captured frames, requiring at least three anchors and 80% displacement agreement. Upward scrolling should move those painted anchors down. Unmatched pairs are inconclusive, never evidence of stability. Compensated `scrollTop` travel and painted travel are both retained; a frozen-scroll control must fail, and an injected 120px reverse-scroll control must be detected. Follow interruption is checked separately.
+
+The reported interval runs from a browser wheel-event timestamp to the first **captured** compositor frame with matched displacement, on the same epoch. It is not a measurement of the first actual displayed response: missing one response frame adds approximately 16.7ms at the observed cadence, enough to cross the two-cycle threshold. Coalesced frames can also make input attribution non-unique. The original JSON field names `latencyP95Ms` and `inputWithinTwoFrames` describe this capture-based metric, not qualified screen latency. Driver-dispatch latency is reported separately; physical input hardware is outside this setup. Individual samples can remain unresolved when multiple wheel updates share a captured frame; matching cumulative travel does not resolve them. The suite also records page long tasks, rAF cadence and inferred missed frames, but rAF is not used as evidence of painted reversal. The 0px result applies only to matched captured frame pairs, not uncaptured frames or the whole physical viewing experience.
+
+Layout Lab compares the Core's prediction, an offscreen same-width clone and final geometry before/after tint, at different font sizes, with wrapping and at a narrower viewport. It also checks history-prepend anchor preservation. Resource-height arrival during input is covered earlier in Scroll Lab.
+
+Streaming Lab increases history from 30 to 300 to 1,000 sections while adding the same 60 chunks after eight warmups. It records Core notification/update time separately from end-to-end synchronous commit cost, settled-block commits, mounted DOM and source character counts. First-readable screenshots provide a conservative confirmation-time upper bound, not an exact first-contentful-paint timestamp. Fragmented/replayed/interrupted source is compared with a whole projected snapshot; source reconstruction is checked, not OS clipboard integration.
+
+## Interpretation and limits
+
+The historical #705 artifact was captured at `4e347d26f0263112eab348a21ce1ddce8c09a96a`, not this Beta base. Its multi-message code/plain painted reversals and inconclusive single-message code geometry are historical evidence only. This experiment neither reruns the current product baseline nor proves a product regression is fixed.
+
+Million-character first readability under 300ms, 1,000-block scrolling near 60 FPS, no reverse motion above 1px and sub-50ms streaming response are challenge values, not achieved guarantees or authorization for later phases. In particular, `content-visibility` is not DOM virtualization: all history DOM and original source remain mounted/stored. Stable React subtrees alone do not establish history-independent browser layout cost. The reports preserve misses rather than treating test-runner success as satisfaction of every challenge.
+
+This document covers the Phase 1–2 implementation and local validation. Preserve completed milestones on the dedicated remote `beta/chatview` branch. Alpha and Beta are separate deployment targets; the lab adds no runtime engine switch or server contract. Production adoption, full declarative profiles, rich-renderer parity, Phase 3–4, new dependencies, PRs and mainline delivery remain excluded.
+
+## Observed local run: 2026-12-24
+
+These measurements were taken before committing the Beta worktree sources, not on the recorded base commit. The canonical run started at `2026-12-24T10:30:13.818Z` using build assets `chatview-CeboI58H.js` and `chatview-BthZBQGb.css`. The isolated production build ran on headless Chromium `149.0.7827.55`, Linux, an AMD EPYC host exposing two logical CPUs, a `1000x800` viewport and DPR 1. This is a shared environment, not a controlled physical-device benchmark. Measured headless rAF cadence was approximately 16.7ms.
+
+| Experiment                                       | Observation                                                                                                                                    | Boundary                                                                                                                                                                                 |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Eight normal scroll trials                       | 0px reverse movement in 380 matched captured frame pairs; each trial moved 1,920px for 1,920px requested; no unmatched pairs                   | Sampled painted text, not every physical display frame                                                                                                                                   |
+| Frozen-scroll control                            | 0px movement and 40 missing motion inputs; correctly rejected                                                                                  | Zero reversal alone cannot pass                                                                                                                                                          |
+| Reverse-scroll control                           | Injected 120px reverse motion detected in painted frames; correctly rejected                                                                   | Demonstrates the paint matcher can detect failure                                                                                                                                        |
+| Wheel-to-first-captured-matching-motion interval | Resolved normal-trial p95 approximately 41.0–45.6ms; 0–3 unresolved samples per 40 inputs; no page long tasks; zero inferred missed rAF frames | The capture-based two-cadence target of about 33.4ms was **not met**, including the static plain-text control; actual screen-response latency and renderer causality are not established |
+| Unwrapped code geometry                          | All 30 blocks: predicted 464px, offscreen 464px, final 464px; tint preserved size                                                              | Fixed 22px line height, 20 lines, no wrapping                                                                                                                                            |
+| Narrow wrapped geometry                          | 470px-wide blocks measured 904px                                                                                                               | The unwrapped 464px prediction is invalid here, an error of 440px                                                                                                                        |
+| History prepend                                  | Source-line DOM geometry drift 0px                                                                                                             | This separate check is geometry evidence, not a second painted-frame proof                                                                                                               |
+| Fragment/replay/resume                           | 1/2/7/31-character fragments and a checkpoint restored into a fresh Core converged to the whole snapshot                                       | Source/block equality and reconstruction, not complete Markdown or clipboard parity                                                                                                      |
+
+| History sections | Source characters | Synchronous update p95 | Mean Core update | Settled block commits | First-readable screenshot confirmation |
+| ---------------- | ----------------- | ---------------------- | ---------------- | --------------------- | -------------------------------------- |
+| 30               | 32,200            | 0.3ms                  | 0.0100ms         | 0                     | 109ms upper bound                      |
+| 300              | 327,152           | 1.2ms                  | 0.0083ms         | 0                     | 601ms upper bound                      |
+| 1,000            | 1,104,152         | 5.6ms                  | 0.0167ms         | 0                     | 1,409ms upper bound                    |
+
+At 1,000 sections the synchronous hydration/commit alone took approximately 355ms and the subsequent measured document retained 1,002 blocks including the synthetic resource/live tail and 20,068 DOM lines. The million-character sub-300ms challenge is not established by this prototype, and bounded mounted rendering is not implemented. Constant-ish Core work and zero settled React commits did **not** make end-to-end update cost independent of history. These results justify retaining the experiment, not adopting a renderer or promising Phase 3–4.
+
+### Capture-interpretation clarification
+
+A read-only review of the saved JSON on 2026-12-24 found 8–38 matched intervals above 33.4ms in each normal trial's 40 inputs. Even assigning every unresolved sample 0ms, the nearest-rank p95 (the 38th of 40 ordered values) remains above 33.4ms in all eight trials, ranging from approximately 38.1ms to 45.5ms. Missing samples can change the percentile value but cannot reverse that **capture-metric** verdict. Missing the actual first response frame can change the interpretation of real screen responsiveness, however, so neither the interval nor the 0px result should be generalized beyond the captured evidence or attributed to a renderer. This clarification required no experiment rerun and does not change the original measurement JSON or frame archive.
+
+## Code entry points
+
+| File                                                                            | Responsibility                                                                        |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`apps/web/chatview.html`](../../apps/web/chatview.html)                        | Independent entry, without application startup or product routing                     |
+| [`vite.chatview.config.ts`](../../apps/web/vite.chatview.config.ts)             | Loopback-only isolated dev/build/preview                                              |
+| [`core.ts`](../../apps/web/src/pages/playground/chatview/core.ts)               | Projected document, block/source identity, synthetic fixtures and layout prediction   |
+| [`scroll.ts`](../../apps/web/src/pages/playground/chatview/scroll.ts)           | Single scroll authority, source-line residuals and observed layout deltas             |
+| [`main.tsx`](../../apps/web/src/pages/playground/chatview/main.tsx)             | Streaming Playground, memoized strategies, Inspector and lab controls                 |
+| [`core.test.ts`](../../apps/web/src/pages/playground/chatview/core.test.ts)     | Fragment/replay convergence, stable subscriptions, inert content and input validation |
+| [`chatview.spec.ts`](../../apps/web/e2e/chatview.spec.ts)                       | Ordered browser experiments, controls, measurements and JSON report                   |
+| [`chatview-paint.ts`](../../apps/web/e2e/chatview-paint.ts)                     | Composited PNG text-strip matching                                                    |
+| [`playwright.chatview.config.ts`](../../apps/web/playwright.chatview.config.ts) | Production preview without backend or real conversation access                        |

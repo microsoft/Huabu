@@ -1,0 +1,121 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { describe, expect, it } from 'vitest';
+
+import { blocksFor, ChatDocument, syntheticParts } from './core';
+
+describe('projected ChatView document', () => {
+  it('rejects invalid batches before publishing any partial document', () => {
+    const doc = new ChatDocument();
+    const [part] = syntheticParts('history-plain', 1);
+    expect(() => doc.apply([part, part])).toThrow(
+      'Duplicate projection identity',
+    );
+    expect(doc.getIds()).toEqual([]);
+    expect(doc.get(part.id)).toBeUndefined();
+    expect(() => doc.apply([{ ...part, sequence: NaN }])).toThrow(
+      'safe sequence',
+    );
+    doc.apply([part]);
+    expect(() =>
+      doc.apply([{ ...part, messageId: 'other', sequence: 1 }]),
+    ).toThrow('moved between messages');
+    expect(doc.get(part.id)?.messageId).toBe(part.messageId);
+  });
+
+  it('converges across split fences, tables, interruption and replay without losing source', () => {
+    const text =
+      '# Title\n\n```ts\nconst n = 1;\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n~~~\nx\n~~~\n';
+    const whole = blocksFor('part', { kind: 'text', text });
+    for (const size of [1, 2, 7, 17]) {
+      const doc = new ChatDocument();
+      let sequence = 0;
+      for (let end = size; end < text.length + size; end += size) {
+        const projection = {
+          id: 'part',
+          messageId: 'message',
+          sequence: sequence++,
+          complete: end >= text.length,
+          part: { kind: 'text' as const, text: text.slice(0, end) },
+        };
+        doc.apply([projection]);
+        doc.apply([projection]);
+      }
+      expect(doc.get('part')?.blocks).toEqual(whole);
+      expect(
+        doc
+          .get('part')
+          ?.blocks.map((block) => block.source)
+          .join(''),
+      ).toBe(text);
+      expect(doc.getIds()).toEqual(['part']);
+    }
+  });
+
+  it('keeps settled blocks and unrelated subscribers stable while appending and prepending', () => {
+    const doc = new ChatDocument();
+    doc.apply(syntheticParts('history-code', 3));
+    const original = doc.get('history/1/text');
+    const tail = doc.get('history/2/text');
+    if (!tail) throw new Error('Missing synthetic tail');
+    const first = tail.blocks[0];
+    let unrelated = 0;
+    let changed = 0;
+    doc.subscribe('history/1/text', () => unrelated++);
+    doc.subscribe('history/2/text', () => changed++);
+    doc.apply([
+      {
+        ...tail,
+        sequence: 1,
+        complete: false,
+        part: { kind: 'text', text: first.source + '\nnext' },
+      },
+    ]);
+    doc.apply(syntheticParts('history-plain', 2, 'older'), true);
+    expect(doc.get('history/1/text')).toBe(original);
+    expect(doc.get('history/2/text')?.blocks[0]).toBe(first);
+    expect(unrelated).toBe(0);
+    expect(changed).toBe(1);
+    expect(doc.getIds().slice(0, 2)).toEqual(['older/0/text', 'older/1/text']);
+  });
+
+  it('does not close a fence with the wrong character or a shorter delimiter', () => {
+    const blocks = blocksFor('part', {
+      kind: 'text',
+      text: '````ts\nx\n```\n~~~\n',
+    });
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.closed).toBe(false);
+    expect(blocks[0]?.text).toContain('~~~');
+  });
+
+  it('keeps permission and all tool variants inert and source-addressable', () => {
+    for (const variant of [
+      'generic',
+      'agent_tool',
+      'space_commands',
+      'web_search',
+      'snapshot_nodes',
+      'image_generation',
+    ] as const) {
+      const block = blocksFor('part', {
+        kind: 'tool',
+        variant,
+        toolName: 'read',
+        toolCallId: 'call',
+        title: 'Synthetic',
+      });
+      expect(block[0]?.kind).toBe('inert');
+      expect(block[0]?.source).toContain('"toolCallId":"call"');
+    }
+    expect(
+      blocksFor('p', {
+        kind: 'permission',
+        requestId: 'request',
+        options: [],
+        toolCall: {},
+      })[0]?.text,
+    ).toBe('Inert permission: request');
+  });
+});

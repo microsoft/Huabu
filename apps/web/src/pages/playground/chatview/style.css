@@ -1,0 +1,97 @@
+/*
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT license.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+.cv-lab {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-default);
+  color: var(--fg-default);
+  font:
+    13px/1.5 system-ui,
+    sans-serif;
+}
+.cv-lab header {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--edge-default);
+}
+.cv-lab h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.cv-lab h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cv-lab nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cv-lab input {
+  width: 90px;
+}
+.cv-workbench {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+.cv-viewport {
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+  background: var(--bg-surface);
+  --cv-font-size: 14px;
+}
+.cv-block {
+  padding: 12px 24px;
+  margin: 0;
+  font:
+    var(--cv-font-size)/22px ui-monospace,
+    monospace;
+}
+.cv-code {
+  background: var(--bg-default);
+}
+.cv-line {
+  display: block;
+  min-height: 22px;
+  white-space: pre;
+}
+.cv-wrap .cv-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cv-resource {
+  height: 0;
+  background: var(--info-bg);
+}
+.cv-inspector {
+  padding: 12px;
+  overflow: auto;
+  border-left: 1px solid var(--edge-default);
+}
+.cv-inspector pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+@media (max-width: 760px) {
+  .cv-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cv-inspector {
+    display: none;
+  }
+}
