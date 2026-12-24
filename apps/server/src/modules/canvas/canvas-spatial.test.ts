@@ -18,6 +18,7 @@ import {
   buildCanvasOutline,
   inspectEdges,
   inspectNodes,
+  unsafeLabelPattern,
 } from './canvas-spatial.js';
 import { getCanvasStore, resetStorageCache } from '../storage/index.js';
 import { setWorkspacePath } from '../workspace.js';
@@ -338,4 +339,25 @@ describe('inspect_nodes / outline — dual-field coordinates', () => {
       threadId: 'thread-agent',
     });
   });
+});
+
+describe('labelPattern safety', () => {
+  it.each([
+    '(a+)+$',
+    '(a|a)*b',
+    '(.*)*x',
+    '(a{1,5})+',
+    '((a+))+',
+    '(?:a+)*',
+    '(a)\\1',
+  ])('refuses %s', (pattern) => {
+    expect(unsafeLabelPattern(pattern)).not.toBeNull();
+  });
+
+  it.each(['^Draft', 'plan|notes', '\\d{2,3}', '(a)b', '[a-z]+ \\w*'])(
+    'allows %s',
+    (pattern) => {
+      expect(unsafeLabelPattern(pattern)).toBeNull();
+    },
+  );
 });

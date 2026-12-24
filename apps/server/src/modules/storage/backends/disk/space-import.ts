@@ -144,10 +144,17 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
       });
 
       await mkdir(path.dirname(stagingDirectory), { recursive: true });
-      await rename(
-        stagingDirectory,
-        path.join(getWorkspacePath(), directoryName),
-      );
+      // The name was chosen free a moment ago; check again right before the
+      // move, because `rename` onto an existing empty directory replaces it.
+      const workspaceRoot = path.resolve(getWorkspacePath());
+      const target = path.resolve(workspaceRoot, directoryName);
+      if (!target.startsWith(`${workspaceRoot}${path.sep}`)) {
+        throw new Error(`Refusing to leave the Workspace: ${directoryName}`);
+      }
+      if (existsSync(target)) {
+        throw new Error(`Cannot import over existing path: ${directoryName}`);
+      }
+      await rename(stagingDirectory, target);
       registerCanvasDir(canvasId, directoryName, title);
       refreshCanvasDirIndex();
       return { title };
