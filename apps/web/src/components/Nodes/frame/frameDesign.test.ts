@@ -11,9 +11,49 @@ import {
   frameVisualMetricsForSize,
 } from './frameDesign';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics';
+import { frameBackground } from './useFrameBackground';
 import { getAccentTokens } from '../design/accentTokens';
 
 describe('Frame visual design', () => {
+  it('alternates four same-color levels and restarts after an accent change', () => {
+    const colors = [
+      'green',
+      'green',
+      'green',
+      'green',
+      'blue',
+      'green',
+      'white',
+      'white',
+    ];
+    const nodes = new Map(
+      colors.map((accent, i) => [
+        String(i),
+        {
+          id: String(i),
+          type: 'frame',
+          parentId: i ? String(i - 1) : undefined,
+          position: { x: 0, y: 0 },
+          data: { style: { accent } },
+        },
+      ]),
+    );
+    const green = getAccentTokens('green');
+    const white = getAccentTokens('white');
+    expect(
+      colors.map((color, i) => frameBackground(nodes, String(i), color)),
+    ).toEqual([
+      green.bg,
+      green.softBg,
+      green.bg,
+      green.softBg,
+      getAccentTokens('blue').bg,
+      green.bg,
+      white.bg,
+      white.bg,
+    ]);
+  });
+
   it.each([600, 900, 1800])('uses one visual tier for width %s', (width) => {
     expect(frameVisualMetricsForSize(width, 100)).toEqual(
       frameVisualMetricsForSize(width, 5000),

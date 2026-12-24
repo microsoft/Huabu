@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { NODE_CONTENT_SPACING } from './nodeSpacing';
 import { NODE_TYPOGRAPHY } from './nodeTypography';
 import { canvasReadability } from '../../../config/canvasReadability';
 
@@ -68,27 +67,25 @@ export function screenTitleFont(zoom: number) {
   );
 }
 
-export function notePreviewDesign(zoom: number) {
-  const inset = Math.max(
-    FAR_ZOOM_DESIGN.labelInset,
-    NODE_CONTENT_SPACING.padding * zoom,
-  );
-  const labelFont = Math.max(MIN_TITLE_FONT, NODE_TYPOGRAPHY.title.size * zoom);
-  const descriptionFont = Math.max(
-    MIN_BODY_FONT,
-    NODE_TYPOGRAPHY.noteBody.size * zoom,
-  );
+export function previewDesign(
+  width: number,
+  height: number,
+  labelFont: number,
+) {
+  const line = labelFont + 4;
   return {
     ...FAR_ZOOM_DESIGN,
-    labelInset: inset,
-    labelInsetInline: inset,
-    labelFont,
-    labelLine: Math.ceil(labelFont * NODE_TYPOGRAPHY.title.lineHeight),
-    labelWeight: NODE_TYPOGRAPHY.title.weight,
-    descriptionFont,
-    descriptionLine: Math.ceil(
-      descriptionFont * NODE_TYPOGRAPHY.noteBody.lineHeight,
+    labelInset: Math.min(12, height * 0.12, Math.max(0, (height - line) / 2)),
+    labelInsetInline: Math.min(
+      16,
+      width * 0.12,
+      Math.max(0, (width - labelFont) / 2),
     ),
+    labelFont,
+    labelLine: line,
+    labelWeight: NODE_TYPOGRAPHY.cardTitle.weight,
+    descriptionFont: MIN_BODY_FONT,
+    descriptionLine: line,
     descriptionMinLines: 1,
   };
 }

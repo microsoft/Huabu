@@ -9,11 +9,7 @@ import { getNodeSize } from '@huabu/shared/canvas-engine';
 import { FONT_FAMILY_CSS } from '@/utils/node/nodeFontConfig';
 import { buildFontStr, measureSingleLine } from '@/utils/node/textMeasure';
 
-import {
-  frameSurfaceStyle,
-  frameVisualMetricsForSize,
-  overviewRadius,
-} from './frameDesign';
+import { frameVisualMetricsForSize, FRAME_DESIGN_CONFIG } from './frameDesign';
 import { mapHeaderMetrics, placeOutsideHeading } from './frameHeaderMetrics';
 import {
   useFrameHeadingObstacles,
@@ -23,7 +19,11 @@ import {
   useFrameSuppressed,
 } from './FrameZoomContext';
 import { LayerLabel } from './LayerPriority';
+import { useFrameBackground } from './useFrameBackground';
+import { isWhiteAccent } from '../design/accentTokens';
+import { CardOutline } from '../design/CardOutline';
 import { screenTitleFont } from '../design/farZoomDesign';
+import { canvasRadius } from '../design/nodeDesign';
 import { useZoomFade, zoomFadeStyle } from '../semanticZoom/useZoomFade';
 
 import type { FrameHeaderMetrics } from './frameHeaderMetrics';
@@ -112,6 +112,7 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
   const visible = useFrameRegionVisible(id);
   const zIndex = useFrameRegionZ(id);
   const paintedZ = useZoomFade(visible ? zIndex : null);
+  const backgroundColor = useFrameBackground(id, accent);
   const node = useInternalNode(id);
   const zoom = useStore((state) =>
     paintedZ !== null ? state.transform[2] : 1,
@@ -119,6 +120,10 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
   if (paintedZ === null || !node) return null;
   const size = getNodeSize(node);
   const position = node.internals.positionAbsolute;
+  const radius = canvasRadius(
+    frameVisualMetricsForSize(size.width, size.height).borderRadius,
+    zoom,
+  );
   return (
     <ViewportPortal>
       <div
@@ -138,19 +143,15 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
           data-frame-region-veil=""
           aria-hidden="true"
           className="bg-surface pointer-events-none absolute inset-0 overflow-hidden"
-          style={{
-            borderRadius: overviewRadius(
-              frameVisualMetricsForSize(size.width, size.height).borderRadius,
-              zoom,
-            ),
-          }}
+          style={{ borderRadius: radius }}
         >
           <div
             className="absolute inset-0 rounded-[inherit]"
-            style={{
-              backgroundColor: frameSurfaceStyle(accent).backgroundColor,
-            }}
+            style={{ backgroundColor }}
           />
+          {isWhiteAccent(
+            accent || FRAME_DESIGN_CONFIG.appearance.defaultAccent,
+          ) && <CardOutline />}
         </div>
         <LayerLabel
           title={title}

@@ -399,6 +399,16 @@ for (const height of [86, 180, 400]) {
             zoom,
           );
       expect(await font('h1')).toBeCloseTo(Math.max(14, 24 * zoom));
+      if (zoom === 0.5 && height === 400) {
+        const host = note.locator('[data-note-content-host]');
+        await expect(host).toHaveCSS('padding', '24px 32px');
+        await expect(host.locator('h1')).toHaveCSS('font-weight', '500');
+        await expect(host.locator('h1')).toHaveCSS('line-height', '36px');
+        await expect(host.locator('p').first()).toHaveCSS(
+          'line-height',
+          '36px',
+        );
+      }
       if (zoom >= 0.5) {
         expect(await font('p')).toBeCloseTo(Math.max(12, 18 * zoom));
         await expect(note.locator('p').first()).toHaveText(
@@ -413,6 +423,25 @@ for (const height of [86, 180, 400]) {
     expect(audit.errors).toEqual([]);
   });
 }
+
+test('read-only Note tables keep grid lines at native and enlarged zoom', async ({
+  page,
+}) => {
+  await mountNodes(page, {
+    zoom: 1,
+    description: '| A | B |\n| --- | --- |\n| one | two |',
+  });
+  const table = shell(page, 'note').locator('.ProseMirror table');
+  for (const zoom of [1, 1.5]) {
+    await zoomTo(page, zoom, 'note');
+    for (const tag of ['th', 'td']) {
+      const cell = table.locator(tag).first();
+      await expect(cell).toBeVisible();
+      await expect(cell).toHaveCSS('border-top-width', '1px');
+      await expect(cell).toHaveCSS('border-left-style', 'solid');
+    }
+  }
+});
 
 test('tall Notes fill available height with later paragraphs', async ({
   page,

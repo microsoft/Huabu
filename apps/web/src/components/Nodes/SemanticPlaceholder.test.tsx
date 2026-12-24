@@ -51,7 +51,7 @@ describe('Text-only minimal layer', () => {
     },
   );
 
-  it('renders a 14px title with 19px lines before measuring the Note description', () => {
+  it('uses the Frame title grid before measuring the Note description', () => {
     const html = renderToStaticMarkup(
       <SemanticPlaceholder
         type="note"
@@ -64,16 +64,17 @@ describe('Text-only minimal layer', () => {
       />,
     );
     expect(html).toContain('font-size:14px');
-    expect(html).toContain('line-height:19px');
+    expect(html).toContain('line-height:18px');
+    expect(html).toContain('font-weight:500');
     expect(html).not.toContain('data-study-description');
     expect(html).not.toContain('Existing body');
   });
 
   it.each([
-    [96, 2.25, true],
-    [88, 1.25, true],
-    [78, 0, true],
-    [77, 0, false],
+    [96, 2.75, true],
+    [88, 1.75, true],
+    [74, 0, true],
+    [73, 0, false],
   ])(
     'uses reduced screen-space vertical inset for a %spx high Note',
     (height, inset, visible) => {

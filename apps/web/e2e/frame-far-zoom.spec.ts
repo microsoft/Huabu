@@ -667,6 +667,35 @@ test('an empty nested Frame uses its interior when the header band is too small'
   expect(title.y + title.height).toBeLessThanOrEqual(box.y + box.height);
 });
 
+test('white Frame and Note boundaries scale with the canvas across takeover', async ({
+  page,
+}) => {
+  await mountFrames(page, { accent: 'white', initialZoom: 1 });
+  const frame = shell(page, 'outer');
+  const note = shell(page, 'note');
+  for (const surface of [frame, note]) {
+    const outline = surface.locator('[data-card-outline]');
+    expect(
+      await outline.evaluate((el) => (el as HTMLElement).style.borderColor),
+    ).toBe('var(--edge-default)');
+  }
+  await zoomTo(page, 0.1);
+  const veil = region(page, 'outer').locator('[data-frame-region-veil]');
+  for (const surface of [veil, frame]) {
+    await expect(surface).toHaveCSS('border-top-left-radius', '80px');
+  }
+  await expect(veil.locator('[data-card-outline]')).toHaveCSS(
+    'border-top-width',
+    '1px',
+  );
+  await expect(frame.locator('[data-card-outline]')).toHaveCount(0);
+  // The 28 × 14 screen box forces CSS to clamp both corner axes together.
+  await zoomTo(page, 0.02);
+  const edge = veil.locator('[data-card-outline]');
+  await expect(edge).toHaveCSS('border-radius', '400px');
+  expect(await edge.boundingBox()).toEqual(await veil.boundingBox());
+});
+
 test('neutral Frame count uses muted text in both themes', async ({ page }) => {
   const audit = await mountFrames(page, {
     accent: 'white',
@@ -928,7 +957,8 @@ test('default Frame overview uses remaining height and keeps screen insets and c
     owner.locator('[data-frame-region-veil]'),
     shell(page, 'outer'),
   ]) {
-    await expect(surface).toHaveCSS('border-top-left-radius', '50px');
+    await expect(surface).toHaveCSS('border-top-left-radius', '40px');
+    await expect(surface.locator('[data-card-outline]')).toHaveCount(0);
   }
 });
 
@@ -1228,7 +1258,7 @@ test('region takeover preserves same-accent Text and Note structure and dims onl
   expect(new Set(backgrounds).size).toBe(1);
   expect(backgrounds[0]).toMatch(/^color\(srgb [^/]+(?:\/\s*1)?\)$/);
   // Suppression keeps each shell's own boundary; only the region veil dims it.
-  expect(noteBorder).not.toMatch(/\/\s*0\)|rgba\(0, 0, 0, 0\)/);
+  expect(noteBorder).toBe('rgba(0, 0, 0, 0)');
   expect(await borderOf('note')).toBe(noteBorder);
   expect(await borderOf('text')).toBe(textBorderBefore);
   await expect(internal.locator('[data-frame-internal-edge]')).toHaveAttribute(
@@ -1459,6 +1489,21 @@ for (const innerSize of [
     expect(audit.errors).toEqual([]);
   });
 }
+
+test('same-color nested Frame keeps the Note tint when collapsed', async ({
+  page,
+}) => {
+  await mountFrames(page, { nested: true, initialZoom: 1 });
+  const background = (id: string) =>
+    shell(page, id).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const tint = await background('leaf');
+  expect(await background('outer')).not.toBe(tint);
+  await expect(shell(page, 'inner')).toHaveCSS('background-color', tint);
+  await zoomTo(page, 0.32);
+  await expect(
+    region(page, 'inner').locator('[data-frame-region-veil] > div'),
+  ).toHaveCSS('background-color', tint);
+});
 
 test('visible outer Frame owns nested labels; a smaller scale keeps the parent overview', async ({
   page,

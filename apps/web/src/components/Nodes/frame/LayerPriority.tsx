@@ -6,9 +6,12 @@ import { memo, useMemo } from 'react';
 import { FONT_FAMILY_CSS } from '@/utils/node/nodeFontConfig';
 import { buildFontStr, measureSingleLine } from '@/utils/node/textMeasure';
 
-import { overviewTextBox } from './frameZoom';
 import { getAccentTokens, isWhiteAccent } from '../design/accentTokens';
-import { MIN_BODY_FONT } from '../design/farZoomDesign';
+import {
+  MIN_BODY_FONT,
+  previewDesign,
+  farLabelContentBox,
+} from '../design/farZoomDesign';
 
 import type { CSSProperties } from 'react';
 
@@ -65,19 +68,31 @@ export function LayerLabel({
   zoom: number;
   fontSize: number;
 }) {
-  const lineHeight = fontSize + 4;
+  const {
+    labelLine: lineHeight,
+    labelWeight,
+    labelInset,
+    labelInsetInline,
+  } = previewDesign(width, height, fontSize);
   const titleWidth = useMemo(
     () =>
       measureSingleLine(
         title,
-        buildFontStr(fontSize, FONT_FAMILY_CSS.default, '500', 'normal'),
+        buildFontStr(
+          fontSize,
+          FONT_FAMILY_CSS.default,
+          String(labelWeight),
+          'normal',
+        ),
       ) ?? title.length * fontSize,
-    [title, fontSize],
+    [title, fontSize, labelWeight],
   );
   if (height < lineHeight || width < fontSize) return null;
-  const { lines, availableWidth, verticalInset } = overviewTextBox(
+  const { lines, availableWidth, verticalInset } = farLabelContentBox(
     width,
     height,
+    labelInsetInline,
+    labelInset,
     lineHeight,
   );
   // Keep the title's full line budget. Omit the entire badge on tight fits.
@@ -105,7 +120,7 @@ export function LayerLabel({
         className="w-fit max-w-full self-center"
         style={{ ...lineGrid(lines, lineHeight), fontSize }}
       >
-        <span data-frame-region-title="" className="font-medium">
+        <span data-frame-region-title="" style={{ fontWeight: labelWeight }}>
           {title}
         </span>
         {showCount && (

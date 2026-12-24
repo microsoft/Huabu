@@ -35,25 +35,6 @@ function titleFitZoom(item: Node) {
   );
 }
 
-export function overviewTextBox(
-  width: number,
-  height: number,
-  lineHeight: number,
-) {
-  const inline = Math.min(
-    16,
-    width * 0.12,
-    Math.max(0, (width - (lineHeight - 4)) / 2),
-  );
-  return farLabelContentBox(
-    width,
-    height,
-    inline,
-    Math.min(12, height * 0.12),
-    lineHeight,
-  );
-}
-
 export function frameRegionContentBox(
   screenHeight: number,
   zoom: number,
