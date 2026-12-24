@@ -5,6 +5,7 @@ import { Check, Copy, Loader2, X as XIcon } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ChatViewText } from './ChatViewText';
 import {
   groupByActivity,
   describeActivity,
@@ -15,10 +16,10 @@ import {
   type ActivityStatus,
   type SegmentGroup,
 } from './groupParts';
-import { MilkdownMessageCard } from './MilkdownMessageCard';
 import { PermissionCard } from './PermissionCard';
 import { PlanCard } from './PlanCard';
 import { ThinkingCard } from './ThinkingCard';
+import { AssistantDisclosure } from '../AssistantDisclosure';
 import { ImageGenerationCard } from './Tool/ImageGenerationCard';
 import { MergedAgentToolRow } from './Tool/MergedAgentToolRow';
 import { SnapshotNodesCard } from './Tool/SnapshotNodesCard';
@@ -35,7 +36,6 @@ import {
 import { copyToClipboard } from '../../../utils/io/clipboard';
 import { Button } from '../../Common/Button';
 import { ThinkingIndicator } from '../../Common/ThinkingIndicator';
-import { AssistantDisclosure } from '../AssistantDisclosure';
 
 interface AIMessageProps {
   messageId: string;
@@ -325,7 +325,7 @@ export const AIMessage = memo(function AIMessage({
               className="text-fg-default bg-surface ml-1 max-w-full min-w-0 rounded-2xl border border-none px-4 text-sm"
             >
               <div className="min-w-0 leading-relaxed">
-                <MilkdownMessageCard
+                <ChatViewText
                   content={seg.text}
                   renderMermaid={
                     renderMermaid &&

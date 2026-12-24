@@ -180,6 +180,22 @@ for (const outcome of ['delayed', 'unavailable'] as const) {
     await expect(
       page.getByText('Partial response retained after Stop.', { exact: true }),
     ).toBeVisible();
+    await publish(page, threadId, {
+      type: 'text_delta',
+      data: { content: '\n\n```ts\nconst n = 42;\n' },
+    });
+    const code = page
+      .locator('[data-cv-block] pre')
+      .filter({ hasText: 'const n = 42;' });
+    await expect(code).toBeVisible();
+    await publish(page, threadId, {
+      type: 'text_delta',
+      data: { content: '```\n\nAfter the fence.' },
+    });
+    await expect(
+      page.getByText('After the fence.', { exact: true }),
+    ).toBeVisible();
+    await expect(code).toHaveCount(1);
     await page.evaluate(() => {
       new MutationObserver(() => {
         if (

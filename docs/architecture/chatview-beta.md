@@ -1,6 +1,12 @@
-# ChatView Beta Lab
+# ChatView Beta
 
-This is an isolated frontend experiment on `beta/chatview`, based on `742bdf890cabcd353888cf34069237b81dbf1268`. It is not the fix for #705, a product replacement, a public package or a mainline delivery. It adds no dependencies, backend requests, event subscribers, product routes or permission actions. The recorded PR base `alpha` is metadata only; this experiment must not be pushed or submitted there.
+## Ordinary Huabu deployment
+
+Build `beta/chatview` with `pnpm build:web` from the repository root. Deploy the ordinary Huabu web assets (`apps/web/dist`) with the usual Huabu server and a configured agent. Do not use the standalone lab builds below. Alpha and Beta are separate deployments; there is no runtime switch or new server contract.
+
+`AIMessage` mounts `ChatViewText` for live and historical text. It projects the host segment into source blocks, renders ordinary fences through ChatView and retains Milkdown for adjacent prose and Mermaid. The host owns message virtualization, paging, tab lifecycle, actions, tools, permissions and the existing agent stream. Only mounted rows keep projection state. Ordinary fences use plain code and copy rather than Milkdown highlighting, comments or canvas drag. Above 32 Ki characters a fence uses one text node instead of one span per line. Markdown spanning a fence can lose context between prose runs. This is a basic chat integration, not a claim of full renderer parity or a resolution of #705.
+
+The isolated frontend labs below were developed from `742bdf890cabcd353888cf34069237b81dbf1268`. To reproduce the historical M2 comparison with the original `MessageList` renderer use revision `782216426`; the reference entry on later revisions follows the application renderer.
 
 ## Single-engine Beta panel (M1)
 
@@ -9,7 +15,7 @@ pnpm --filter @huabu/web exec vite build --config vite.chatview.config.ts --mode
 pnpm --filter @huabu/web exec vite preview --config vite.chatview.config.ts --mode panel
 ```
 
-Open `http://127.0.0.1:5397/` or serve only `apps/web/dist/chatview-panel/` at a separate origin root. This static build mounts the same `ChatPanelView` presentation used by the application, with a memory-only session and ChatView as its only transcript. It does not mount the production ChatPanel container, composer or history hooks. Connections are disabled by CSP. The ordinary Huabu build is unchanged in behavior; the Beta build does not serve ordinary conversations.
+Open `http://127.0.0.1:5397/` or serve only `apps/web/dist/chatview-panel/` at a separate origin root. This static build mounts the same `ChatPanelView` presentation used by the application, with a memory-only session and ChatView as its only transcript. It does not mount the production ChatPanel container, composer or history hooks. Connections are disabled by CSP.
 
 The fixture starts following a new synthetic turn. Scroll up to take control, prepend earlier history, expand checks, copy closed code blocks, leave and return to the tab, or explicitly follow latest. At tick 180 the simulator pauses until the user dismisses a simulated request. Dismissal never calls a service. The panel uses CodeMirror's existing Markdown parser for headings, emphasis and inline code, with other syntax preserved as text. The whole Milkdown card depends on canvas state and host actions, so this isolated build does not mount it or claim renderer parity. `getSnapshotBeforeUpdate` captures a source element before React mutates layout; the shared reading controller reconciles the residual before paint. Restoration is by block or code line, not an exact character within wrapped prose.
 

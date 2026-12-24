@@ -1,5 +1,7 @@
 # Web App Architecture (`apps/web/src/`)
 
+On `beta/chatview`, [ChatView](chatview-beta.md) projects assistant text inside the existing virtualized transcript. The ordinary app and the synthetic lab have distinct entry points.
+
 > Structure, dependency rules, and conventions for the frontend. The point of
 > this doc is the **layering rules** below — not an exhaustive file listing
 > (those rot fast; `ls` the dir for the current files).

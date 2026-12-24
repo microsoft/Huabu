@@ -53,8 +53,21 @@ function markdown(node: Node, source: string): ReactNode {
   }
 }
 
-const ContentBlock = memo(function ContentBlock({ block }: { block: Block }) {
-  const [copy, setCopy] = useState('Copy');
+const defaultLabels = {
+  copy: 'Copy',
+  copied: 'Copied',
+  failed: 'Copy failed',
+  code: 'Code',
+};
+
+export const ContentBlock = memo(function ContentBlock({
+  block,
+  labels = defaultLabels,
+}: {
+  block: Block;
+  labels?: typeof defaultLabels;
+}) {
+  const [copy, setCopy] = useState<'copy' | 'copied' | 'failed'>('copy');
   if (block.kind !== 'code')
     return (
       <div
@@ -77,7 +90,7 @@ const ContentBlock = memo(function ContentBlock({ block }: { block: Block }) {
         className="text-fg-muted flex items-center justify-between text-xs"
         data-cv-line={block.id}
       >
-        {block.language || 'Code'}
+        {block.language || labels.code}
         <Button
           size="sm"
           variant="ghost"
@@ -85,26 +98,28 @@ const ContentBlock = memo(function ContentBlock({ block }: { block: Block }) {
           onClick={async () => {
             try {
               await copyToClipboard(block.text);
-              setCopy('Copied');
+              setCopy('copied');
             } catch {
-              setCopy('Copy failed');
+              setCopy('failed');
             }
           }}
         >
-          {copy}
+          {labels[copy]}
         </Button>
       </div>
       <pre className="overflow-x-auto text-sm leading-6">
         <code>
-          {block.text.split('\n').map((line, i) => (
-            <span
-              key={i}
-              className="block min-h-6"
-              data-cv-line={`${block.id}/${i}`}
-            >
-              {line}
-            </span>
-          ))}
+          {block.text.length > 32768
+            ? block.text
+            : block.text.split('\n').map((line, i) => (
+                <span
+                  key={i}
+                  className="block min-h-6"
+                  data-cv-line={`${block.id}/${i}`}
+                >
+                  {line}
+                </span>
+              ))}
         </code>
       </pre>
     </section>
