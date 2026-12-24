@@ -80,7 +80,7 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
   const nextSpaceView: SpaceView | undefined =
     spaceView === 'studio'
       ? 'canvas'
-      : spaceView === 'canvas'
+      : spaceView === 'canvas' && (vertical || mobileBar)
         ? 'studio'
         : undefined;
 
