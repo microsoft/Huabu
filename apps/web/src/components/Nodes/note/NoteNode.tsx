@@ -14,22 +14,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  lazy,
-  Suspense,
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-
-import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
-import {
-  MilkdownPreview,
-  type MilkdownPreviewSelection,
-} from '@/components/Milkdown/MilkdownPreview';
+import { MilkdownPreview } from '@/components/Milkdown/MilkdownPreview';
 import { NoteAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
 import { canvasReadability } from '@/config/canvasReadability';
 import { useIsNotMouse } from '@/hooks/useInputMode';
@@ -71,11 +63,6 @@ import { selectSelectedCount } from '../shared/selectedCount';
 import type { CanvasNoteNodeData } from '../types';
 
 export type NoteNodeType = Node<CanvasNoteNodeData, 'note'>;
-
-const Comment = lazy(async () => ({
-  default: (await import('@/components/Messages/SelectionCommentAction'))
-    .SelectionCommentAction,
-}));
 
 function readableSize(native: number, floor: number) {
   return `max(${native}px, calc(${floor} * var(--note-screen-px)))`;
@@ -141,10 +128,6 @@ export const NoteNode = memo(
     const suppressed = useFrameSuppressed(id);
     const visible = !suppressed && presentation.isVisible;
     const selectedCount = useCanvasStore((s) => selectSelectedCount(s.nodes));
-    const [selection, setSelection] = useState<MilkdownPreviewSelection | null>(
-      null,
-    );
-    const [commenting, setCommenting] = useState(false);
     const [scrollTop, setScrollTop] = useState(0);
     const exposed = visible && !data.contentMissing;
     const scrollingEnabled = canScrollNote({
@@ -205,18 +188,7 @@ export const NoteNode = memo(
     const hydrated = useDeferredHydration(!exposed, true) && exposed;
     const selectTool = useToolStore((s) => s.mouseToolPreference === 'select');
     const selectable = scrollingEnabled && !isNotMouse && selectTool;
-    useEffect(() => {
-      if (!hydrated || (!selectable && !commenting)) setSelection(null);
-      if (!hydrated) setCommenting(false);
-    }, [hydrated, selectable, commenting]);
     const flow = useStoreApi();
-    useLayoutEffect(() => {
-      if (!selection || commenting) return;
-      return flow.subscribe(({ transform }, previous) => {
-        if (transform.some((value, i) => value !== previous.transform[i]))
-          setSelection(null);
-      });
-    }, [flow, selection, commenting]);
     useLayoutEffect(() => {
       const host = previewHostRef.current;
       if (!host || !hydrated) return;
@@ -530,9 +502,6 @@ export const NoteNode = memo(
                     linkActivation="modifier"
                     noteImageSizes={noteImageSizes ?? null}
                     onLinkClick={handleCardLinkClick}
-                    onTextSelection={
-                      selectable && !commenting ? setSelection : undefined
-                    }
                     canvasId={canvasId ?? undefined}
                     className={clsx(
                       'w-full',
@@ -545,46 +514,6 @@ export const NoteNode = memo(
                 {visible && (
                   <div aria-hidden className="note-preview-loading" />
                 )}
-                {hydrated &&
-                  (selectable || commenting) &&
-                  selection?.selectionRect &&
-                  canvasId &&
-                  createPortal(
-                    <div
-                      className="nodrag bg-surface shadow-bottom fixed z-50 rounded-md"
-                      style={{
-                        left: selection.selectionRect.left,
-                        top: Math.max(0, selection.selectionRect.top - 36),
-                      }}
-                    >
-                      <Suspense fallback={null}>
-                        <Comment
-                          canvasId={canvasId}
-                          boundary={scrollViewportRef.current}
-                          selectionRect={selection.selectionRect}
-                          capture={() => ({
-                            quote: selection.text,
-                            contextBefore: selection.contextBefore,
-                            contextAfter: selection.contextAfter,
-                            source: {
-                              kind: 'note',
-                              canvasId,
-                              nodeId: id,
-                              snapshotRevision: nodeRevisionOf({
-                                content: selection.sourceMarkdown,
-                              }),
-                            },
-                          })}
-                          onEditingChange={setCommenting}
-                          onDismiss={() => {
-                            document.getSelection()?.removeAllRanges();
-                            setSelection(null);
-                          }}
-                        />
-                      </Suspense>
-                    </div>,
-                    document.body,
-                  )}
                 {hydrated ? (
                   <NoteAnnotationMarks
                     canvasId={canvasId}

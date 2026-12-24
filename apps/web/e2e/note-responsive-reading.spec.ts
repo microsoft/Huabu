@@ -39,9 +39,7 @@ async function mountNote(page: Page, content: string) {
   return page.locator('.react-flow__node[data-id="node-reader"]');
 }
 
-test('pan dismisses the selection action; leaving the viewport discards only the local draft', async ({
-  page,
-}) => {
+test('normal Note text selection does not offer comments', async ({ page }) => {
   const card = await mountNote(page, 'Select this passage.');
   const paragraph = card.locator('.ProseMirror p');
   await paragraph.waitFor();
@@ -60,23 +58,16 @@ test('pan dismisses the selection action; leaving the viewport discards only the
     await page.mouse.down();
     await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 6 });
     await page.mouse.up();
-    await expect(action).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.getSelection()?.toString()))
+      .toContain('Select');
+    await expect(action).toHaveCount(0);
   };
   await select();
   await pan(50);
   await expect(action).toHaveCount(0);
   await page.evaluate(() => document.getSelection()?.removeAllRanges());
   await select();
-  await action.click();
-  const draft = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await draft.fill('Not added yet');
-  await pan(75);
-  await expect(draft).toHaveValue('Not added yet');
-  await pan(-5000);
-  await expect(draft).toHaveCount(0);
-  await pan(50);
-  await expect(paragraph).toBeVisible();
-  await expect(draft).toHaveCount(0);
 });
 
 test('mixed-case Mermaid fences redraw in place when the theme changes', async ({
@@ -170,7 +161,7 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
   await page.mouse.up();
   await expect(
     page.getByRole('button', { name: 'Comment on selection' }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await viewport.evaluate((el) => {
     el.scrollTop = 18000;
   });
@@ -189,12 +180,9 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
     el.scrollTop = 0;
   });
   await expect(reader.locator('h1')).toBeVisible();
-  await page.getByRole('button', { name: 'Comment on selection' }).click();
-  const comment = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await expect(comment).toBeVisible();
-  await comment.fill('Review this passage');
-  await page.keyboard.press('Escape');
-  await expect(comment).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Comment on selection' }),
+  ).toHaveCount(0);
   await page.evaluate(() => document.getSelection()?.removeAllRanges());
   await viewport.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
