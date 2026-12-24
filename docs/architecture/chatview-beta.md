@@ -16,6 +16,12 @@ Streaming starts at 25 updates/second. Pause or complete the reply, load a compl
 
 The Inspector polls every 300ms and shows mounted block/line counts, visible block identities and predicted/actual dimensions, source-update cost, render-to-layout-effect totals, commit durations, size-change records and requested/effective scroll compensation. Layout records and scroll writes retain the latest 120 entries; commit durations retain 240. Render-to-layout-effect totals overlap across components and are not exclusive CPU time. Inspector sampling and measurement instrumentation add overhead.
 
+## Panel replay (M0)
+
+Build the test-only reference with `pnpm --filter @huabu/web exec vite build --config vite.chatview.config.ts --mode reference`. Its separate `dist/chatview-reference/chatview-reference.html` runs the original `MessageList` on the Beta creation baseline in a fresh browser context. No production startup or runtime engine switch is involved. The page disallows connections and receives deterministic cumulative snapshots via `renderReplay(tick, page, expanded)`.
+
+The in-memory fixture uses the existing `ChatMessage`/`AssistantPart` types, history ordering, send reconciliation, task-result projection and pending-request lookup. It models overlapping pages, a provisional send, two concurrent checks, a simulated permission barrier and a growing answer. It does not exercise transport, real authorization or server pagination.
+
 ## Document and rendering boundary
 
 ```text
