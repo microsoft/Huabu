@@ -448,7 +448,7 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-scroll-loading]')).toBeNull();
   });
 
-  it('uses row placeholders without whole-viewport loading for ordinary fast scrolling', () => {
+  it('does not announce loading when seeking through cached messages', () => {
     render();
     act(() =>
       container
@@ -462,7 +462,13 @@ describe('manual virtual chat', () => {
         config.enter(1200, { startIndex: 1_000_000, endIndex: 1_000_001 }),
       ).toBe(true);
     });
-    expect(container.querySelector('[data-chat-scroll-loading]')).toBeNull();
+    expect(container.querySelector('[data-chat-loading-indicator]')).toBeNull();
+    act(() => {
+      expect(
+        config.exit(0, { startIndex: 1_000_000, endIndex: 1_000_001 }),
+      ).toBe(true);
+    });
+    expect(container.querySelector('[data-chat-loading-indicator]')).toBeNull();
   });
 
   it.each([-400, 600])(

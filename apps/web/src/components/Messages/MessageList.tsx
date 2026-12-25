@@ -282,7 +282,6 @@ function VirtualMessageList({
   const anchorCorrectionUntil = useRef(0);
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekLoading, setSeekLoading] = useState(false);
-  const [seekPending, setSeekPending] = useState(false);
   const [visibleMissing, setVisibleMissing] = useState(false);
   const touchY = useRef<number | undefined>(undefined);
   const positionDeadline = useRef(0);
@@ -488,7 +487,6 @@ function VirtualMessageList({
         takeControl();
         seeking.current = true;
         setIsSeeking(true);
-        setSeekPending(true);
         return true;
       },
       exit: (velocity: number) => {
@@ -632,7 +630,6 @@ function VirtualMessageList({
       seeking.current = false;
       setIsSeeking(false);
       setSeekLoading(false);
-      setSeekPending(false);
       ready.current = false;
     };
     // Data growth is not an activation and must never issue another jump.
@@ -779,10 +776,9 @@ function VirtualMessageList({
     );
   }, [range, ids, first]);
   useEffect(() => {
-    if ((!seekLoading && !seekPending) || !scroller) return;
+    if (!seekLoading || !scroller) return;
     if (!isActive) {
       setSeekLoading(false);
-      setSeekPending(false);
       return;
     }
     if (isSeeking) return;
@@ -817,7 +813,6 @@ function VirtualMessageList({
       timer = setTimeout(
         () => {
           setSeekLoading(false);
-          setSeekPending(false);
         },
         Math.max(0, Math.min(150, deadline - performance.now())),
       );
@@ -840,7 +835,7 @@ function VirtualMessageList({
       observer.disconnect();
       scroller.removeEventListener('scroll', settle);
     };
-  }, [seekLoading, seekPending, scroller, isActive, isSeeking, byId, range]);
+  }, [seekLoading, scroller, isActive, isSeeking, byId, range]);
   useEffect(() => {
     if (!isActive || !isHistoryReady || isHistoryLoading || isSeeking) return;
     const wanted = new Set([
@@ -1201,8 +1196,7 @@ function VirtualMessageList({
   };
 
   const pageError = historyPageError ?? olderHistoryError;
-  const showScrollLoading =
-    !pageError && (seekLoading || seekPending || visibleMissing);
+  const showScrollLoading = !pageError && (seekLoading || visibleMissing);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pageError ? (

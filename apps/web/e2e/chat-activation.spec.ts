@@ -589,12 +589,8 @@ test('ordinary fast wheel scrolling uses row placeholders without a full loading
   });
   const samples = await scrolling;
   expect(samples.every((sample) => !sample.overlay)).toBe(true);
-  expect(
-    samples.some(
-      (sample) => sample.placeholders > 1 && sample.indicators === 1,
-    ),
-  ).toBe(true);
-  expect(samples.every((sample) => sample.indicators <= 1)).toBe(true);
+  expect(samples.some((sample) => sample.placeholders > 1)).toBe(true);
+  expect(samples.every((sample) => sample.indicators === 0)).toBe(true);
   await expect(
     scroll(page).locator('[data-chat-seek-placeholder]'),
   ).toHaveCount(0);
