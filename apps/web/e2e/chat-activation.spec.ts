@@ -444,18 +444,25 @@ test.describe('ChatView turn boundary', () => {
             550;
         });
         await settle(page);
+        await expect(
+          viewport.locator('[data-chat-loading-indicator]'),
+        ).toHaveCount(0);
         const rect = await viewport.boundingBox();
         if (!rect) throw new Error('No chat viewport');
         const sampling = viewport.evaluate(async (el) => {
           const samples = [];
           const start = performance.now();
           const identities = new Map<Element, number>();
+          const previousAnswer = () =>
+            el.querySelector('[data-chat-message-id="a-turn-2-answer"]');
+          const originalHeading = previousAnswer()?.querySelector('h3');
           while (
             !el.hasAttribute('data-sampling-done') &&
             performance.now() - start < 12000
           ) {
             await new Promise(requestAnimationFrame);
             const view = el.getBoundingClientRect();
+            const previous = previousAnswer();
             const visible = [];
             for (const row of el.querySelectorAll<HTMLElement>(
               '[data-chat-message-id]',
@@ -473,6 +480,9 @@ test.describe('ChatView turn boundary', () => {
             }
             samples.push({
               ms: performance.now() - start,
+              priorHeight: previous?.getBoundingClientRect().height,
+              priorReady: !!previous?.querySelector('h3'),
+              retained: !!originalHeading && originalHeading.isConnected,
               visible,
               overlay: !!el.querySelector('[data-chat-scroll-loading]'),
             });
@@ -512,6 +522,9 @@ test.describe('ChatView turn boundary', () => {
         );
         const metrics = {
           samples: samples.length,
+          priorReadyAtStart: samples[0].priorReady,
+          priorHeights: [...new Set(samples.map((s) => s.priorHeight))],
+          retained: samples.every((s) => s.retained),
           reversePx: Math.max(
             0,
             ...samples.flatMap((sample, index) =>
@@ -531,6 +544,7 @@ test.describe('ChatView turn boundary', () => {
           overlayFrames: samples.filter((s) => s.overlay).length,
         };
         console.log(mode, steps, metrics);
+        expect(metrics.retained).toBe(true);
         expect(samples[0].visible.map((r) => r.id)).toEqual([
           'a-turn-3-answer',
         ]);
@@ -540,10 +554,9 @@ test.describe('ChatView turn boundary', () => {
             s.visible.some((r) => r.id === 'a-turn-2-answer' && !r.placeholder),
           ),
         ).toBe(true);
-        if (mode === 'materialized') {
-          expect(metrics.placeholderFrames).toBe(0);
-          expect(metrics.userNodes).toBe(1);
-        }
+        expect(metrics.overlayFrames).toBe(0);
+        expect(metrics.placeholderFrames).toBe(0);
+        expect(metrics.userNodes).toBe(1);
       });
     }
   }

@@ -1340,6 +1340,9 @@ function VirtualMessageList({
             defaultItemHeight={120}
             totalListHeightChanged={setListHeight}
             increaseViewportBy={{ top: 400, bottom: 400 }}
+            // A tall reply can consume the entire pixel buffer. Keep adjacent
+            // activity, prompt and reply rows warm across the reading seam.
+            minOverscanItemCount={3}
             followOutput={false}
             rangeChanged={setRange}
             startReached={loadOlder}

@@ -18,6 +18,8 @@ From `apps/web`, run `VITE_CHAT_PERFORMANCE_FIXTURE=true pnpm exec vite build` f
 
 The probe uses three in-memory turns and no history requests. It compares the ordinary virtual list with the existing local Find path that mounts all nine messages. Four downward finger drags at either six or eighteen steps start inside a tall answer and reveal the preceding turn. The `boundary-samples` attachment records visible row identities, positions, seek skeletons and the full loading overlay per animation frame. Reverse displacement compares only the same DOM node in adjacent samples. An initial eight-run Chromium comparison saw no sampled reversals, visible skeletons or overlays in either mode. This does not exclude a flash inside a row, dropped frames, compositor-only changes or Android-specific behavior. The control is not a proposed unbounded production renderer.
 
+The virtual viewport adds three rows on either side of its 400px buffers using Virtuoso's `minOverscanItemCount`. A single tall reply can otherwise occupy the entire buffer and defer mounting the previous reply until a gesture crosses the prompt. The probe waits for the positioning overlay to clear, then checks that the previous reply's original heading stays connected throughout both gesture speeds, with no full overlay or seek skeletons. This bounds the extra row count, not the cost of an individual large message. It does not establish that late mounting is the only cause of a visible flash.
+
 ## Single-engine Beta panel (M1)
 
 ```bash
