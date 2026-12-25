@@ -76,16 +76,19 @@ async function buildApp() {
   return app;
 }
 
-/** Seed topology with a single note node (no `.md` body yet). */
-function seedCanvas(canvasId: string, nodeId: string, label: string): void {
+/** Seed topology with a single node (no `.md` body yet). */
+function seedCanvas(
+  canvasId: string,
+  nodeId: string,
+  label: string,
+  type: 'frame' | 'note' = 'note',
+): void {
   getCanvasStore(canvasId).write({
     canvasId,
     title: null,
     version: 1,
     state: {
-      nodes: [
-        { id: nodeId, type: 'note', position: { x: 0, y: 0 }, data: { label } },
-      ],
+      nodes: [{ id: nodeId, type, position: { x: 0, y: 0 }, data: { label } }],
       edges: [],
     },
     createdAt: Date.now(),
@@ -234,6 +237,32 @@ describe('content saved after a load', () => {
 });
 
 describe('PUT /nodes/:nodeId/content — content CAS', () => {
+  it('persists Frame Markdown across a rename', async () => {
+    seedCanvas('c1', 'f1', 'Topic', 'frame');
+    const app = await buildApp();
+    try {
+      const save = await putContent(app, 'c1', 'f1', {
+        nodeType: 'frame',
+        content: '**intro**',
+        expectRev: REV_EMPTY,
+      });
+      expect(save.statusCode).toBe(200);
+      const rename = await putContent(app, 'c1', 'f1', {
+        nodeType: 'frame',
+        label: 'Changed',
+        expectRev: save.json().rev,
+      });
+      expect(rename.statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')).toMatchObject({
+        type: 'frame',
+        label: 'Changed',
+        content: '**intro**',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects existing Note claims over HTTP but initializes a new hidden Note in one batch', async () => {
     seedCanvas('c1', 'node-existing', 'Independent');
     const app = await buildApp();

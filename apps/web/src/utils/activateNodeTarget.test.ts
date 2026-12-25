@@ -82,12 +82,12 @@ describe('openNodePreview', () => {
   });
 
   it('says so when there is nothing to open, unless the caller does', () => {
-    expect(openNodePreview({ id: 'f', type: 'frame', data: {} })).toBe(false);
+    expect(openNodePreview({ id: 'f', type: 'text', data: {} })).toBe(false);
     expect(mocks.toast).toHaveBeenCalledOnce();
 
     mocks.toast.mockClear();
     expect(
-      openNodePreview({ id: 'f', type: 'frame', data: {} }, { notify: false }),
+      openNodePreview({ id: 'f', type: 'text', data: {} }, { notify: false }),
     ).toBe(false);
     expect(mocks.toast).not.toHaveBeenCalled();
   });

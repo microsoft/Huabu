@@ -161,15 +161,22 @@ describe('adopting content another page saved', () => {
 
   it('leaves fields the response does not carry, and gives no body to a bodyless node', async () => {
     const { queue, data } = makeQueue([
-      note({ label: 'Frame', summary: 'kept' }, 'n1', 'frame'),
+      note({ label: 'Image', summary: 'kept' }, 'n1', 'image'),
     ]);
     getMock.mockResolvedValue(
-      saved('', { type: 'frame', label: 'Renamed frame' }),
+      saved('', { type: 'image', label: 'Renamed image' }),
     );
 
     await queue.adoptRemoteContent('c1', 'n1');
 
-    expect(data()).toEqual({ label: 'Renamed frame', summary: 'kept' });
+    expect(data()).toEqual({ label: 'Renamed image', summary: 'kept' });
+  });
+
+  it('adopts a frame body even when the frame started empty', async () => {
+    const { queue, data } = makeQueue([note({}, 'n1', 'frame')]);
+    getMock.mockResolvedValue(saved('Intro', { type: 'frame' }));
+    await queue.adoptRemoteContent('c1', 'n1');
+    expect(data().content).toBe('Intro');
   });
 
   it("does not bring a PDF's extracted text into a page that holds none, and keeps one it holds current", async () => {

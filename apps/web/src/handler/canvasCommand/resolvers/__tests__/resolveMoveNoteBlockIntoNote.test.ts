@@ -31,29 +31,32 @@ function note(id: string, content: string): Node {
 }
 
 describe('resolveMoveNoteBlockIntoNote', () => {
-  it('emits one MERGE_NODE_DATA with both patches', () => {
-    const nodes = [note('a', 'one\n\ntwo'), note('b', 'BBB')];
-    const res = resolveUiIntent(
-      {
-        type: 'MOVE_NOTE_BLOCK_INTO_NOTE',
-        sourceNodeId: 'a',
-        sourceContentAfterMove: 'one',
-        targetNodeId: 'b',
-        targetContentAfterInsert: 'BBB\n\ntwo',
-      },
-      makeUi(nodes),
-    );
+  it.each(['note', 'frame'])(
+    'moves from a %s with both patches in one MERGE_NODE_DATA',
+    (type) => {
+      const nodes = [{ ...note('a', 'one\n\ntwo'), type }, note('b', 'BBB')];
+      const res = resolveUiIntent(
+        {
+          type: 'MOVE_NOTE_BLOCK_INTO_NOTE',
+          sourceNodeId: 'a',
+          sourceContentAfterMove: 'one',
+          targetNodeId: 'b',
+          targetContentAfterInsert: 'BBB\n\ntwo',
+        },
+        makeUi(nodes),
+      );
 
-    expect(res.commands).toHaveLength(1);
-    expect(res.commands[0]).toEqual({
-      type: 'MERGE_NODE_DATA',
-      patches: [
-        { nodeId: 'a', patch: { content: 'one' } },
-        { nodeId: 'b', patch: { content: 'BBB\n\ntwo' } },
-      ],
-    });
-    expect(res.trace).toEqual([]);
-  });
+      expect(res.commands).toHaveLength(1);
+      expect(res.commands[0]).toEqual({
+        type: 'MERGE_NODE_DATA',
+        patches: [
+          { nodeId: 'a', patch: { content: 'one' } },
+          { nodeId: 'b', patch: { content: 'BBB\n\ntwo' } },
+        ],
+      });
+      expect(res.trace).toEqual([]);
+    },
+  );
 
   it('omits the source patch when its snapshot already matches', () => {
     // The source has already roundtripped through onChange and now

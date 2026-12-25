@@ -21,14 +21,15 @@ const dissolveFrame: CommandDefinition<Cmd> = {
     if (frame.type !== 'frame') return noop(state, 'invalid-target');
 
     const result = unframe(state.nodes as NestableNode[], state.edges, frameId);
+    const retained = result.nodes.find((node) => node.id === frameId);
 
     return {
       applied: true,
       nodes: result.nodes,
       edges: result.edges,
-      deletedNodeIds: result.nodes.some((node) => node.id === frameId)
-        ? []
-        : [frameId],
+      mutatedNodes: retained ? [retained] : [],
+      deletedNodeIds: retained ? [] : [frameId],
+      affectedFrameIds: frame.parentId ? [frame.parentId] : [],
     };
   },
 };

@@ -9,7 +9,10 @@ import {
   type DataNodeSchemaV1,
   type PutNodeContentRequest,
 } from '@huabu/shared';
-import { mergeNodeProperties } from '@huabu/shared/canvas-engine';
+import {
+  mergeNodeProperties,
+  TEXT_BEARING_NODE_TYPES,
+} from '@huabu/shared/canvas-engine';
 
 import { isLabelProtected } from '../preprocessing/label-policy.js';
 
@@ -39,16 +42,6 @@ export function validateDataSchemaOrThrow(raw: unknown): DataNodeSchemaV1 {
   }
   return parsed.data;
 }
-
-const textBearingNodeTypes = new Set([
-  'note',
-  'text',
-  'web',
-  'pdf',
-  'office',
-  'question',
-  'data',
-]);
 
 /** Shared content-owner policy for legacy PUT and recoverable body commits. */
 export function resolveNodeContentUpdate(
@@ -92,7 +85,7 @@ export function resolveNodeContentUpdate(
     canonicalDataBody = normalized.formatted;
   }
 
-  const acceptsBody = textBearingNodeTypes.has(effectiveType);
+  const acceptsBody = TEXT_BEARING_NODE_TYPES.has(effectiveType);
   const body =
     canonicalDataBody !== undefined
       ? canonicalDataBody
