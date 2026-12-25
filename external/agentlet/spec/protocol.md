@@ -46,7 +46,7 @@ Gateway <-> daemon <-> ACP process: transparent ACP JSON-RPC relay
       "bridge": { "name": "agentlet", "version": "1.0.0" },
       "machine": { "hostname": "worker-01", "platform": "linux" },
       "capabilities": {
-        "autoRestart": true,
+        "autoRestart": false,
         "bufferLimit": 1000,
         "maxAgents": 10,
         "harnessDiscovery": { "version": 1 }
@@ -148,11 +148,11 @@ Idle suspension measures host-to-agent inactivity only when no host request is a
 
 When the machine control WebSocket disconnects unexpectedly, the daemon reconnects with exponential backoff capped by `--reconnect-max`, then repeats `agentlet/hello` with the same `agentletId`.
 
-Session WebSockets do not currently reconnect automatically. Closing a session connection stops its relay without implicitly stopping the ACP process; the host must realize or stop that workload explicitly.
+Session WebSockets do not reconnect automatically. Closing a session connection stops its relay and reclaims its ACP process. An ACP process exit also closes the old session transport immediately, reports `willRestart: false`, and never starts a replacement behind the old relay. Legacy `sessionSpec.autoRestart` remains accepted but is ignored; the daemon advertises `autoRestart: false`. A later host `server/spawn` can recover the prior native Session ID after awaiting any outstanding cleanup of that identity, and publishes a replacement relay only after `initialize` and capability-selected `session/resume` or `session/load` succeed. Cleanup failure retains ownership and rejects recovery.
 
 The Gateway surfaces a local `agent/disconnected` lifecycle event when a session WebSocket closes so host clients can reject pending requests and discard connection-scoped state. This event is not an on-wire agent notification.
 
-The daemon uses bounded FIFO buffers for ACP notifications emitted during bootstrap and through the short window before the new session relay attaches. The embedding Gateway may independently buffer host-to-session traffic while its connection object is detached. Neither side provides durable replay, sequence acknowledgement, or deduplication.
+The daemon uses bounded FIFO buffers for ACP notifications emitted during bootstrap and through the short window before the new session relay attaches. The embedding Gateway rejects sends through a disconnected session instead of buffering prompts for a replacement process, and invalidates session readiness on exit, suspension, goodbye, or transport close. Machine control-channel buffering remains independent. Neither side provides durable replay, sequence acknowledgement, or deduplication.
 
 ## 7. Identity and placement
 
