@@ -67,6 +67,8 @@ declares `tools` / `skillScope` / `runtime`; loader in
 
 ## 3. SSE protocol
 
+For a generic `Internal error` reply to ACP `session/prompt`, the driver checks `data.details`, `data.message`, then `data.reason` for a recognized failure reason. It appends the RPC code and a fixed safe phrase to the existing error string for both the warning and the stream, so replay and new history show the same reason. It never appends raw data, nested objects or free-form suffixes. Absent or unrecognized details leave the original message unchanged.
+
 The server emits only its custom
 [`AgentStreamEvent`](../../packages/shared/src/types/agent/agent.ts) (14 types:
 `meta` / `text_delta` / `thinking_delta` / `tool_call` / `tool_call_update` /
