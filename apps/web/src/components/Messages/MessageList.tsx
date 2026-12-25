@@ -1390,10 +1390,8 @@ function VirtualMessageList({
           {t('chat.aiContentDisclaimer')}
         </div>
       ) : null}
-      {previousQuestion && !showScrollLoading && !isHistoryLoading ? (
-        <div
-          className={`absolute left-1/2 z-10 -translate-x-1/2 ${away ? 'bottom-12' : 'bottom-2'}`}
-        >
+      <div className="absolute bottom-2 left-1/2 z-10 flex w-max -translate-x-1/2 items-center gap-2">
+        {previousQuestion && !showScrollLoading && !isHistoryLoading ? (
           <Button
             variant="outline"
             shape="pill"
@@ -1413,10 +1411,8 @@ function VirtualMessageList({
           >
             <ArrowUp aria-hidden="true" />
           </Button>
-        </div>
-      ) : null}
-      {away ? (
-        <div className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2">
+        ) : null}
+        {away ? (
           <Button
             variant="outline"
             shape="pill"
@@ -1435,8 +1431,8 @@ function VirtualMessageList({
             {hasNew ? t('chat.newMessage') : null}
             <ArrowDown aria-hidden="true" />
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

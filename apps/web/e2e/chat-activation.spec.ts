@@ -799,6 +799,16 @@ test('navigate loaded questions from the bottom and return to latest', async ({
         return row.id === `turn-${turn}:0` && Math.abs(row.offset) <= 1;
       })
       .toBe(true);
+    if (turn === 1) {
+      await expect(down).toBeVisible();
+      const [left, right] = await Promise.all([
+        up.boundingBox(),
+        down.boundingBox(),
+      ]);
+      if (!left || !right) throw new Error('Missing navigation buttons');
+      expect(left.y).toBeCloseTo(right.y, 0);
+      expect(left.x + left.width).toBeLessThan(right.x);
+    }
   }
   await expect(up).toBeHidden();
   await down.click();
