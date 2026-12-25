@@ -1,8 +1,9 @@
 import { createServer, type Server } from 'node:http';
-import { arch, hostname, platform } from 'node:os';
+import { arch, hostname, platform, tmpdir } from 'node:os';
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -524,6 +525,240 @@ describe('agentlet daemon integration', () => {
     await waitUntil(() => (exitSpy?.mock.calls.length ?? 0) > 0);
     expect(exitSpy).toHaveBeenCalledWith(0);
   }, 30_000);
+
+  it.each([
+    ['resume', false, 0],
+    ['resume', true, 0],
+    ['load', false, 0],
+    ['load', true, 0],
+    ['resume', false, 2200],
+    ['resume', true, 2200],
+    ['load', false, 2200],
+    ['load', true, 2200],
+    ['unavailable', false, 0],
+  ] as const)(
+    'recovers through bootstrap after a dedicated ACP process exits (%s, active=%s, delay=%s)',
+    async (mode, active, waitMs) => {
+      controlSocket = undefined;
+      sessionSocket = undefined;
+      exitSpy = vi
+        .spyOn(process, 'exit')
+        .mockImplementation((() => undefined) as never);
+      fixtureDir = mkdtempSync(join(tmpdir(), 'agentlet-recovery-'));
+      const agentPath = join(fixtureDir, 'agent.cjs');
+      const tracePath = join(fixtureDir, 'trace.jsonl');
+      writeFileSync(
+        agentPath,
+        `
+const fs = require('node:fs');
+let initialized = false, ready = false;
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(tracePath)}, JSON.stringify({ pid: process.pid, method: message.method, text: message.params?.prompt?.[0]?.text }) + '\\n');
+  const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...value }) + '\\n');
+  if (message.method === 'initialize') {
+    initialized = true;
+    send({ result: { protocolVersion: 1, agentCapabilities: ${JSON.stringify(mode === 'load' ? { loadSession: true } : { sessionCapabilities: { resume: {} } })} } });
+  } else if (message.method === 'session/new') {
+    ready = true;
+    send({ result: { sessionId: 'recovery-native' } });
+  } else if (message.method === 'session/resume' || message.method === 'session/load') {
+    if (${JSON.stringify(mode)} === 'unavailable') send({ error: { code: -32002, message: 'Native session unavailable' } });
+    else { ready = true; send({ result: {} }); }
+  } else if (message.method === 'test/crash') process.exit(17);
+  else if (message.method === 'session/prompt') {
+    if (!initialized || !ready) send({ error: { code: -32600, message: 'ACP connection must be initialized before session/prompt' } });
+    else if (message.params.prompt[0].text === 'uncertain-action') process.exit(17);
+    else send({ result: { stopReason: 'end_turn' } });
+  }
+});
+`,
+      );
+      const controlMessages: JsonRpcMessage[] = [];
+      const sessionMessages: JsonRpcMessage[] = [];
+      const sockets: WebSocket[] = [];
+      httpServer = createServer();
+      gateway = new WebSocketServer({ server: httpServer });
+      gateway.on('connection', (socket, request) => {
+        const role = new URL(
+          request.url ?? '/',
+          'http://localhost',
+        ).searchParams.get('role');
+        socket.on('message', (data) => {
+          const message = JSON.parse(data.toString()) as JsonRpcMessage;
+          if (role === 'agentlet') {
+            controlSocket = socket;
+            controlMessages.push(message);
+            if ('method' in message && message.method === AgentletMethods.HELLO)
+              socket.send(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: message.id,
+                  result: { agentletId: 'machine-a', status: 'registered' },
+                }),
+              );
+          } else {
+            sessionMessages.push(message);
+            if ('method' in message && message.method === AgentMethods.HELLO) {
+              sessionSocket = socket;
+              sockets.push(socket);
+              socket.send(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: message.id,
+                  result: { sessionId: 'recovery-native', status: 'connected' },
+                }),
+              );
+            }
+          }
+        });
+      });
+      await new Promise<void>((resolve) =>
+        httpServer?.listen(0, '127.0.0.1', resolve),
+      );
+      const address = httpServer.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Missing test address');
+      const daemon = new Agentlet(
+        {
+          server: `ws://127.0.0.1:${address.port}/bridge`,
+          token: 'test-token',
+          agentletId: 'machine-a',
+          allowInsecure: true,
+          maxAgents: 1,
+          heartbeat: 0,
+          reconnectMax: 1,
+          bufferLimit: 10,
+          logLevel: 'error',
+        },
+        new Logger('error'),
+      );
+      await daemon.start();
+      await waitUntil(() => controlSocket !== undefined);
+      async function spawn(id: number, resume = false) {
+        controlSocket?.send(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id,
+            method: ServerMethods.SPAWN,
+            params: {
+              appId: 'recovery-thread',
+              ...(resume ? { sessionId: 'recovery-native' } : {}),
+              sessionSpec: {
+                command: `node ${JSON.stringify(agentPath)}`,
+                cwd: fixtureDir,
+                autoRestart: true,
+              },
+            },
+          }),
+        );
+        await waitUntil(() =>
+          controlMessages.some((m) => 'id' in m && m.id === id),
+        );
+        return controlMessages.find((m) => 'id' in m && m.id === id);
+      }
+      expect(await spawn(100)).toHaveProperty(
+        'result.sessionId',
+        'recovery-native',
+      );
+      await waitUntil(() => sockets.length === 1);
+      const first = sockets[0];
+      first.send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 200,
+          method: 'session/prompt',
+          params: {
+            sessionId: 'recovery-native',
+            prompt: [{ type: 'text', text: 'first' }],
+          },
+        }),
+      );
+      await waitUntil(() =>
+        sessionMessages.some((m) => 'id' in m && m.id === 200),
+      );
+      expect(
+        sessionMessages.find((m) => 'id' in m && m.id === 200),
+      ).toHaveProperty('result.stopReason', 'end_turn');
+      first.send(
+        JSON.stringify(
+          active
+            ? {
+                jsonrpc: '2.0',
+                id: 201,
+                method: 'session/prompt',
+                params: {
+                  sessionId: 'recovery-native',
+                  prompt: [{ type: 'text', text: 'uncertain-action' }],
+                },
+              }
+            : { jsonrpc: '2.0', method: 'test/crash' },
+        ),
+      );
+      await waitUntil(() =>
+        sessionMessages.some(
+          (m) => 'method' in m && m.method === AgentMethods.EXITED,
+        ),
+      );
+      expect(
+        sessionMessages.find(
+          (m) => 'method' in m && m.method === AgentMethods.EXITED,
+        ),
+      ).toHaveProperty('params.willRestart', false);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const recovered = await spawn(101, true);
+      if (mode === 'unavailable') {
+        expect(recovered).toHaveProperty(
+          'error.data.code',
+          'session_resume_unavailable',
+        );
+        expect(sockets).toHaveLength(1);
+      } else {
+        expect(recovered).toHaveProperty('result.sessionId', 'recovery-native');
+        await waitUntil(() => sockets.length === 2);
+        sockets[1].send(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 202,
+            method: 'session/prompt',
+            params: {
+              sessionId: 'recovery-native',
+              prompt: [{ type: 'text', text: 'next' }],
+            },
+          }),
+        );
+        await waitUntil(() =>
+          sessionMessages.some((m) => 'id' in m && m.id === 202),
+        );
+        expect(
+          sessionMessages.find((m) => 'id' in m && m.id === 202),
+        ).toHaveProperty('result.stopReason', 'end_turn');
+      }
+      const records = readFileSync(tracePath, 'utf8')
+        .trim()
+        .split('\n')
+        .map(
+          (line) =>
+            JSON.parse(line) as { pid: number; method: string; text?: string },
+        );
+      const pids = [...new Set(records.map((record) => record.pid))];
+      expect(pids).toHaveLength(2);
+      expect(
+        records
+          .filter((record) => record.pid === pids[1])
+          .map((record) => record.method),
+      ).toEqual([
+        'initialize',
+        mode === 'load' ? 'session/load' : 'session/resume',
+        ...(mode === 'unavailable' ? [] : ['session/prompt']),
+      ]);
+      expect(
+        records.filter((record) => record.text === 'uncertain-action'),
+      ).toHaveLength(active ? 1 : 0);
+      await daemon.stop();
+    },
+    15_000,
+  );
 
   it('exits nonzero when the control handshake is rejected', async () => {
     exitSpy = vi

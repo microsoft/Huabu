@@ -71,7 +71,7 @@ interface ManagedAgent {
   status: 'starting' | 'running' | 'stopping' | 'stopped' | 'suspending';
   sessionProfile: SessionProfile;
   idleTimeoutSecs: number;
-  /** Set to true when idle suspension is in progress — suppresses autoRestart */
+  /** Set to true while idle suspension owns process cleanup. */
   idleSuspending: boolean;
   transportLost: boolean;
 }
@@ -440,7 +440,7 @@ export class Agentlet {
       bridge: { name: 'agentlet', version: PROTOCOL_VERSION },
       machine: this.machine,
       capabilities: {
-        autoRestart: true,
+        autoRestart: false,
         bufferLimit: this.options.bufferLimit,
         maxAgents: this.options.maxAgents,
         harnessDiscovery: { version: 2 },
@@ -595,7 +595,8 @@ export class Agentlet {
         });
       } else {
         this.logger.warn('control_before_hello', {
-          message: 'Ignored a control notification before Agentlet registration',
+          message:
+            'Ignored a control notification before Agentlet registration',
         });
       }
       return;
@@ -834,7 +835,6 @@ export class Agentlet {
       cwd = process.cwd();
     }
 
-    const autoRestart = sessionSpec.autoRestart ?? false;
     let agentEnv: NodeJS.ProcessEnv;
     try {
       agentEnv = buildAgentProcessEnv(
@@ -850,6 +850,26 @@ export class Agentlet {
         message: error instanceof Error ? error.message : String(error),
       });
       return;
+    }
+
+    const retiring = params.sessionId
+      ? this.agents.get(params.sessionId)
+      : undefined;
+    if (retiring?.status === 'stopping' || retiring?.transportLost) {
+      const requestSocket = this.controlWs;
+      try {
+        await this.stopManagedAgent(retiring);
+      } catch (error) {
+        if (this.controlWs === requestSocket)
+          this.sendStopFailure(requestId, error);
+        return;
+      }
+      if (
+        this.controlWs !== requestSocket ||
+        this.shutdownInProgress ||
+        this.serverRestartInProgress
+      )
+        return;
     }
 
     // The host times each socket's hello from the moment it opens, so a
@@ -1069,7 +1089,6 @@ export class Agentlet {
 
       const sessionId = bootstrap.sessionId;
 
-
       const managed: ManagedAgent = {
         sessionId,
         ...(params.workloadType ? { workloadType: params.workloadType } : {}),
@@ -1106,63 +1125,25 @@ export class Agentlet {
             params: {
               code,
               signal,
-              willRestart:
-                autoRestart &&
-                code !== 0 &&
-                !managed.idleSuspending &&
-                !wasStopping,
+              willRestart: false,
             },
           };
           managed.ws.send(exitNotification);
         }
 
+        // A later host turn must bootstrap a new process, never reuse this relay.
+        managed.relay?.stop();
+        managed.ws?.close();
+
         if (wasStopping || managed.idleSuspending || this.shutdownInProgress)
           return;
         try {
-          await this.stopAgentProcess(agent);
+          await this.stopManagedAgent(managed);
         } catch (error) {
           this.logger.error('agent_exit_cleanup_failed', {
             sessionId,
             message: error instanceof Error ? error.message : String(error),
           });
-          return;
-        }
-        managed.status = 'stopped';
-
-        // Suppress autoRestart if this exit was caused by idle suspension
-        if (
-          autoRestart &&
-          code !== 0 &&
-          !this.shutdownInProgress &&
-          !managed.transportLost &&
-          !managed.idleSuspending &&
-          !wasStopping
-        ) {
-          this.logger.info('agent_restarting', { sessionId });
-          setTimeout(() => {
-            if (this.agents.has(sessionId) && !this.shutdownInProgress) {
-              if (
-                this.serverRestartInProgress ||
-                managed.status === 'stopping' ||
-                managed.transportLost ||
-                !managed.ws.connected ||
-                !managed.relay
-              )
-                return;
-              agent.start();
-              managed.pid = agent.pid ?? 0;
-              managed.status = 'running';
-              this.logger.info('agent_restarted', {
-                sessionId,
-                pid: managed.pid,
-              });
-            }
-          }, 2000);
-        } else {
-          // Clean up the agent's connection
-          managed.relay?.stop();
-          managed.ws?.close();
-          this.agents.delete(sessionId);
         }
       });
 
@@ -1185,7 +1166,10 @@ export class Agentlet {
           cwd,
         },
         session: bootstrap,
-        capabilities: { autoRestart, bufferLimit: this.options.bufferLimit },
+        capabilities: {
+          autoRestart: false,
+          bufferLimit: this.options.bufferLimit,
+        },
         heartbeatInterval: this.options.heartbeat,
         allowInsecure: this.options.allowInsecure,
         machine: this.machine,

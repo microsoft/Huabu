@@ -40,7 +40,7 @@ pnpm build
 pnpm test
 ```
 
-After building, `pnpm --filter agentlet test` runs the focused filesystem initialization-capability, stdio and harness/bootstrap regressions; embedding workspaces can include them through their normal recursive test command. Set `AGENTLET_FS_PROXY_TEST_ENTRY` to an absolute bundled `fs-proxy.js` path to exercise the production bundle instead of `tsc` output; the harness test uses its sibling `index.js` as the daemon entry.
+After building, `pnpm --filter agentlet test` runs the focused filesystem initialization-capability, stdio, harness/bootstrap, crash-recovery, and cleanup regressions; embedding workspaces can include them through their normal recursive test command. Crash tests use dedicated deterministic ACP processes and loopback test sockets, covering idle/active exits, immediate/delayed recovery, resume/load selection, and failed recovery without prompt replay. Set `AGENTLET_FS_PROXY_TEST_ENTRY` to an absolute bundled `fs-proxy.js` path to exercise the production bundle instead of `tsc` output; the harness test uses its sibling `index.js` as the daemon entry.
 
 ## Run the daemon
 
@@ -88,6 +88,8 @@ With `--enrollment-url`, the daemon authenticates with a credential bound to a k
 
 
 The control and session connections use the same `agentletId`. Each spawned ACP session has its own `sessionId` and WebSocket, so control-channel and session-channel failures remain independent. The machine control channel reconnects automatically; a closed session channel stops that session's relay and is not automatically reconnected.
+
+An ACP process exit immediately stops its relay and closes its session connection. Agentlet reports `agent/exited` with `willRestart: false` and advertises `autoRestart: false`; legacy `sessionSpec.autoRestart` is accepted but no longer starts an uninitialized replacement process. The host may recover on its next new input through an ordinary `server/spawn` carrying the prior native Session ID. That path waits for the old process-tree cleanup, then performs `initialize` followed by capability-selected `session/resume` or `session/load` before registering the replacement relay. Cleanup and recovery failures remain explicit; Agentlet never replays an interrupted prompt.
 
 A `server/shutdown` notification with reason `server_shutting_down` means the host is stopping, not that the user wants the daemon to exit. The daemon stops old managed agents and pending launches, stays alive, and reconnects with the same device identity and credentials after delays of 1, 2, 4, 8, 16, then 30 seconds by default. Attempts continue while the daemon runs; a successful handshake resets the delay. This restores device availability, not running tasks or session relays. Other shutdown reasons and user signals still stop the daemon. A rejected control handshake or HTTP 401/403 upgrade exits nonzero with actionable connection guidance rather than retrying rejected credentials indefinitely.
 
