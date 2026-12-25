@@ -125,6 +125,56 @@ afterEach(() => {
 });
 
 describe('single-line Layers filters', () => {
+  it('prioritizes Agent visibility with overflow while retaining other types and selections', () => {
+    rowWidth = 50;
+    act(() => root.render(<FilterHarness />));
+    const visibleKeys = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-layer-filter-key]'),
+      ).map((button) => button.dataset.layerFilterKey);
+    expect(visibleKeys()).toEqual(['question']);
+    expect(moreButton()).toBeDefined();
+    const question = container.querySelector<HTMLButtonElement>(
+      '[data-layer-filter-key="question"]',
+    );
+    if (!question) throw new Error('Missing visible Agent filter');
+    act(() => question.click());
+    expect(question.getAttribute('aria-pressed')).toBe('true');
+
+    rowWidth = 180;
+    act(() => measure?.());
+    expect(visibleKeys()).toEqual([
+      'question',
+      ...FILTER_KEYS.filter((key) => key !== 'question'),
+    ]);
+    expect(
+      container
+        .querySelector('[data-layer-filter-key="question"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(FILTER_KEYS[FILTER_KEYS.length - 1]).toBe('question');
+
+    rowWidth = 24;
+    act(() => measure?.());
+    expect(visibleKeys()).toEqual([]);
+    const hiddenQuestion = container.querySelector<HTMLButtonElement>(
+      '[aria-label="layers.stopFilteringBy:layers.filterLabels.question"]',
+    );
+    expect(hiddenQuestion?.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('[role="menuitemcheckbox"]')).toBe(
+      hiddenQuestion,
+    );
+    act(() => hiddenQuestion?.click());
+    expect(moreButton().getAttribute('aria-label')).toBe('layers.moreFilters');
+
+    rowWidth = 180;
+    act(() => {
+      root.render(<FilterHarness keys={['image', 'note', 'pdf']} />);
+      measure?.();
+    });
+    expect(visibleKeys()).toEqual(['image', 'note', 'pdf']);
+  });
+
   it('uses 14px subtle Lucide icons across filters and overflow', () => {
     act(() => root.render(<FilterHarness />));
     const icons = container.querySelectorAll('svg');
@@ -178,6 +228,7 @@ describe('single-line Layers filters', () => {
   );
 
   it('preserves hidden selections when widening and narrowing the panel', () => {
+    rowWidth = 24;
     act(() => root.render(<FilterHarness />));
     const question = container.querySelector<HTMLButtonElement>(
       '[aria-label="layers.filterBy:layers.filterLabels.question"]',
@@ -208,9 +259,12 @@ describe('single-line Layers filters', () => {
 
     rowWidth = 50;
     act(() => measure?.());
-    expect(moreButton().getAttribute('aria-label')).toBe(
-      'layers.moreFiltersActive:1',
-    );
+    expect(moreButton().getAttribute('aria-label')).toBe('layers.moreFilters');
+    expect(
+      container
+        .querySelector('[data-layer-filter-key="question"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
     const activeQuestion = container.querySelector<HTMLButtonElement>(
       '[aria-label="layers.stopFilteringBy:layers.filterLabels.question"]',
     );

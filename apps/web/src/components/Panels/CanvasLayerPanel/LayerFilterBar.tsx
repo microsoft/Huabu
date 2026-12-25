@@ -118,8 +118,14 @@ export const LayerFilterBar = ({
     availableKeys.length <= capacity
       ? availableKeys.length
       : Math.max(0, capacity - 1);
-  const visibleKeys = availableKeys.slice(0, visibleCount);
-  const overflowKeys = availableKeys.slice(visibleCount);
+  const orderedKeys = availableKeys.includes('question')
+    ? [
+        'question' as const,
+        ...availableKeys.filter((key) => key !== 'question'),
+      ]
+    : availableKeys;
+  const visibleKeys = orderedKeys.slice(0, visibleCount);
+  const overflowKeys = orderedKeys.slice(visibleCount);
   const activeOverflowCount = overflowKeys.filter((key) =>
     selectedKeys.has(key),
   ).length;
