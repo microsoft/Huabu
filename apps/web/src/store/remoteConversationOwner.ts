@@ -110,9 +110,7 @@ function publishFailure(key: string, error: unknown) {
         lastKnownOwner: state.entries[key]?.lastKnownOwner,
         observation:
           failureObservation(error) ?? state.entries[key]?.observation,
-        ...(error instanceof TypeError ||
-        (error instanceof ApiError &&
-          (error.status === 408 || error.status === 429 || error.status >= 500))
+        ...(isRetryableOwnerFailure(error)
           ? { owner: state.entries[key]?.owner }
           : {}),
         error: error instanceof Error ? error.message : String(error),
@@ -122,6 +120,14 @@ function publishFailure(key: string, error: unknown) {
       },
     },
   }));
+}
+
+function isRetryableOwnerFailure(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof ApiError &&
+      (error.status === 408 || error.status === 429 || error.status >= 500))
+  );
 }
 
 function currentOwner(key: string): AgentConversationOwnerResponse {
@@ -207,6 +213,7 @@ export function refreshConversationOwner(
       if (isSuperseded(key, failureObservation(error), snapshotSerial))
         return currentOwner(key);
       publishFailure(key, error);
+      if (isRetryableOwnerFailure(error)) observers.get(key)?.retry(error);
       throw error;
     })
     .finally(() => {
@@ -230,6 +237,7 @@ const observers = new Map<
     listeners: Set<() => void>;
     address: { canvasId: string; nodeId: string; threadId: string };
     refresh: () => void;
+    retry: (error: unknown) => void;
     dispose: () => void;
     validated: boolean;
   }
@@ -249,9 +257,32 @@ export function subscribeConversationOwner(
     let disposed = false;
     let retryDelay = 500;
     let retryNotBefore = 0;
+    let reconnectRequired = false;
     let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const workspaceId = useWorkspaceStore.getState().workspaceId;
+    const retry = (error: unknown, transportEnded = false) => {
+      if (disposed) return;
+      reconnectRequired ||= transportEnded;
+      const retryAfter = getRateLimitRetryAfterSeconds(error);
+      const deadline =
+        Date.now() + Math.max(retryDelay, (retryAfter ?? 0) * 1000);
+      if (retryNotBefore <= Date.now()) {
+        retryNotBefore = deadline;
+        retryDelay = Math.min(retryDelay * 2, 10_000);
+      } else if (retryAfter !== null) {
+        retryNotBefore = Math.max(retryNotBefore, deadline);
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (
+          reconnectRequired ||
+          useRemoteConversationOwnerStore.getState().entries[key]?.error
+        )
+          refresh();
+      }, retryNotBefore - Date.now());
+    };
     const refresh = () => {
       if (disposed || document.visibilityState === 'hidden') return;
       clearTimeout(timer);
@@ -259,6 +290,7 @@ export function subscribeConversationOwner(
         timer = setTimeout(() => refresh(), retryNotBefore - Date.now());
         return;
       }
+      reconnectRequired = false;
       controller?.abort();
       controller = new AbortController();
       const currentObserver = observers.get(key);
@@ -330,8 +362,7 @@ export function subscribeConversationOwner(
       ).catch((error: unknown) => {
         if (disposed || signal.aborted) return;
         console.error('[conversationOwner] observation failed', error);
-        publishFailure(
-          key,
+        const failure =
           error instanceof ApiError
             ? error
             : new ApiError(
@@ -340,20 +371,9 @@ export function subscribeConversationOwner(
                 error instanceof Error
                   ? error.message
                   : 'Unable to observe the conversation',
-              ),
-        );
-        if (
-          error instanceof ApiError &&
-          error.status !== 408 &&
-          error.status !== 429 &&
-          error.status < 500
-        )
-          return;
-        const retryAfter = getRateLimitRetryAfterSeconds(error);
-        retryNotBefore =
-          Date.now() + Math.max(retryDelay, (retryAfter ?? 0) * 1000);
-        timer = setTimeout(refresh, retryNotBefore - Date.now());
-        retryDelay = Math.min(retryDelay * 2, 10_000);
+              );
+        publishFailure(key, failure);
+        if (isRetryableOwnerFailure(failure)) retry(failure, true);
       });
     };
     const onFocus = () => refresh();
@@ -367,6 +387,7 @@ export function subscribeConversationOwner(
       validated: false,
       address: { canvasId, nodeId, threadId },
       refresh,
+      retry,
       dispose: () => {
         disposed = true;
         controller?.abort();

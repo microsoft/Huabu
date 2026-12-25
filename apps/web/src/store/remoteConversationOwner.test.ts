@@ -383,6 +383,173 @@ it('keeps validated display metadata during an unexpected transport interruption
   );
 });
 
+it.each([
+  new TypeError('Network unavailable'),
+  new ApiError(408, {}, 'Status query timed out'),
+  new ApiError(503, {}, 'Server unavailable'),
+])(
+  'recovers an independent read failure without a new event on the healthy stream: %s',
+  async (error) => {
+    observe();
+    receive(snapshot());
+    const oldReceive = receive;
+    const oldSignal = signal;
+    mocks.getOwner.mockRejectedValueOnce(error);
+    await expect(
+      refreshConversationOwner('child', 'node-agent', 'thread'),
+    ).rejects.toBe(error);
+    expect(useRemoteConversationOwnerStore.getState().entries[key]?.error).toBe(
+      error.message,
+    );
+    await vi.advanceTimersByTimeAsync(499);
+    expect(mocks.stream).toHaveBeenCalledOnce();
+    expect(oldSignal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.stream).toHaveBeenCalledTimes(2);
+    expect(oldSignal.aborted).toBe(true);
+    oldReceive(snapshot(99, { ...owner, nodeId: 'another-owner' }));
+    expect(useRemoteConversationOwnerStore.getState().entries[key]?.error).toBe(
+      error.message,
+    );
+    receive(snapshot());
+    expect(
+      useRemoteConversationOwnerStore.getState().entries[key]?.error,
+    ).toBeUndefined();
+    expect(mocks.getOwner).toHaveBeenCalledOnce();
+  },
+);
+
+it('shares independent-read and transport retries, respects Retry-After and increases backoff', async () => {
+  observe();
+  observe();
+  receive(snapshot());
+  const limited = new ApiError(
+    429,
+    { details: { retryAfterSeconds: 5 } },
+    'Rate limited',
+  );
+  mocks.getOwner.mockRejectedValueOnce(limited);
+  await expect(
+    refreshConversationOwner('child', 'node-agent', 'thread'),
+  ).rejects.toBe(limited);
+  fail(new ApiError(503, {}, 'Transport lost'));
+  await vi.advanceTimersByTimeAsync(0);
+  window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(mocks.stream).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  fail(new ApiError(503, {}, 'Still unavailable'));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.stream).toHaveBeenCalledTimes(3);
+  receive(snapshot());
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.stream).toHaveBeenCalledTimes(3);
+});
+
+it('defers independent-read recovery while hidden and cancels it with the final subscriber', async () => {
+  const stop = observe();
+  receive(snapshot());
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  mocks.getOwner.mockRejectedValueOnce(new ApiError(408, {}, 'Timed out'));
+  await expect(
+    refreshConversationOwner('child', 'node-agent', 'thread'),
+  ).rejects.toMatchObject({ status: 408 });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(mocks.stream).toHaveBeenCalledOnce();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+  fail(new ApiError(503, {}, 'Failed again'));
+  await vi.advanceTimersByTimeAsync(0);
+  stop();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+});
+
+it('does not reconnect a healthy stream after an intervening successful owner read', async () => {
+  observe();
+  receive(snapshot());
+  mocks.getOwner.mockRejectedValueOnce(new ApiError(503, {}, 'Temporary'));
+  await expect(
+    refreshConversationOwner('child', 'node-agent', 'thread'),
+  ).rejects.toMatchObject({ status: 503 });
+  await refreshConversationOwner('child', 'node-agent', 'thread');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(mocks.stream).toHaveBeenCalledOnce();
+});
+
+it('still reconnects a failed transport when an independent read clears its error', async () => {
+  observe();
+  receive(snapshot());
+  fail(new ApiError(503, {}, 'Transport lost'));
+  await vi.advanceTimersByTimeAsync(0);
+  await refreshConversationOwner('child', 'node-agent', 'thread');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(mocks.stream).toHaveBeenCalledTimes(2);
+});
+
+it.each([401, 403, 404, 409])(
+  'does not automatically retry a refused owner read with status %s',
+  async (status) => {
+    observe();
+    receive(snapshot());
+    mocks.getOwner.mockRejectedValueOnce(new ApiError(status, {}, 'Refused'));
+    await expect(
+      refreshConversationOwner('child', 'node-agent', 'thread'),
+    ).rejects.toMatchObject({ status });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(mocks.stream).toHaveBeenCalledOnce();
+  },
+);
+
+it('keeps recovery blocked by a mismatched owner until a valid snapshot arrives', async () => {
+  observe();
+  receive(snapshot());
+  mocks.getOwner.mockRejectedValueOnce(new ApiError(408, {}, 'Timed out'));
+  await expect(
+    refreshConversationOwner('child', 'node-agent', 'thread'),
+  ).rejects.toMatchObject({ status: 408 });
+  await vi.advanceTimersByTimeAsync(500);
+  receive(snapshot(1, { ...owner, nodeId: 'wrong-node' }));
+  expect(useRemoteConversationOwnerStore.getState().entries[key]?.error).toBe(
+    'The Agent conversation owner changed',
+  );
+  receive(snapshot(2));
+  expect(
+    useRemoteConversationOwnerStore.getState().entries[key]?.error,
+  ).toBeUndefined();
+});
+
+it('does not let an older observation clear a newer failure during recovery', async () => {
+  observe();
+  const observation = { epoch: 'server', revision: 5 };
+  receive(snapshot(1, { ...owner, observation }));
+  const error = new ApiError(
+    503,
+    { details: { observation: { ...observation, revision: 6 } } },
+    'Newer failure',
+  );
+  mocks.getOwner.mockRejectedValueOnce(error);
+  await expect(
+    refreshConversationOwner('child', 'node-agent', 'thread'),
+  ).rejects.toBe(error);
+  await vi.advanceTimersByTimeAsync(500);
+  receive(snapshot(1, { ...owner, observation }));
+  expect(useRemoteConversationOwnerStore.getState().entries[key]?.error).toBe(
+    error.message,
+  );
+  receive(
+    snapshot(2, { ...owner, observation: { ...observation, revision: 7 } }),
+  );
+  expect(
+    useRemoteConversationOwnerStore.getState().entries[key]?.error,
+  ).toBeUndefined();
+});
+
 it('keeps a shared explicit read alive until its last caller cancels', async () => {
   mocks.getOwner.mockImplementation(
     (_canvas, _thread, requestSignal: AbortSignal) =>
