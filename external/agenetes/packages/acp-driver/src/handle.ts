@@ -466,8 +466,18 @@ export class AcpAgentHandle<
       (turn) => turn.meta?.stopReason !== NOT_STARTED_STOP_REASON,
     );
     const sourceState = recoveryInput?.state;
+    const liveEntry = acpSessionRegistry.get(
+      this.resolveAgentletId(),
+      this.sessionThreadId,
+      this.spec.namespace,
+    );
+    const repairingCommittedSession =
+      liveEntry?.profileId === this.spec.spec.binding.profileId &&
+      liveEntry.persistedToDisk &&
+      liveEntry.client.isClosed;
 
     if (
+      !repairingCommittedSession &&
       turns.length > 0 &&
       (forkInput !== undefined ||
         sourceState?.driverState.sessionId === undefined)
@@ -479,6 +489,7 @@ export class AcpAgentHandle<
       return await this.openSession(sourceState, logger);
     } catch (error) {
       if (
+        repairingCommittedSession ||
         !(error instanceof AcpServiceError) ||
         error.code !== 'session_resume_unavailable' ||
         turns.length === 0

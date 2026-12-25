@@ -82,7 +82,7 @@ function durableContext(
   };
 }
 
-function sessionEntry() {
+function sessionEntry(isClosed = false) {
   const prompt = vi.fn(
     async (
       ..._args: unknown[]
@@ -92,7 +92,7 @@ function sessionEntry() {
   );
   return {
     entry: {
-      client: { prompt },
+      client: { prompt, isClosed, shutdown: vi.fn() },
       sessionId: 'fresh_session',
       profileId: 'profile_1',
       namespace: spec.namespace,
@@ -476,6 +476,7 @@ describe('ACP durable history recovery', () => {
         },
       },
     });
+
     expect(sessionMocks.ensureAcpSession.mock.calls[1]?.[0]).toMatchObject({
       profileExecutionRevision: 7,
       priorState: {
@@ -508,6 +509,31 @@ describe('ACP durable history recovery', () => {
       }),
       { type: 'text', text: 'current request' },
     ]);
+  });
+
+  it('does not replace a committed live session or replay stale history when native repair fails', async () => {
+    const { entry, prompt } = sessionEntry(true);
+    entry.persistedToDisk = true;
+    acpSessionRegistry.set('machine-a', spec.threadId, entry);
+    const failure = new AcpServiceError(
+      'session_resume_unavailable',
+      'native session is gone',
+    );
+    sessionMocks.ensureAcpSession.mockRejectedValueOnce(failure);
+    const authorizeHistoryLoad = vi.fn();
+    const handle = new AcpAgentHandle(
+      spec,
+      durableContext(authorizeHistoryLoad),
+    );
+    await expect(
+      handle.run(submission, { overlay: emptyAcpOverlay(), logger }).next(),
+    ).rejects.toBe(failure);
+    expect(sessionMocks.ensureAcpSession).toHaveBeenCalledOnce();
+    expect(authorizeHistoryLoad).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(
+      acpSessionRegistry.get('machine-a', spec.threadId, spec.namespace),
+    ).toBe(entry);
   });
 
   it('omits historical image bodies from the text replay', async () => {

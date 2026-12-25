@@ -106,7 +106,12 @@ beforeEach(() => {
           : {
               result:
                 message.method === 'initialize'
-                  ? { protocolVersion: 1, agentCapabilities: {} }
+                  ? {
+                      protocolVersion: 1,
+                      agentCapabilities: {
+                        sessionCapabilities: { resume: {} },
+                      },
+                    }
                   : { sessionId: `session-${agents.indexOf(this)}` },
             }),
       }),
@@ -131,6 +136,75 @@ afterEach(() => {
 });
 
 describe('cleanup failure ownership', () => {
+  it('closes the failed transport immediately and awaits cleanup before resuming the same identity', async () => {
+    const { daemon } = fixture();
+    let finish = () => {};
+    const stop = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    Reflect.set(daemon, 'stopAgentProcess', stop);
+    const close = vi
+      .spyOn(WsClient.prototype, 'close')
+      .mockImplementation(() => {});
+    const relayStop = vi.spyOn(Relay.prototype, 'stop');
+    await spawn(daemon, 1, true);
+    agents[0].emit('exit', 17, null);
+    expect(close).toHaveBeenCalledOnce();
+    expect(relayStop).toHaveBeenCalled();
+    expect(tracked(daemon, 'agents').size).toBe(1);
+    const recovery = invoke(daemon, 'handleSpawn', 2, {
+      appId: 'app-1',
+      sessionId: 'session-0',
+      sessionSpec: { command: 'test-agent-not-executed', autoRestart: true },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agents).toHaveLength(1);
+    expect(stop).toHaveBeenCalledOnce();
+    finish();
+    await vi.advanceTimersByTimeAsync(300);
+    await recovery;
+    expect(agents).toHaveLength(2);
+    expect(tracked(daemon, 'agents').size).toBe(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(agents).toHaveLength(2);
+  });
+
+  it('retains failed exit cleanup and refuses recovery until an explicit retry succeeds', async () => {
+    const { daemon, logger, responses } = fixture();
+    const stop = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('exit cleanup failed'));
+    Reflect.set(daemon, 'stopAgentProcess', stop);
+    vi.spyOn(WsClient.prototype, 'close').mockImplementation(() => {});
+    await spawn(daemon, 1, true);
+    agents[0].emit('exit', 17, null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logger.error).toHaveBeenCalledWith(
+      'agent_exit_cleanup_failed',
+      expect.any(Object),
+    );
+    expect(tracked(daemon, 'agents').size).toBe(1);
+    stop.mockRejectedValueOnce(new Error('retry cleanup failed'));
+    await invoke(daemon, 'handleSpawn', 2, {
+      appId: 'app-1',
+      sessionId: 'session-0',
+      sessionSpec: { command: 'test-agent-not-executed' },
+    });
+    expect(responses).toHaveBeenLastCalledWith(
+      2,
+      undefined,
+      expect.objectContaining({
+        data: { code: 'agent_stop_failed', stillRunning: true },
+      }),
+    );
+    expect(agents).toHaveLength(1);
+    await invoke(daemon, 'handleStop', 3, { sessionId: 'session-0' });
+    expect(tracked(daemon, 'agents').size).toBe(0);
+  });
+
   it.each(['during cleanup', 'during restart delay'])(
     'does not restart after session transport loss %s',
     async (phase) => {
