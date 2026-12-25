@@ -1484,6 +1484,7 @@
     "showEarlierTurns": "Show {{count}} earlier turns",
     "loadingEarlierTurns": "Loading earlier turns…",
     "backToBottom": "Back to bottom",
+    "previousQuestion": "Go to previous question",
     "returnToReadingPosition": "Back to last reading position",
     "readingPositionUnavailable": "Your previous reading position is no longer available.",
     "newMessage": "New message",

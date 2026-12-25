@@ -1484,6 +1484,7 @@
     "showEarlierTurns": "显示更早的 {{count}} 个轮次",
     "loadingEarlierTurns": "正在加载更早的轮次…",
     "backToBottom": "回到底部",
+    "previousQuestion": "跳到上一条提问",
     "returnToReadingPosition": "回到上次浏览处",
     "readingPositionUnavailable": "之前的阅读位置已不可用。",
     "newMessage": "新消息",

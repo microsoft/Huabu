@@ -781,6 +781,32 @@ async function mockHistory(
   return requests;
 }
 
+test('navigate loaded questions from the bottom and return to latest', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 350 });
+  const requests = await mockHistory(page, { total: 3 });
+  await page.goto('/playground/chat-performance?mode=history');
+  const up = page.getByRole('button', { name: 'Go to previous question' });
+  const down = page.getByRole('button', { name: 'Back to bottom' });
+  await expect(up).toBeVisible();
+  await expect(down).toBeHidden();
+  for (const turn of [2, 1, 0]) {
+    await up.click();
+    await expect
+      .poll(async () => {
+        const row = await anchor(page);
+        return row.id === `turn-${turn}:0` && Math.abs(row.offset) <= 1;
+      })
+      .toBe(true);
+  }
+  await expect(up).toBeHidden();
+  await down.click();
+  await expect(down).toBeHidden();
+  await expect(up).toBeVisible();
+  expect(requests).toEqual(['latest']);
+});
+
 for (const width of [1280, 390]) {
   test(`fills short history without a scroll gesture at ${width}px`, async ({
     page,

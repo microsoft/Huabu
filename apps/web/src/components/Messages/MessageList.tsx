@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   memo,
   useCallback,
@@ -231,6 +231,21 @@ function VirtualMessageList({
     });
   }
   const [away, setAway] = useState(false);
+  const [readingRow, setReadingRow] = useState<{
+    id: string;
+    clipped: boolean;
+  }>();
+  const previousQuestion = useMemo(() => {
+    if (!readingRow) return;
+    const top = ids.indexOf(readingRow.id);
+    for (let i = readingRow.clipped ? top : top - 1; i >= 0; i--) {
+      const id = ids[i];
+      if (!id) break;
+      const message = byId.get(id);
+      if (!message) break;
+      if (message.role === 'user' && !superseded.has(id)) return id;
+    }
+  }, [readingRow, ids, byId, superseded]);
   const updateAway = useCallback(() => {
     if (!scroller) return;
     const gap =
@@ -343,6 +358,11 @@ function VirtualMessageList({
     const next = captureMessageListScrollAnchor(scroller);
     if (!next) return;
     anchor.current = next;
+    const id = next.messageId;
+    const clipped = next.offsetTop < -1;
+    setReadingRow((row) =>
+      row?.id === id && row.clipped === clipped ? row : { id, clipped },
+    );
     rememberMessageListScrollAnchor(scroller, viewKey, next);
   }, [scroller, viewKey]);
 
@@ -1368,6 +1388,31 @@ function VirtualMessageList({
           data-chat-empty-disclaimer
         >
           {t('chat.aiContentDisclaimer')}
+        </div>
+      ) : null}
+      {previousQuestion && !showScrollLoading && !isHistoryLoading ? (
+        <div
+          className={`absolute left-1/2 z-10 -translate-x-1/2 ${away ? 'bottom-12' : 'bottom-2'}`}
+        >
+          <Button
+            variant="outline"
+            shape="pill"
+            tone="neutral"
+            size="field"
+            iconOnly
+            title={t('chat.previousQuestion')}
+            aria-label={t('chat.previousQuestion')}
+            className="h-8 text-xs shadow-sm"
+            onClick={() => {
+              scroller?.focus({ preventScroll: true });
+              takeControl();
+              // A second click can arrive before the new anchor settles.
+              setReadingRow({ id: previousQuestion, clipped: false });
+              jump(previousQuestion);
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+          </Button>
         </div>
       ) : null}
       {away ? (
