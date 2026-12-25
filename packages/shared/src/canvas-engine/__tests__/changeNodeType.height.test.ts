@@ -42,7 +42,7 @@ describe('CHANGE_NODE_TYPE height ownership', () => {
     expect(frame).toMatchObject({
       ...note,
       type: 'frame',
-      data: { content: '**intro**', sizing: 'manual' },
+      data: { content: '**intro**', sizing: 'hug' },
     });
     expect(frame.data).not.toHaveProperty('autoHeight');
     expect(frame.data).not.toHaveProperty('heightMode');

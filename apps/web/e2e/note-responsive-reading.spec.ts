@@ -58,36 +58,92 @@ test('a Note becomes a Frame with the same Markdown and editable introduction af
   await expect.poll(stored).toMatchObject({
     id: 'node-reader',
     type: 'frame',
-    data: { content: '# Reader\n\nKeep **this passage**.' },
+    data: { content: '# Reader\n\nKeep **this passage**.', sizing: 'hug' },
   });
   await page.reload();
-  await card.getByRole('button', { name: 'Frame introduction' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Frame introduction' });
-  await expect(dialog.locator('strong')).toHaveText('this passage');
-  await dialog.getByRole('button', { name: 'Edit introduction' }).click();
-  await dialog.getByRole('textbox').fill('New **introduction**');
-  await dialog.getByRole('button', { name: 'Save' }).click();
+  await card.click();
+  const toolbar = page.locator('.node-floating-toolbar');
+  const notes = toolbar.getByRole('button', { name: 'Notes', exact: true });
+  await expect(notes).toBeVisible();
+  const actions = toolbar.getByRole('button', {
+    name: /^(Layout|Notes|More)$/,
+  });
+  await expect(actions.nth(0)).toHaveAccessibleName('Layout');
+  await expect(actions.nth(1)).toHaveAccessibleName('Notes');
+  await expect(actions.nth(2)).toHaveAccessibleName('More');
+  await notes.click();
+  const editor = page.locator(
+    '.milkdown-note-preview .ProseMirror[contenteditable="true"]',
+  );
+  await expect(editor.locator('strong')).toHaveText('this passage');
+  await editor.fill('New introduction');
   await expect.poll(stored).toMatchObject({
     id: 'node-reader',
     type: 'frame',
-    data: { content: 'New **introduction**' },
+    data: { content: '# New introduction' },
   });
   await page.reload();
-  await expect(card.locator('[data-frame-intro] strong')).toHaveText(
-    'introduction',
+  await expect(card.locator('[data-frame-intro]')).toHaveText(
+    'New introduction',
   );
   await card.click();
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Unframe' }).click();
-  await expect
-    .poll(stored)
-    .toMatchObject({
-      id: 'node-reader',
-      type: 'note',
-      data: { content: 'New **introduction**' },
-    });
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'note',
+    data: { content: '# New introduction' },
+  });
   await page.reload();
-  await expect(card.locator('.ProseMirror strong')).toHaveText('introduction');
+  await expect(card.locator('.ProseMirror')).toHaveText('New introduction');
+});
+
+test('a first drop hides the introduction without moving the Hug target until release', async ({
+  page,
+}) => {
+  const note = await mountNote(page, 'Incoming note');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-target',
+              nodeType: 'frame',
+              data: { label: 'Target', content: 'Read this', sizing: 'hug' },
+              position: { x: 680, y: 100 },
+              size: { width: 360, height: 300 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const frame = page.locator('.react-flow__node[data-id="node-target"]');
+  const intro = frame.locator('[data-frame-intro]');
+  await expect(intro).toBeVisible();
+  const before = await frame.boundingBox();
+  const from = await note.boundingBox();
+  if (!before || !from) throw new Error('Missing drag geometry');
+  await page.mouse.move(from.x + 80, from.y + 80);
+  await page.mouse.down();
+  const enter = () =>
+    page.mouse.move(before.x + 90, before.y + 110, { steps: 12 });
+  await enter();
+  await expect(intro).toBeHidden();
+  expect(await frame.boundingBox()).toEqual(before);
+  await page.mouse.move(from.x + 80, from.y + 80, { steps: 12 });
+  await expect(intro).toBeVisible();
+  await enter();
+  await expect(intro).toBeHidden();
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await frame.boundingBox())?.width)
+    .toBeGreaterThan(before.width);
+  await expect(intro).toBeHidden();
 });
 
 test('dragging text moves the Note before and after selection', async ({

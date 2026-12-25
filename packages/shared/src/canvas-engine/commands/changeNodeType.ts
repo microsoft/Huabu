@@ -73,7 +73,7 @@ const changeNodeType: CommandDefinition<Cmd> = {
       if (cmd.to === 'frame') {
         delete data.heightMode;
         delete data.measuredSize;
-        data.sizing = 'manual';
+        data.sizing = 'hug';
         if (data.label && data.labelSource !== 'agent')
           data.labelSource = 'user';
         const size = getNodeSize(n);

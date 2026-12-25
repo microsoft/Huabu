@@ -22,7 +22,7 @@ The recent-conversation GET includes its Space existence check inside that same 
 
 ### Frame introductions
 
-Frames optionally carry authored Markdown in `data.content`, using the same node record, body revision checks and inline hydration as Notes. No cover node, reference or duplicate summary is required. Existing Frames without text need no migration. The Note toolbar's “Expand into frame” uses `CHANGE_NODE_TYPE` to retain the ID, Markdown, provenance, title, position, parent and edges while replacing Note height ownership with manual Frame sizing. PDF-owned Notes cannot be promoted. `DISSOLVE_FRAME` rehomes children and keeps a nonblank introduction as a Note with the Frame's ID and edges. Frames without a body are removed as before.
+Frames optionally carry authored Markdown in `data.content`, using the same node record, body revision checks and inline hydration as Notes. No cover node, reference or duplicate summary is required. Existing Frames without text need no migration. The Note toolbar's “Expand into frame” uses `CHANGE_NODE_TYPE` to retain the ID, Markdown, provenance, title, position, parent and edges while replacing Note height ownership with Hug Frame sizing. PDF-owned Notes cannot be promoted. `DISSOLVE_FRAME` rehomes children and keeps a nonblank introduction as a Note with the Frame's ID and edges. Frames without a body are removed as before.
 
 ### Authored node properties and PDF notes
 

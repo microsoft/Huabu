@@ -610,7 +610,7 @@ test('a Frame introduction replaces only the overview directory without moving c
   await expect(owner).toHaveCount(0);
   await expect(
     shell(page, 'outer').locator('[data-frame-header] button'),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await zoomTo(page, 0.2);
   await expect(owner.locator('[data-frame-intro]')).toContainText(
     'Remote approvals',

@@ -10,6 +10,7 @@ import type { Node } from '@xyflow/react';
 
 const RETAINABLE_NODE_TYPES = new Set([
   'note',
+  'frame',
   'data',
   'text',
   'pdf',

@@ -3,14 +3,7 @@
 
 import { useInternalNode } from '@xyflow/react';
 import clsx from 'clsx';
-import {
-  BookOpen,
-  Columns3,
-  Grid2x2,
-  Move,
-  Rows3,
-  Ungroup,
-} from 'lucide-react';
+import { Columns3, Grid2x2, Move, Rows3, Ungroup } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -35,13 +28,13 @@ import {
 } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar.tsx';
 import { Input } from '@/components/Common/Input.tsx';
-import { Modal } from '@/components/Common/Modal';
-import { TextArea } from '@/components/Common/TextArea';
-import { MilkdownPreview } from '@/components/Milkdown/MilkdownPreview';
 import { MissingFileBanner } from '@/components/Nodes/MissingFileBanner.tsx';
 import { NodeWrapper } from '@/components/Nodes/NodeWrapper.tsx';
+import { NODE_ICON } from '@/config/nodeIcons';
 import { canStartEditing } from '@/store/canvasPresence/editLock';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore.ts';
+import useCanvasStore from '@/store/canvasStore.ts';
+import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
 
 import { FRAME_DESIGN_CONFIG, frameVisualMetricsForSize } from './frameDesign';
 import { FrameHeader } from './FrameHeader.tsx';
@@ -263,18 +256,12 @@ export const FrameNode = memo(
       });
     };
 
-    const [introOpen, setIntroOpen] = useState(false);
+    const receivingDrop = useGesturePreviewStore((s) =>
+      s.enteringFrameIds.has(id),
+    );
     const content = typeof data.content === 'string' ? data.content : '';
     const FrameActions = (
       <>
-        <Button
-          variant="ghost"
-          iconOnly
-          title={t('node.frameIntro')}
-          onClick={() => setIntroOpen(true)}
-        >
-          <BookOpen />
-        </Button>
         <DropdownMenu
           floating
           placement="bottom"
@@ -355,6 +342,15 @@ export const FrameNode = memo(
             </div>
           )}
         </DropdownMenu>
+        <FloatingToolbar.ActionButton
+          title={t('node.notes')}
+          onClick={(event) => {
+            event.stopPropagation();
+            openPreviewNode(id, { userInitiated: true });
+          }}
+        >
+          <NODE_ICON.note />
+        </FloatingToolbar.ActionButton>
       </>
     );
 
@@ -457,7 +453,6 @@ export const FrameNode = memo(
           accent={frameAccent}
           instructionKind={instructionFrameKind}
           directAgentCount={directAgentCount}
-          onOpenIntro={content.trim() ? () => setIntroOpen(true) : undefined}
         >
           <span className="invisible col-start-1 row-start-1 min-w-0 truncate font-semibold whitespace-pre">
             {draftLabel || ' '}
@@ -510,7 +505,7 @@ export const FrameNode = memo(
             }}
           />
         </FrameHeader>
-        {childCount === 0 && rows.length > 0 && (
+        {childCount === 0 && !receivingDrop && rows.length > 0 && (
           <div
             data-frame-intro=""
             className="text-fg-muted pointer-events-none absolute overflow-hidden break-words select-none"
@@ -581,102 +576,13 @@ export const FrameNode = memo(
               id={id}
               title={label}
               childCount={childCount}
-              summary={summary}
-              intro={rows}
+              summary={receivingDrop ? '' : summary}
+              intro={receivingDrop ? undefined : rows}
               accent={frameAccent}
             />
-            {introOpen && (
-              <FrameIntro
-                id={id}
-                content={content}
-                onClose={() => setIntroOpen(false)}
-              />
-            )}
           </div>
         )}
       </NodeWrapper>
     );
   },
 );
-
-function FrameIntro({
-  id,
-  content,
-  onClose,
-}: {
-  id: string;
-  content: string;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const canvasId = useCanvasStore((s) => s.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
-  const update = useCanvasStore((s) => s.updateNodeData);
-  const [edit, setEdit] = useState(() =>
-    canWrite && !content.trim() ? { original: content, draft: content } : null,
-  );
-  const changed = edit && edit.original !== content;
-  return (
-    <Modal
-      isOpen
-      title={t('node.frameIntro')}
-      onClose={onClose}
-      closeOnBackdropClick={!edit}
-      className="nodrag nopan nowheel w-[min(92vw,640px)]"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            {t(edit ? 'actions.cancel' : 'actions.close')}
-          </Button>
-          {canWrite &&
-            (edit ? (
-              <Button
-                disabled={changed || edit.draft === edit.original}
-                onClick={() => {
-                  if (!canStartEditing(id)) return;
-                  update(id, { content: edit.draft });
-                  onClose();
-                }}
-              >
-                {t('actions.save')}
-              </Button>
-            ) : (
-              <Button
-                onClick={() => {
-                  if (canStartEditing(id))
-                    setEdit({ original: content, draft: content });
-                }}
-              >
-                {t('node.editFrameIntro')}
-              </Button>
-            ))}
-        </>
-      }
-    >
-      {edit ? (
-        <>
-          <TextArea
-            aria-label={t('node.frameIntro')}
-            placeholder={t('node.frameIntroHint')}
-            className="min-h-64 w-full"
-            value={edit.draft}
-            onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
-          />
-          {changed && (
-            <p role="alert" className="text-danger">
-              {t('node.frameIntroChanged')}
-            </p>
-          )}
-        </>
-      ) : (
-        <div className="max-h-[60vh] overflow-auto">
-          <MilkdownPreview
-            markdown={content}
-            canvasId={canvasId ?? undefined}
-            previewMode
-          />
-        </div>
-      )}
-    </Modal>
-  );
-}

@@ -140,7 +140,8 @@ export function settleActivePreviewTab(
   const target = workspace.tabs[tabId]?.target;
   if (target?.kind !== 'node') return;
   const node = nodes.find((candidate) => candidate.id === target.nodeId);
-  if (node?.type === 'note' || node?.type === 'text') settle(node.id);
+  if (node?.type === 'note' || node?.type === 'frame' || node?.type === 'text')
+    settle(node.id);
 }
 
 const tabCollisionDetection: CollisionDetection = (args) => {

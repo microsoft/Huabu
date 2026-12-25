@@ -262,7 +262,7 @@ export function openPreviewNode(
   }
   if (
     tabId &&
-    openedNode?.type === 'note' &&
+    (openedNode?.type === 'note' || openedNode?.type === 'frame') &&
     options?.focusEditor !== false &&
     !options?.preserveFocus
   ) {

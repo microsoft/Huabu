@@ -5454,7 +5454,9 @@ const useCanvasStore = create<RFState>()(
               height: size.height,
             };
           });
-          useGesturePreviewStore.getState().setFrameFitPreviews(aligned);
+          useGesturePreviewStore
+            .getState()
+            .setFrameFitPreviews(aligned, enteringByFrame.keys());
         };
 
         // ── Where the drop would land ────────────────────────────────
@@ -5491,7 +5493,13 @@ const useCanvasStore = create<RFState>()(
           : undefined;
         const gridCfg = readFrameGridConfig(targetFrame);
 
-        if (enteringFrameId && targetFrame && !gridCfg) {
+        // A first child would make an empty Hug target follow the pointer.
+        // Keep the drop surface stable until release, then fit normally.
+        const firstDrop =
+          enteringFrameId &&
+          draggedNodes.length === 1 &&
+          !liveNodes.some((node) => node.parentId === enteringFrameId);
+        if (enteringFrameId && targetFrame && !gridCfg && !firstDrop) {
           projectedGestureNodes = projectNodeIntoFrame(
             projectedGestureNodes,
             draggedNode.id,
