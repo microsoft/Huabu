@@ -39,6 +39,57 @@ async function mountNote(page: Page, content: string) {
   return page.locator('.react-flow__node[data-id="node-reader"]');
 }
 
+test('a Note becomes a Frame with the same Markdown and editable introduction after reload', async ({
+  page,
+}) => {
+  const card = await mountNote(page, '# Reader\n\nKeep **this passage**.');
+  await card.click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Expand into frame' }).click();
+  await expect(card.locator('[data-frame-intro] strong')).toHaveText(
+    'this passage',
+  );
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const stored = async () => {
+    const response = await page.request.get(`/api/canvas/${canvasId}`);
+    expect(response.ok()).toBe(true);
+    return (await response.json()).state.nodes[0];
+  };
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'frame',
+    data: { content: '# Reader\n\nKeep **this passage**.' },
+  });
+  await page.reload();
+  await card.getByRole('button', { name: 'Frame introduction' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Frame introduction' });
+  await expect(dialog.locator('strong')).toHaveText('this passage');
+  await dialog.getByRole('button', { name: 'Edit introduction' }).click();
+  await dialog.getByRole('textbox').fill('New **introduction**');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'frame',
+    data: { content: 'New **introduction**' },
+  });
+  await page.reload();
+  await expect(card.locator('[data-frame-intro] strong')).toHaveText(
+    'introduction',
+  );
+  await card.click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Unframe' }).click();
+  await expect
+    .poll(stored)
+    .toMatchObject({
+      id: 'node-reader',
+      type: 'note',
+      data: { content: 'New **introduction**' },
+    });
+  await page.reload();
+  await expect(card.locator('.ProseMirror strong')).toHaveText('introduction');
+});
+
 test('dragging text moves the Note before and after selection', async ({
   page,
 }) => {

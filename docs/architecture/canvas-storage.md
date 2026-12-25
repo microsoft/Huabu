@@ -20,6 +20,10 @@ The recent-conversation GET includes its Space existence check inside that same 
 
 ## 2. Disk Layout
 
+### Frame introductions
+
+Frames optionally carry authored Markdown in `data.content`, using the same node record, body revision checks and inline hydration as Notes. No cover node, reference or duplicate summary is required. Existing Frames without text need no migration. The Note toolbar's “Expand into frame” uses `CHANGE_NODE_TYPE` to retain the ID, Markdown, provenance, title, position, parent and edges while replacing Note height ownership with manual Frame sizing. PDF-owned Notes cannot be promoted. `DISSOLVE_FRAME` rehomes children and keeps a nonblank introduction as a Note with the Frame's ID and edges. Frames without a body are removed as before.
+
 ### Authored node properties and PDF notes
 
 Node data optionally carries `properties: Record<string, string | number | boolean | string[]>` and `propertyDisplayKeys: string[]`. These are authored fields, initially exposed on Note and PDF, without a property schema registry. Human content PUTs and agent `MERGE_NODE_DATA` patches share keywise property merging: `{"year": 2026}` changes only `year`, `{"year": null}` deletes it, and `{}` changes nothing. The patch is applied to the record as stored at the moment of the write and no revision protects it: different keys never conflict, the same key is last-writer-wins, and a list value is one value (the format has no per-item add or remove). Display keys replace the whole ordered priority list, shared by property rows and PDF cards; unlisted existing keys follow in object-key order, duplicates and missing keys are ignored, and `[]` uses object-key order rather than hiding properties. Reordering saves the complete resolved key list; renaming retains its position and adding appends.

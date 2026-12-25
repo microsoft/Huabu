@@ -5,14 +5,18 @@ import { noop, type CommandDefinition } from './types.js';
 import { getHeightPolicy } from '../height/policy.js';
 import { pdfNoteIds } from '../pdfNotes.js';
 import { stripMarkdown } from '../utils/markdown.js';
-import { isAlwaysAutoHeightNodeType } from '../utils/nodeSizes.js';
+import {
+  getNodeDefaultSize,
+  getNodeSize,
+  isAlwaysAutoHeightNodeType,
+} from '../utils/nodeSizes.js';
 
 import type { CanvasCommand } from '../../index.js';
 
 type Cmd = Extract<CanvasCommand, { type: 'CHANGE_NODE_TYPE' }>;
 
 /**
- * Convert a node between `text` and `note` types.
+ * Convert text ↔ note or promote a Note to a Frame with its Markdown intact.
  *
  * Both types share a `content: string` field, so the textual payload is
  * preserved across conversions. Note-only metadata (block-level
@@ -55,6 +59,8 @@ const changeNodeType: CommandDefinition<Cmd> = {
       return noop(state, 'invalid-target');
     }
     if (target.type === cmd.to) return noop(state);
+    if (cmd.to === 'frame' && target.type !== 'note')
+      return noop(state, 'invalid-target');
 
     const nextNodes = state.nodes.map((n) => {
       if (n.id !== cmd.nodeId) return n;
@@ -64,6 +70,25 @@ const changeNodeType: CommandDefinition<Cmd> = {
       // Measured against the source type's reference width and renderer.
       // See the note on the file's doc comment.
       delete data.autoHeight;
+      if (cmd.to === 'frame') {
+        delete data.heightMode;
+        delete data.measuredSize;
+        data.sizing = 'manual';
+        if (data.label && data.labelSource !== 'agent')
+          data.labelSource = 'user';
+        const size = getNodeSize(n);
+        const fallback = getNodeDefaultSize('frame');
+        return {
+          ...n,
+          type: cmd.to,
+          data,
+          style: {
+            ...n.style,
+            width: size.width || fallback.width,
+            height: size.height || fallback.height,
+          },
+        };
+      }
       if (cmd.to === 'text') {
         // `text` is always content-driven, so an ownership flag on it is
         // a field `resolveHeightMode` ignores and a later conversion back

@@ -14,7 +14,9 @@ The canvas and `/playground/frame-zoom` use the same policy. No global focus or 
 
 Unseen node dots share the visible Frame owner used for hit testing. A collapsed subtree has one dot, including any changes to the Frame itself. Clicking a grouped dot fits the Frame without marking descendants seen. Opening the Frame redistributes marks to the next visible owners.
 
-The controller uses the visible canvas area and stored node geometry, reusing its hierarchy index and lazy thresholds until the node array changes. Each visible Frame keeps its directory as space permits, even when a sibling expands or the viewport center moves.
+The controller uses the visible canvas area and stored node geometry, reusing its hierarchy index and lazy thresholds until the node array changes. Each overview shows the Frame's authored Markdown introduction as space permits, falling back to the child directory when there are no excerpt rows. The Note excerpt renderer omits a leading heading identical to the Frame title. The overview remains noninteractive and uses the existing title-first line budget.
+
+The Frame toolbar opens the introduction for reading and Markdown editing. A populated introduction also has a book button in the expanded header. Empty Frames show the excerpt in their unused interior; once children exist the introduction never participates in layout or covers expanded children. Zooming does not write a summary or change node geometry.
 
 The 10% entry / 12% exit zoom band is a fallback before viewport measurement. A Frame spanning 85% of either uncovered viewport dimension reveals at least its child titles and can become an overview again below 72.25% on both axes. Wheel zoom and double-click fit use the same rule; neither introduces an expansion state or changes geometry.
 

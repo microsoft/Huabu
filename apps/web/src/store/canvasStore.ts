@@ -887,7 +887,7 @@ type RFState = {
   }) => void;
   unframe: (frameId: string) => void;
   /** Convert a `text` node to a `note` node or vice-versa (preserves content; undoable). */
-  convertNodeType: (nodeId: string, to: 'text' | 'note') => void;
+  convertNodeType: (nodeId: string, to: 'text' | 'note' | 'frame') => void;
 
   /**
    * @internal Signal the start of a continuous gesture (drag, resize) that will

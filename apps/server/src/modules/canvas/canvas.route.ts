@@ -258,6 +258,7 @@ function openInFileManager(targetPath: string): void {
  * the sidecar body is the only surviving copy).
  */
 const WIRE_INLINE_CONTENT_TYPES = new Set([
+  'frame',
   'note',
   'text',
   'web',
@@ -401,7 +402,7 @@ function hydrateOneNode(
   // holds the extracted body for AI context) but the web renderer
   // works straight off `data.src` via pdf.js, so we deliberately
   // skip the inline copy here — see `WIRE_INLINE_CONTENT_TYPES`.
-  // image/video/audio/frame markdown is metadata-only and the canvas
+  // image/video/audio markdown is metadata-only and the canvas
   // state does not carry a content field for them.
   if (WIRE_INLINE_CONTENT_TYPES.has(nodeType)) {
     let body = nodeContent.content;
@@ -852,7 +853,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     //
     // rev-CAS gating lives HERE, keyed off the node's `bodyOwnership` in the
     // preprocessing profiles — the single source of truth for who is
-    // CAS-guarded. Only `authored` bodies (note / text / question) are
+    // CAS-guarded. Only `authored` bodies (including Frame introductions) are
     // optimistic-concurrency-checked: their in-app body is the resource a
     // stale writer could clobber. `derived` bodies (extracted / bodyless) are
     // last-write-wins — their sole concurrent writer is preprocess `persist`,

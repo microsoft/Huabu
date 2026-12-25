@@ -4,7 +4,10 @@
 import { useInternalNode, useStore, ViewportPortal } from '@xyflow/react';
 import { memo, useMemo, type ReactNode } from 'react';
 
-import { getNodeSize } from '@huabu/shared/canvas-engine';
+import {
+  getNodeSize,
+  type MarkdownExcerptRow,
+} from '@huabu/shared/canvas-engine';
 
 import { FONT_FAMILY_CSS } from '@/utils/node/nodeFontConfig';
 import { buildFontStr, measureSingleLine } from '@/utils/node/textMeasure';
@@ -101,12 +104,14 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
   title,
   childCount,
   summary,
+  intro,
   accent,
 }: {
   id: string;
   title: string;
   childCount: number;
   summary: string;
+  intro?: readonly MarkdownExcerptRow[];
   accent: string | null;
 }) {
   const visible = useFrameRegionVisible(id);
@@ -158,6 +163,7 @@ export const FrameRegionOverlay = memo(function FrameRegionOverlay({
           count={childCount}
           accent={accent}
           description={summary}
+          intro={intro}
           width={size.width * zoom}
           height={size.height * zoom}
           zoom={zoom}

@@ -1206,6 +1206,10 @@
     "pdfNotesReadOnly": "此空间只读，可以打开已有笔记，但不能新建笔记。",
     "noteTouchReading": "滑动阅读 · 轻点取消选择",
     "frameLayout": "布局",
+    "frameIntro": "分组导读",
+    "editFrameIntro": "编辑导读",
+    "frameIntroHint": "用 Markdown 写导读，缩小时显示。留空则展示子项目录。",
+    "frameIntroChanged": "导读已在别处修改。请复制草稿，重新打开后再保存。",
     "untitled": "未命名",
     "rename": "重命名节点",
     "nameRequired": "请输入节点名称。",
@@ -1956,6 +1960,7 @@
     "ingestionInProgress": "正在导入处理",
     "convertToText": "转换为文本",
     "convertToNote": "转换为笔记",
+    "convertToFrame": "展开为分组框",
     "dragBlockToCanvas": "拖动块到 Space"
   },
   "edgeToolbar": {

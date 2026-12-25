@@ -37,7 +37,7 @@ import {
   subPos,
   type NestableNode,
 } from '../container/tree.js';
-import { getNodeSize } from '../utils/nodeSizes.js';
+import { getNodeDefaultSize, getNodeSize } from '../utils/nodeSizes.js';
 
 import type { Edge, XYPosition } from '@xyflow/react';
 
@@ -47,7 +47,7 @@ export type UnframeResult = {
 };
 
 /**
- * Removes a frame node and rehomes its direct children.
+ * Rehomes direct children and retains an authored introduction as a Note.
  *
  * - Children keep their visual positions.
  * - If the frame is nested, children are moved to the frame's parent.
@@ -68,10 +68,35 @@ export function unframe(
 
   const parentId = group.parentId;
   const parentAbs = parentId ? getAbs(parentId) : null;
+  const keepNote =
+    typeof group.data.content === 'string' && !!group.data.content.trim();
+  const hasChildren = nodes.some((node) => node.parentId === frameId);
 
   const nextNodes: NestableNode[] = [];
   for (const n of nodes) {
-    if (n.id === frameId) continue;
+    if (n.id === frameId) {
+      if (keepNote) {
+        const data = { ...n.data };
+        for (const key of ['layoutMode', 'gridCount', 'gridRowCount', 'sizing'])
+          delete data[key];
+        const size = getNodeDefaultSize('note');
+        nextNodes.push({
+          ...n,
+          type: 'note',
+          data: {
+            ...data,
+            type: 'note',
+            heightMode: hasChildren ? 'auto' : 'fixed',
+          },
+          position: hasChildren
+            ? { x: n.position.x + getNodeSize(n).width + 24, y: n.position.y }
+            : n.position,
+          style: hasChildren ? { width: size.width } : n.style,
+          measured: hasChildren ? undefined : n.measured,
+        });
+      }
+      continue;
+    }
 
     if (n.parentId === frameId) {
       const childAbs = addPos(groupAbs, n.position);
@@ -99,9 +124,9 @@ export function unframe(
     nextNodes.push(n);
   }
 
-  const nextEdges = edges.filter(
-    (e) => e.source !== frameId && e.target !== frameId,
-  );
+  const nextEdges = keepNote
+    ? edges
+    : edges.filter((e) => e.source !== frameId && e.target !== frameId);
 
   return { nodes: normalizeTreeOrder(nextNodes), edges: nextEdges };
 }

@@ -9,7 +9,7 @@ import type { CanvasNode, CanvasEdge } from '../interfaces.js';
 
 const HINT = { intrinsicHeight: 260, measuredFor: '1:abc' };
 
-function run(node: CanvasNode, to: 'text' | 'note') {
+function run(node: CanvasNode, to: 'text' | 'note' | 'frame') {
   return executeCanvasCommands(
     {
       source: 'ui',
@@ -24,6 +24,46 @@ function dataOf(node: CanvasNode): Record<string, unknown> {
 }
 
 describe('CHANGE_NODE_TYPE height ownership', () => {
+  it('keeps the Markdown, identity and footprint through promotion and ungrouping', () => {
+    const note = {
+      id: 'n1',
+      type: 'note',
+      position: { x: 10, y: 15 },
+      style: { width: 300, height: 220 },
+      data: {
+        type: 'note',
+        label: 'Topic',
+        content: '**intro**',
+        heightMode: 'auto',
+        autoHeight: HINT,
+      },
+    };
+    const frame = run(note, 'frame');
+    expect(frame).toMatchObject({
+      ...note,
+      type: 'frame',
+      data: { content: '**intro**', sizing: 'manual' },
+    });
+    expect(frame.data).not.toHaveProperty('autoHeight');
+    expect(frame.data).not.toHaveProperty('heightMode');
+    const child = { ...note, id: 'child', parentId: 'n1' };
+    const edges = [{ id: 'e1', source: 'n1', target: 'child' }];
+    const result = executeCanvasCommands(
+      {
+        source: 'ui',
+        commands: [{ type: 'DISSOLVE_FRAME', frameId: frame.id as never }],
+      },
+      { nodes: [frame, child], edges, canvasId: 'c1' },
+    ).writeResult;
+    expect(result.nodes.find((n) => n.id === 'n1')).toMatchObject({
+      type: 'note',
+      data: { content: '**intro**' },
+    });
+    expect(
+      result.nodes.find((n) => n.id === 'child')?.parentId,
+    ).toBeUndefined();
+    expect(result.edges).toEqual(edges);
+  });
   it('drops the measurement hint when a note becomes text', () => {
     // The hint's reference width and rendering pipeline are constants of
     // the node *type* — deliberately outside the key, because a constant

@@ -1206,6 +1206,10 @@
     "pdfNotesReadOnly": "This Space is read-only. You can open existing notes, but cannot create new ones.",
     "noteTouchReading": "Swipe to scroll · Tap to deselect",
     "frameLayout": "Layout",
+    "frameIntro": "Frame introduction",
+    "editFrameIntro": "Edit introduction",
+    "frameIntroHint": "Write Markdown for the overview. Leave blank to show the child list.",
+    "frameIntroChanged": "This introduction changed elsewhere. Copy your draft and reopen it before saving.",
     "untitled": "Untitled",
     "rename": "Rename node",
     "nameRequired": "Enter a node name.",
@@ -1956,6 +1960,7 @@
     "ingestionInProgress": "Ingestion in progress",
     "convertToText": "Convert to text",
     "convertToNote": "Convert to note",
+    "convertToFrame": "Expand into frame",
     "dragBlockToCanvas": "Drag block to Space"
   },
   "edgeToolbar": {
