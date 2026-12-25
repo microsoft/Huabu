@@ -1200,7 +1200,7 @@
     "propertiesRetryUnavailable": "Cannot retry this property edit because the Space, permissions, or affected properties have changed.",
     "propertiesNumberError": "Enter a valid, finite number.",
     "propertiesBooleanError": "Cannot convert this value to a checkbox. Change it to true, false, 1 or 0 first.",
-    "pdfNotes": "Notes",
+    "notes": "Notes",
     "addPdfNotes": "Add notes",
     "openPdfNotes": "Open notes",
     "pdfNotesReadOnly": "This Space is read-only. You can open existing notes, but cannot create new ones.",
@@ -1956,6 +1956,7 @@
     "ingestionInProgress": "Ingestion in progress",
     "convertToText": "Convert to text",
     "convertToNote": "Convert to note",
+    "convertToFrame": "Expand into frame",
     "dragBlockToCanvas": "Drag block to Space"
   },
   "edgeToolbar": {

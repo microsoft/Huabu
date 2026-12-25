@@ -31,7 +31,7 @@ export const NODE_CONTENT_KEYS: ReadonlySet<string> = new Set([
  * Node types that own a content record. A node of another type has no
  * content to save.
  *
- * `image`, `video`, `audio`, `frame`, `question` and `sketch` carry only
+ * `image`, `video`, `audio` and `sketch` carry only
  * frontmatter. `question` is here so its generated title survives a reload,
  * `sketch` so the `Sketch N` title the engine gives it (and a rename from
  * the Layers panel) does: structure writes leave `label` / `labelSource`
@@ -61,6 +61,7 @@ export const MD_BACKED_NODE_TYPES: ReadonlySet<string> = new Set([
  * a note.
  */
 export const TEXT_BEARING_NODE_TYPES: ReadonlySet<string> = new Set([
+  'frame',
   'data',
   'note',
   'text',

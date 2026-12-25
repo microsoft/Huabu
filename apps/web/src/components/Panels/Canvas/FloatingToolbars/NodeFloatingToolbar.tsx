@@ -618,6 +618,16 @@ export const NodeFloatingToolbar = memo(
                   : t('toolbar.convertToText')}
               </DropdownMenuItem>
             )}
+            {type === 'note' && !data.contentMissing && (
+              <DropdownMenuItem
+                disabled={isTypeToggleDisabled}
+                title={typeToggleDisabledReason ?? undefined}
+                icon={<NODE_ICON.frame />}
+                onClick={() => convertNodeType(id, 'frame')}
+              >
+                {t('toolbar.convertToFrame')}
+              </DropdownMenuItem>
+            )}
             {overflow}
             <DropdownMenuItem
               icon={<NODE_ICON.spacePreview />}
