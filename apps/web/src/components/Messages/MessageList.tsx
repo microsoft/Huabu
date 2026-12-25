@@ -477,6 +477,7 @@ function VirtualMessageList({
     () => ({
       enter: (velocity: number) => {
         if (
+          !seekLoading ||
           !allowHistoryLoad.current ||
           placementRequest.current ||
           positioning.current ||
@@ -497,7 +498,7 @@ function VirtualMessageList({
         return true;
       },
     }),
-    [saveAnchor, takeControl],
+    [saveAnchor, seekLoading, takeControl],
   );
 
   const jump = useCallback(

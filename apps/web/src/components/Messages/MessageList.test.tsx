@@ -410,13 +410,7 @@ describe('manual virtual chat', () => {
         .querySelector('[data-chat-thread-root]')
         ?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
     );
-    const config = virtual.props
-      .scrollSeekConfiguration as ScrollSeekConfiguration;
     const range = { startIndex: 1_000_000, endIndex: 1_000_000 };
-    expect(config.enter(200, range)).toBe(false);
-    act(() => {
-      expect(config.enter(1200, range)).toBe(true);
-    });
     const scroller = container.querySelector<HTMLElement>(
       '[data-chat-thread-root]',
     );
@@ -424,6 +418,12 @@ describe('manual virtual chat', () => {
       if (!scroller) throw new Error('Missing scroller');
       scroller.scrollTop = 1000;
       scroller.dispatchEvent(new Event('scroll'));
+    });
+    const config = virtual.props
+      .scrollSeekConfiguration as ScrollSeekConfiguration;
+    expect(config.enter(200, range)).toBe(false);
+    act(() => {
+      expect(config.enter(1200, range)).toBe(true);
     });
     act(() =>
       (virtual.props.rangeChanged as (next: typeof range) => void)(range),
@@ -448,7 +448,7 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-scroll-loading]')).toBeNull();
   });
 
-  it('does not announce loading when seeking through cached messages', () => {
+  it('keeps cached rows mounted at high velocity without a viewport jump', () => {
     render();
     act(() =>
       container
@@ -460,13 +460,7 @@ describe('manual virtual chat', () => {
     act(() => {
       expect(
         config.enter(1200, { startIndex: 1_000_000, endIndex: 1_000_001 }),
-      ).toBe(true);
-    });
-    expect(container.querySelector('[data-chat-loading-indicator]')).toBeNull();
-    act(() => {
-      expect(
-        config.exit(0, { startIndex: 1_000_000, endIndex: 1_000_001 }),
-      ).toBe(true);
+      ).toBe(false);
     });
     expect(container.querySelector('[data-chat-loading-indicator]')).toBeNull();
   });

@@ -549,11 +549,12 @@ test.describe('ChatView turn boundary', () => {
   }
 });
 
-test('ordinary fast wheel scrolling uses row placeholders without a full loading surface', async ({
+test('ordinary fast wheel scrolling keeps cached content without skeletons or loading', async ({
   page,
 }) => {
   await open(page);
-  const scrolling = scroll(page).evaluate(async (element) => {
+  const { samples, travel } = await scroll(page).evaluate(async (element) => {
+    const start = element.scrollTop;
     const samples: Array<{
       overlay: boolean;
       placeholders: number;
@@ -572,24 +573,11 @@ test('ordinary fast wheel scrolling uses row placeholders without a full loading
         indicators: element.querySelectorAll('[data-loading-spinner]').length,
       });
     }
-    return samples;
+    return { samples, travel: start - element.scrollTop };
   });
-  await expect
-    .poll(() => scroll(page).locator('[data-chat-seek-placeholder]').count())
-    .toBeGreaterThan(0);
-  expect(
-    await scroll(page)
-      .locator('[data-chat-seek-placeholder] .skeleton-line')
-      .evaluateAll((lines) =>
-        lines.every((line) => getComputedStyle(line).animationName === 'none'),
-      ),
-  ).toBe(true);
-  await page.screenshot({
-    path: 'test-results/chat-activation/ordinary-scroll-placeholders.png',
-  });
-  const samples = await scrolling;
+  expect(travel).toBeGreaterThan(3000);
   expect(samples.every((sample) => !sample.overlay)).toBe(true);
-  expect(samples.some((sample) => sample.placeholders > 1)).toBe(true);
+  expect(samples.every((sample) => sample.placeholders === 0)).toBe(true);
   expect(samples.every((sample) => sample.indicators === 0)).toBe(true);
   await expect(
     scroll(page).locator('[data-chat-seek-placeholder]'),
