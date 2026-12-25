@@ -98,12 +98,23 @@ export const readonlyCodeBlockView = (
         return mermaid.wrap(original, ...args);
       }
       const block = original(...args);
+      const markPlainText = (language: unknown) => {
+        if (block.dom instanceof HTMLElement) {
+          block.dom.classList.toggle(
+            'huabu-plain-text-fence',
+            /^(?:text|txt|plaintext|ascii)?$/i.test(String(language ?? '')),
+          );
+        }
+      };
+      markPlainText(node.attrs.language);
       const update = block.update?.bind(block);
       if (!update || singleFile) return block;
       block.update = (next, ...decorations) => {
         if (String(next.attrs.language).toLowerCase() === 'mermaid')
           return false;
-        return update(next, ...decorations);
+        if (!update(next, ...decorations)) return false;
+        markPlainText(next.attrs.language);
+        return true;
       };
       return block;
     };

@@ -1068,6 +1068,13 @@
   color: var(--fg-default);
 }
 
+/* Match ChatView's standalone fences for text diagrams nested in Markdown. */
+[data-chat-thread-root] .huabu-plain-text-fence .cm-content.cm-lineWrapping {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 /* The preview hairline already exists; nudge it to use our edge token
    so it stays consistent in dark mode. */
 .milkdown .milkdown-code-block .preview-panel .preview-divider {

@@ -645,6 +645,82 @@ test('restores a message offset when a hidden tab returns at a different width',
 const historyAnswer = (turn: number) =>
   `## Answer ${turn}\n\n${'A paragraph of readable history.\n\n'.repeat(8)}`;
 
+test.describe('mobile text diagrams', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test('wide text diagrams scroll inside the fence on narrow screens', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    const line = `│${'  left    right  '.repeat(8)}│`;
+    await page.route('**/api/agent/history/*/page?*', (route) =>
+      route.fulfill({
+        json: {
+          threadId: 'chat-performance-thread',
+          turns: [
+            {
+              id: 'diagram',
+              messages: [
+                { role: 'user', content: 'Draw a diagram' },
+                {
+                  role: 'assistant',
+                  parts: [
+                    {
+                      kind: 'text',
+                      text: `\`\`\`text\n${line}\n\`\`\`\n\n> \`\`\`text\n> ${line}\n> \`\`\``,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          hasMore: false,
+        },
+      }),
+    );
+    await page.goto('/playground/chat-performance?mode=history');
+    const viewport = scroll(page);
+    const pre = viewport.locator('section[data-cv-block] pre');
+    await expect(pre).toBeVisible();
+    const row = pre.locator('code > span').first();
+    await expect(row).toHaveJSProperty('textContent', line);
+    const nested = viewport.locator('.cm-scroller');
+    await expect(nested).toBeVisible();
+    await expect(nested.locator('.cm-line')).toHaveJSProperty(
+      'textContent',
+      line,
+    );
+    for (const source of [row, nested.locator('.cm-line')]) {
+      await expect(source).toHaveCSS('white-space', 'pre');
+    }
+    const client = await page.context().newCDPSession(page);
+    for (const scroller of [pre, nested]) {
+      const { x, y } = await scroller.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return {
+          x: rect.left + rect.width * 0.8,
+          y: rect.top + rect.height / 2,
+        };
+      });
+      for (let step = 0; step <= 6; step++) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: step === 0 ? 'touchStart' : 'touchMove',
+          touchPoints: [{ x: x - step * 20, y }],
+        });
+      }
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await expect
+        .poll(() => scroller.evaluate((el) => el.scrollLeft))
+        .toBeGreaterThan(0);
+    }
+    expect(
+      await viewport.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBe(0);
+  });
+});
+
 async function mockHistory(
   page: Page,
   failure?: {
