@@ -268,6 +268,54 @@ describe('ACP durable history recovery', () => {
     ]);
   });
 
+  it.each([
+    {
+      data: { details: 'Model quota exceeded', token: 'private-token' },
+      expected: 'Internal error (-32603): Model quota exceeded',
+    },
+    {
+      data: { details: 'Internal error', message: 'Model unavailable' },
+      expected: 'Internal error (-32603): Model unavailable',
+    },
+    {
+      data: { reason: 'Rate limit exceeded: /private/path?key=private-token' },
+      expected: 'Internal error (-32603): Rate limit exceeded',
+    },
+    {
+      data: {
+        details: 'Authorization: Bearer private-token',
+        message: { nested: 'private request' },
+        reason: 'at prompt (/private/path:123)',
+      },
+      expected: 'Internal error',
+    },
+    { data: { details: 'Internal error' }, expected: 'Internal error' },
+    { data: { details: 'x'.repeat(4096) }, expected: 'Internal error' },
+  ])(
+    'reports only safe prompt details in the event and warning ($#)',
+    async ({ data, expected }) => {
+      const { entry, prompt } = sessionEntry();
+      sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+      prompt.mockRejectedValueOnce(RequestError.internalError(data));
+      const handle = new AcpAgentHandle(spec, {
+        recovery: {
+          authorizeHistoryLoad: async () => ({
+            allowed: true,
+            estimatedSize: 0,
+          }),
+        },
+      });
+      const events = await Array.fromAsync(
+        handle.run(submission, { overlay: emptyAcpOverlay(), logger }),
+      );
+      expect(events).toEqual([{ type: 'error', data: { error: expected } }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { sessionId: entry.sessionId, err: expected },
+        '[acp] session/prompt failed',
+      );
+    },
+  );
+
   it('lets host events still in flight land before the terminal event', async () => {
     const { entry } = sessionEntry();
     sessionMocks.ensureAcpSession.mockResolvedValue(entry);
