@@ -11,6 +11,9 @@ import { useChatHistory } from '@/hooks/useChatHistory';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { useChatStore } from '@/store/chatStore';
 import { activateTab } from '@/store/previewWorkspace/model';
+import { messageListViewKey } from '@/store/previewWorkspace/scrollMemory';
+
+import { completionParts } from './completionParts';
 
 import type { ChatMessage } from '@/store/chatTypes';
 import type { CanvasPreviewWorkspace } from '@/store/previewWorkspace/model';
@@ -58,6 +61,9 @@ export default function ChatPerformancePlaygroundPage() {
 function HistoryFixture() {
   const history = useChatHistory(SESSION, NOOP);
   const thread = useChatStore((state) => state.threadsById[SESSION.threadId]);
+  const scenario = new URLSearchParams(window.location.search).get(
+    'completion',
+  );
   return (
     <ChatSessionProvider value={SESSION}>
       <main
@@ -69,11 +75,12 @@ function HistoryFixture() {
         }
         className="bg-bg-default mx-auto flex h-full w-full max-w-3xl flex-col p-4"
       >
+        {scenario && <CompletionControls scenario={scenario} />}
         <MessageList
           messages={thread?.messages ?? []}
           threadId={SESSION.threadId}
-          viewKey={SESSION.threadId}
-          isLoading={false}
+          viewKey={messageListViewKey(SESSION.canvasId, SESSION.threadId)}
+          isLoading={thread?.isStreaming ?? false}
           isHistoryLoading={!thread?.historyLoaded}
           isHistoryReady={thread?.historyLoaded}
           hasOlderHistory={thread?.hasOlderHistory}
@@ -88,6 +95,53 @@ function HistoryFixture() {
         />
       </main>
     </ChatSessionProvider>
+  );
+}
+
+function CompletionControls({ scenario }: { scenario: string }) {
+  const { threadId } = SESSION;
+  const store = useChatStore.getState();
+  const prefix = scenario.endsWith('stable') ? 'saved' : 'live';
+  const id = `${prefix}:1`;
+  return (
+    <div>
+      <Button
+        onClick={() => {
+          store.setThreadLoading(threadId, true);
+          store.addMessage(threadId, {
+            id: `${prefix}:0`,
+            role: 'user',
+            content: 'Explain the result',
+          });
+          store.addMessage(threadId, {
+            id,
+            role: 'assistant',
+            segments: completionParts(scenario, false),
+          });
+        }}
+      >
+        Start
+      </Button>
+      <Button
+        onClick={() =>
+          store.updateMessage(threadId, id, (message) =>
+            message.role === 'assistant'
+              ? { ...message, segments: completionParts(scenario, true) }
+              : message,
+          )
+        }
+      >
+        Append
+      </Button>
+      <Button
+        onClick={() => {
+          store.setThreadLoading(threadId, false);
+          if (scenario !== 'stop') store.markTurnCompleted(threadId, id);
+        }}
+      >
+        Finish
+      </Button>
+    </div>
   );
 }
 

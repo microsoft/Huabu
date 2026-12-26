@@ -3,6 +3,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { completionParts } from '../src/pages/playground/completionParts';
+
 const panel = (page: Page, id = 'a') =>
   page.locator(`[data-activation-panel="${id}"]`);
 const scroll = (page: Page) => page.locator('[data-chat-thread-root]:visible');
@@ -780,6 +782,156 @@ async function mockHistory(
   });
   return requests;
 }
+
+for (const scenario of [
+  'stop',
+  'stable',
+  'remap',
+  'edited',
+  'complex',
+  'complex-stable',
+]) {
+  test(`completion probe ${scenario}`, async ({ page }, info) => {
+    let requests = 0;
+    await page.route('**/api/agent/history/*/page?*', async (route) => {
+      const refreshed = ++requests > 1;
+      const parts = completionParts(scenario, true);
+      if (scenario === 'edited')
+        parts.push({ kind: 'text', text: '\n\nFinal details.' });
+      if (refreshed) await new Promise((resolve) => setTimeout(resolve, 250));
+      await route.fulfill({
+        json: {
+          threadId: 'chat-performance-thread',
+          hasMore: false,
+          turns: [
+            {
+              id: 'prior',
+              messages: [
+                { role: 'user', content: 'Earlier question' },
+                {
+                  role: 'assistant',
+                  parts: [{ kind: 'text', text: 'Earlier response' }],
+                },
+              ],
+            },
+            ...(refreshed
+              ? [
+                  {
+                    id: 'saved',
+                    messages: [
+                      { role: 'user', content: 'Explain the result' },
+                      { role: 'assistant', parts },
+                    ],
+                  },
+                ]
+              : []),
+          ],
+        },
+      });
+    });
+    await page.goto(
+      `/playground/chat-performance?mode=history&completion=${scenario}`,
+    );
+    const viewport = scroll(page);
+    await expect(viewport.getByText('Earlier response')).toBeVisible();
+    await settle(page);
+    const press = (name: string) =>
+      page.getByRole('button', { name, exact: true }).click();
+    await press('Start');
+    await expect(viewport.getByText(/^Reading marker 99:/)).toBeInViewport();
+    await settle(page);
+    await viewport.hover();
+    const distance = await viewport.evaluate((el) => el.clientHeight * 2);
+    await page.mouse.wheel(0, -distance);
+    await settle(page);
+    const up = page.getByRole('button', { name: 'Go to previous question' });
+    await expect(up).toBeVisible();
+    const question = viewport.getByText('Explain the result', { exact: true });
+    await expect(question).not.toBeInViewport();
+    const samples = viewport.evaluate(async (el) => {
+      const marker = [...el.querySelectorAll('p')].find((p) => {
+        const y =
+          p.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        return p.textContent.startsWith('Reading marker') && y > 60 && y < 230;
+      })?.textContent;
+      if (!marker) throw new Error('No visible marker');
+      const frames = [];
+      el.dataset.sampling = 'true';
+      const start = performance.now();
+      while (performance.now() - start < 2200) {
+        const p = [...el.querySelectorAll('p')].find(
+          (p) => p.textContent === marker,
+        );
+        frames.push({
+          t: Math.round(performance.now() - start),
+          y: p?.getBoundingClientRect().top ?? null,
+          id: p?.closest<HTMLElement>('[data-chat-message-id]')?.dataset
+            .chatMessageId,
+          gap: el.scrollHeight - el.clientHeight - el.scrollTop,
+          up: !!document.querySelector(
+            '[aria-label="Go to previous question"]',
+          ),
+          loading: !!el.querySelector('[data-chat-loading-indicator]'),
+        });
+        await new Promise(requestAnimationFrame);
+      }
+      return frames;
+    });
+    await expect(viewport).toHaveAttribute('data-sampling', 'true');
+    await press('Append');
+    await expect(viewport.getByText(/^Reading marker 111:/)).toBeVisible();
+    await page.waitForTimeout(250);
+    await press('Finish');
+    const frames = await samples;
+    await info.attach('frames', {
+      body: JSON.stringify(frames),
+      contentType: 'application/json',
+    });
+    const baseline = frames[0]?.y;
+    if (typeof baseline !== 'number') throw new Error('Missing baseline');
+    const drift = Math.max(
+      ...frames.map((f) => (f.y === null ? 0 : Math.abs(f.y - baseline))),
+    );
+    expect(frames[0]?.id).toBe(
+      scenario.endsWith('stable') ? 'saved:1' : 'live:1',
+    );
+    expect(requests).toBe(scenario === 'stop' ? 1 : 2);
+    expect(frames.at(-1)?.id).toBe(scenario === 'stop' ? 'live:1' : 'saved:1');
+    expect.soft(frames.every((f) => f.y !== null && f.gap > 50)).toBe(true);
+    expect.soft(drift).toBeLessThanOrEqual(1);
+    expect.soft(frames.filter((f) => !f.up && !f.loading)).toHaveLength(0);
+    await expect(up).toBeVisible();
+    await expect(question).not.toBeInViewport();
+    await up.click();
+    await settle(page);
+    const target = await anchor(page);
+    expect(target.id).toBe(scenario === 'stop' ? 'live:0' : 'saved:0');
+    expect(Math.abs(target.offset)).toBeLessThanOrEqual(1);
+    await expect(question).toBeInViewport();
+    await up.click();
+    await expect.poll(async () => (await anchor(page)).id).toBe('prior:0');
+  });
+}
+
+test('completion probe older history prepend', async ({ page }) => {
+  const requests = await mockHistory(page, { delayMs: 250 });
+  await page.goto('/playground/chat-performance?mode=history');
+  const viewport = scroll(page);
+  const fixture = page.locator('[data-chat-history-fixture]');
+  const up = page.getByRole('button', { name: 'Go to previous question' });
+  await expect(up).toBeVisible();
+  await viewport.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+    el.scrollTop = 100;
+  });
+  await expect(fixture).toHaveAttribute('data-pages', '2');
+  await settle(page);
+  await expect(viewport.locator('[data-chat-loading-indicator]')).toHaveCount(
+    0,
+  );
+  expect(requests).toHaveLength(2);
+  await expect(up).toBeVisible();
+});
 
 test('navigate loaded questions from the bottom and return to latest', async ({
   page,

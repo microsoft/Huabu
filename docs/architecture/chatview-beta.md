@@ -14,6 +14,12 @@ The isolated frontend labs below were developed from `742bdf890cabcd353888cf3406
 
 Within a tall message the viewport bookmarks the ChatView block intersecting its top edge by segment index and source offset, falling back to the message offset when unavailable. Passive row resizes reconcile immediately rather than scheduling a later scroll write against a stale bookmark. The paged viewport remains the only scroll writer; the standalone lab controller is not mounted alongside it.
 
+## Turn completion probe
+
+With the same fixture build and config as below, run `-g 'completion probe' --repeat-each=2`. The history fixture drives the chat store and `useChatHistory` against intercepted history responses. A wheel gesture leaves the tail before more output arrives. The cases stop without refreshing, refresh with stable IDs, replace IDs, replace IDs with additional trailing text, or compare stable and replaced IDs in an answer containing a tool and multiple code fences. A separate case prepends an older page.
+
+The completion cases check the same paragraph's viewport position within 1 CSS pixel and its distance from the latest end. The `frames` attachment samples DOM geometry, row identity, loading and up-arrow presence on animation frames, not compositor output. Outside loading, the arrow must remain available without a recovery scroll. Successive clicks must align the offscreen current question and then reach the previous question. This does not emulate macOS trackpad inertia or an agent transport.
+
 ## Cached turn boundary probe
 
 From `apps/web`, run `VITE_CHAT_PERFORMANCE_FIXTURE=true pnpm exec vite build` followed by `pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'ChatView turn boundary' --repeat-each=2`. This fixture build replaces the local `dist`; rebuild normally before deployment.

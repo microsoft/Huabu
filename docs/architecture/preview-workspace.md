@@ -162,7 +162,7 @@ The virtualized list reports latest-end visibility to the terminal-result acknow
 
 Chat navigation sits in a centered row at the bottom of the viewport, with the up arrow on the left and the down arrow on the right. A single visible button stays centered.
 
-The up arrow jumps to the nearest user message whose start is above the viewport, including a partially visible long question. It stops output following and aligns the question at the top so another click goes to the preceding question. Navigation skips superseded starts and stops at the first unloaded gap without requesting older pages. The arrow is hidden when no such question is available.
+The up arrow jumps to the nearest user message whose start is above the viewport, including a partially visible long question. It stops output following and aligns the question at the top so another click goes to the preceding question. Navigation skips superseded starts and stops at the first unloaded gap without requesting older pages. The arrow is hidden when no such question is available. When completed history replaces live message IDs, navigation uses the remapped reading anchor or recaptures the active viewport if there is no matching bookmark, without waiting for a scroll gesture.
 
 The return-to-bottom control appears more than 160px from the bottom and stays visible until within 50px, avoiding flicker near a single threshold. It remains stationary and available during scrolling. The default control is a compact down-arrow button with a localized accessible label and tooltip; new output adds the localized New message label beside the arrow. Clicking either presentation resumes following.
 

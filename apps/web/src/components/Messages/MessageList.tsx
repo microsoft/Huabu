@@ -338,13 +338,17 @@ function VirtualMessageList({
     reportLatestVisible();
     return () => onLatestVisibleChange?.(false);
   }, [reportLatestVisible, messages, isSeeking]);
-  useLayoutEffect(() => {
-    if (anchor.current && !ids.includes(anchor.current.messageId)) {
-      const reconciled = readMessageListScrollBookmark(viewKey);
-      if (reconciled && ids.includes(reconciled.messageId))
-        anchor.current = reconciled;
-    }
-  }, [ids, viewKey]);
+  const updateReadingAnchor = useCallback(
+    (next: NonNullable<typeof anchor.current>) => {
+      anchor.current = next;
+      const id = next.messageId;
+      const clipped = next.offsetTop < -1;
+      setReadingRow((row) =>
+        row?.id === id && row.clipped === clipped ? row : { id, clipped },
+      );
+    },
+    [],
+  );
 
   const saveAnchor = useCallback(() => {
     if (
@@ -357,14 +361,44 @@ function VirtualMessageList({
       return;
     const next = captureMessageListScrollAnchor(scroller);
     if (!next) return;
-    anchor.current = next;
-    const id = next.messageId;
-    const clipped = next.offsetTop < -1;
-    setReadingRow((row) =>
-      row?.id === id && row.clipped === clipped ? row : { id, clipped },
-    );
+    updateReadingAnchor(next);
     rememberMessageListScrollAnchor(scroller, viewKey, next);
-  }, [scroller, viewKey]);
+  }, [scroller, viewKey, updateReadingAnchor]);
+
+  useLayoutEffect(() => {
+    if (!anchor.current || ids.includes(anchor.current.messageId)) return;
+    // Completion can replace live IDs without emitting a scroll event.
+    const reconciled = readMessageListScrollBookmark(viewKey);
+    if (reconciled && ids.includes(reconciled.messageId)) {
+      updateReadingAnchor(reconciled);
+      return;
+    }
+    if (
+      !scroller ||
+      !isActive ||
+      !ready.current ||
+      positioning.current ||
+      !ids.length
+    )
+      return;
+    // Edited responses can have no alias. Virtuoso and the rich-text
+    // renderer can mount the replacement in separate commits.
+    const obsolete = anchor.current;
+    const captureReplacement = () => {
+      if (anchor.current !== obsolete) return true;
+      const next = captureMessageListScrollAnchor(scroller);
+      if (!next || !ids.includes(next.messageId)) return false;
+      updateReadingAnchor(next);
+      rememberMessageListScrollAnchor(scroller, viewKey, next);
+      return true;
+    };
+    if (captureReplacement()) return;
+    const observer = new MutationObserver(() => {
+      if (captureReplacement()) observer.disconnect();
+    });
+    observer.observe(scroller, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [ids, viewKey, updateReadingAnchor, scroller, isActive]);
 
   const correctAnchor = useCallback(() => {
     if (
@@ -532,9 +566,9 @@ function VirtualMessageList({
       targetIndex.current = index;
       bottomRequest.current = !id;
       positionDeadline.current = performance.now() + 500;
-      anchor.current = id
-        ? (bookmark ?? { messageId: id, offsetTop: 0 })
-        : undefined;
+      // A second navigation click can arrive before the target settles.
+      if (id) updateReadingAnchor(bookmark ?? { messageId: id, offsetTop: 0 });
+      else anchor.current = undefined;
       list.current?.scrollToIndex({
         index,
         align: id ? 'start' : 'end',
@@ -544,7 +578,7 @@ function VirtualMessageList({
       setHasNew(false);
       settlePosition();
     },
-    [ids, settlePosition],
+    [ids, settlePosition, updateReadingAnchor],
   );
 
   useLayoutEffect(() => {
@@ -605,7 +639,7 @@ function VirtualMessageList({
     if (saved && !ids.includes(saved.messageId)) {
       const reconciled = readMessageListScrollBookmark(viewKey);
       if (reconciled && ids.includes(reconciled.messageId)) {
-        anchor.current = reconciled;
+        updateReadingAnchor(reconciled);
         saved = reconciled;
       }
     }
@@ -1404,8 +1438,6 @@ function VirtualMessageList({
             onClick={() => {
               scroller?.focus({ preventScroll: true });
               takeControl();
-              // A second click can arrive before the new anchor settles.
-              setReadingRow({ id: previousQuestion, clipped: false });
               jump(previousQuestion);
             }}
           >
