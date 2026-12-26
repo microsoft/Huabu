@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import deepEqual from 'fast-deep-equal';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   memo,
@@ -818,7 +819,16 @@ function VirtualMessageList({
 
   useEffect(() => {
     const tail = messages.at(-1);
-    if (tail && previousTail.current && tail !== previousTail.current)
+    const previous = previousTail.current;
+    // A history refresh reconstructs even unchanged persisted messages.
+    if (
+      tail &&
+      previous &&
+      tail !== previous &&
+      (!tail.historyTurnId ||
+        tail.id !== previous.id ||
+        !deepEqual(tail, previous))
+    )
       setHasNew(true);
     previousTail.current = tail;
   }, [messages]);
@@ -1425,7 +1435,7 @@ function VirtualMessageList({
         </div>
       ) : null}
       <div className="absolute bottom-2 left-1/2 z-10 flex w-max -translate-x-1/2 items-center gap-2">
-        {previousQuestion && !showScrollLoading && !isHistoryLoading ? (
+        {previousQuestion && !showScrollLoading ? (
           <Button
             variant="outline"
             shape="pill"

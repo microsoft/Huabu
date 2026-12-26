@@ -913,6 +913,44 @@ for (const scenario of [
   });
 }
 
+test('cached history refresh preserves navigation without announcing unchanged output', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 350 });
+  const network = { delayMs: 0, total: 3 };
+  const requests = await mockHistory(page, network);
+  await page.goto(
+    '/playground/chat-performance?mode=history&completion=refresh',
+  );
+  const up = page.getByRole('button', { name: 'Go to previous question' });
+  const down = page.getByRole('button', { name: 'Back to bottom' });
+  await expect(up).toBeVisible();
+  await up.click();
+  await settle(page);
+  await up.click();
+  await settle(page);
+  await expect(up).toBeVisible();
+  await expect(down).toBeVisible();
+  network.delayMs = 900;
+  await page.getByRole('button', { name: 'Refresh history' }).click();
+  await expect(scroll(page)).toHaveAttribute(
+    'data-chat-history-loading',
+    'true',
+  );
+  await expect(down).toBeVisible();
+  expect.soft(await up.isVisible()).toBe(true);
+  await expect(scroll(page)).not.toHaveAttribute(
+    'data-chat-history-loading',
+    'true',
+  );
+  await settle(page);
+  await expect(up).toBeVisible();
+  expect(requests).toEqual(['latest', 'latest']);
+  expect(
+    await page.getByRole('button', { name: 'New message' }).isVisible(),
+  ).toBe(false);
+});
+
 test('completion probe older history prepend', async ({ page }) => {
   const requests = await mockHistory(page, { delayMs: 250 });
   await page.goto('/playground/chat-performance?mode=history');

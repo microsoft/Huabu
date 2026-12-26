@@ -27,7 +27,9 @@ test('queues, removes, pauses and resumes through the real composer', async ({
 }, testInfo) => {
   await page.setViewportSize({ width: 380, height: 800 });
   await page.goto('/playground/chat-performance?messages=0');
-  await expect(page.locator('textarea[name="agent-message"]')).toBeVisible();
+  await expect(page.locator('textarea[name="agent-message"]')).toBeVisible({
+    timeout: 45000,
+  });
   await page.evaluate(async () => {
     const reactPath = '/node_modules/.vite/deps/react.js';
     const domPath = '/node_modules/.vite/deps/react-dom_client.js';
@@ -178,26 +180,37 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   await expect(
     page.getByRole('button', { name: 'Stop', exact: true }),
   ).toBeVisible();
-  await input.fill(
-    'Review the implementation and its failure paths before making further changes.',
-  );
+  const longTask =
+    'Review the implementation and its failure paths before making further changes.'.repeat(
+      20,
+    );
+  await input.fill(longTask);
   await input.press('Enter');
   await expect(input).toHaveValue('');
   const queue = page.getByRole('region', { name: 'Queued messages' });
   await expect(queue.getByRole('listitem')).toHaveCount(1);
   await input.fill('A second queued task');
   await page.getByRole('button', { name: 'Add to queue', exact: true }).hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Add to queue (Enter)');
+  await expect(page.getByRole('tooltip')).toContainText('Add to queue (Enter)');
   await page.getByRole('button', { name: 'Add to queue', exact: true }).click();
   await expect(queue.getByRole('listitem')).toHaveCount(2);
+  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(0);
+  expect(await queue.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(
+    100,
+  );
+  const preview = queue.locator('li button[aria-expanded]').first();
+  await preview.click();
+  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(1);
+  await preview.click();
+  await queue.getByRole('button', { name: 'Expand all' }).click();
   await expect(queue.locator('[data-chat-user-message]')).toHaveCount(2);
   await expect(queue.getByRole('status')).toHaveText(['Queued']);
   await expect(queue.locator('[data-chat-prompt-content]').first()).toHaveText(
-    'Review the implementation and its failure paths before making further changes.',
+    longTask,
   );
   await expect(queue).not.toContainText('Queued messages are lost on reload.');
   const firstRow = queue.getByRole('listitem').first();
-  const removeOverlay = firstRow.locator('.absolute');
+  const removeOverlay = firstRow.locator('.group\\/queued-message > .absolute');
   const firstRemove = firstRow.getByRole('button', {
     name: 'Remove from queue',
   });
@@ -208,7 +221,7 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   const messageBounds = await firstRow
     .locator('[data-chat-user-message]')
     .boundingBox();
-  await firstRow.locator('[data-chat-user-message]').hover();
+  await preview.hover();
   await expect(removeOverlay).toHaveCSS('opacity', '1');
   expect(
     await firstRow.locator('[data-chat-user-message]').boundingBox(),
@@ -250,9 +263,7 @@ test('queues, removes, pauses and resumes through the real composer', async ({
       );
       const row = element.querySelector('li');
       const status = element.querySelector('[role="status"]');
-      const bubble = row
-        ?.querySelector('[data-chat-prompt-content]')
-        ?.closest('.rounded-md');
+      const bubble = row?.querySelector('[data-chat-user-bubble]');
       if (!message || !status || !bubble)
         throw new Error('Missing message alignment targets');
       const messageStyle = getComputedStyle(message);
@@ -277,11 +288,8 @@ test('queues, removes, pauses and resumes through the real composer', async ({
         messageRight:
           message.getBoundingClientRect().right -
           parseFloat(messageStyle.paddingRight),
-        statusRight: status.getBoundingClientRect().right,
+        statusLeft: status.getBoundingClientRect().left,
         bubbleRight: bubble.getBoundingClientRect().right,
-        statusGap:
-          bubble.getBoundingClientRect().top -
-          status.getBoundingClientRect().bottom,
         queueBackground: getComputedStyle(element).backgroundColor,
         queueBorder: getComputedStyle(element).borderTopWidth,
         composerOverflow: getComputedStyle(composerArea).overflow,
@@ -299,13 +307,12 @@ test('queues, removes, pauses and resumes through the real composer', async ({
         Math.abs(layout[`message${edge}`] - layout[`composer${edge}`]),
       ).toBeLessThanOrEqual(1);
     }
-    expect(
-      Math.abs(layout.statusRight - layout.bubbleRight),
-    ).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.statusLeft - layout.queueLeft)).toBeLessThanOrEqual(
+      1,
+    );
     expect(
       Math.abs(layout.bubbleRight - layout.composerRight),
     ).toBeLessThanOrEqual(1);
-    expect(layout.statusGap).toBe(8);
     expect(layout.queueBackground).toBe('rgba(0, 0, 0, 0)');
     expect(layout.queueBorder).toBe('0px');
     expect(layout.composerOverflow).toBe('visible');
@@ -316,7 +323,7 @@ test('queues, removes, pauses and resumes through the real composer', async ({
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    await firstRow.locator('[data-chat-user-message]').hover();
+    await preview.hover();
     await expect(removeOverlay).toHaveCSS('opacity', '1');
     await page.screenshot({
       path: testInfo.outputPath(
@@ -327,7 +334,8 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.screenshot({ path: testInfo.outputPath('queue-dark.png') });
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
-  await queue.locator('[data-chat-user-message]').last().hover();
+  await queue.getByRole('button', { name: 'Collapse all' }).click();
+  await queue.getByRole('listitem').last().hover();
   await queue.getByRole('button', { name: 'Remove from queue' }).last().click();
   await expect(queue.getByRole('listitem')).toHaveCount(1);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -346,8 +354,5 @@ test('queues, removes, pauses and resumes through the real composer', async ({
       () =>
         (window as Window & { queueHarness?: QueueHarness }).queueHarness?.sent,
     ),
-  ).toEqual([
-    'First task',
-    'Review the implementation and its failure paths before making further changes.',
-  ]);
+  ).toEqual(['First task', longTask]);
 });

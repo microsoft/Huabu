@@ -1808,10 +1808,14 @@ describe('queued composer turns', () => {
         onAcceptanceRejected,
       });
       useChatStore.getState().setHistoryLoaded(session.threadId, true);
+      const requestId = mocks.stream.mock.calls[0][4].requestId;
       expect(
         selectThreadMessages(useChatStore.getState(), session.threadId).at(-1),
-      ).toMatchObject({ role: 'user', delivery: 'confirming' });
-      const requestId = mocks.stream.mock.calls[0][4].requestId;
+      ).toMatchObject({
+        role: 'user',
+        delivery: 'confirming',
+        inboxMessageId: requestId,
+      });
       mocks.lookup.mockResolvedValueOnce(lookupResult(requestId, accepted));
       function Reopen() {
         useChatHistory(owner, useChatStore.getState().setThreadLoading);

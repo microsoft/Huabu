@@ -59,6 +59,8 @@ export type ChatMessage =
       role: 'user';
       /** Runtime identity for routing an unaccepted queue item's retry. */
       queuedTurnId?: string;
+      /** Runtime correlation with the server Inbox while a direct send is visible. */
+      inboxMessageId?: string;
       /**
        * Set on a message the page sent and has no turn for. `confirming`: no
        * answer arrived and the server is being asked whether it has it.

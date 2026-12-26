@@ -142,6 +142,13 @@ describe('ThreadChatInput', () => {
         </ChatSessionProvider>,
       ),
     );
+    const preview = container.querySelector<HTMLButtonElement>(
+      'li button[aria-expanded]',
+    );
+    expect(preview?.getAttribute('aria-expanded')).toBe('false');
+    expect(preview?.textContent).toContain('Full queued request');
+    expect(container.querySelector('[data-chat-user-message]')).toBeNull();
+    act(() => preview?.click());
     const message = container.querySelector('[data-chat-user-message]');
     expect(
       message?.querySelector('[data-chat-prompt-content]')?.textContent,
@@ -161,7 +168,7 @@ describe('ThreadChatInput', () => {
     const row = container.querySelector('li');
     // The list has one heading; a message gets its own status only while sent.
     expect(
-      container.querySelector('section > [role="status"]')?.textContent,
+      container.querySelector('section > div > [role="status"]')?.textContent,
     ).toBe('chat.queuePending');
     expect(row?.querySelector('[role="status"]')).toBeNull();
     expect(container.textContent).not.toContain('chat.queueCount');
@@ -186,7 +193,7 @@ describe('ThreadChatInput', () => {
         turnStatus === 'sending' ? 'chat.queueSending' : null,
       );
       expect(
-        container.querySelector('section > [role="status"]') === null,
+        container.querySelector('section > div > [role="status"]') === null,
       ).toBe(turnStatus === 'sending');
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
@@ -207,6 +214,32 @@ describe('ThreadChatInput', () => {
       chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'pending'),
     );
     expect(container.querySelector('section')).not.toBeNull();
+    expect(container.textContent).toContain('chat.queuedInChat');
+    expect(container.textContent).not.toContain('Full queued request');
+    expect(removeButton()?.disabled).toBe(false);
+    act(() =>
+      chat.setMessages(session.threadId, [
+        {
+          id: 'direct',
+          role: 'user',
+          content: 'Full queued request\nWith a second line',
+          inboxMessageId: 'queued-1',
+        },
+      ]),
+    );
+    expect(container.textContent).toContain('chat.queuedInChat');
+    expect(container.textContent).not.toContain('Full queued request');
+    act(() =>
+      chat.setMessages(session.threadId, [
+        {
+          id: 'other',
+          role: 'user',
+          content: 'Full queued request\nWith a second line',
+          inboxMessageId: 'other-request',
+        },
+      ]),
+    );
+    expect(container.textContent).toContain('Full queued request');
     act(() => chat.setMessages(session.threadId, []));
     act(() => chat.setQueuePaused(session.threadId, true));
     expect(container.textContent).toContain('chat.queuePaused');
@@ -295,6 +328,20 @@ describe('ThreadChatInput', () => {
       ),
     ];
     expect(actions).toHaveLength(2);
+    const toggleAll = () =>
+      container
+        ?.querySelector<HTMLButtonElement>(
+          'section > div button[aria-expanded]',
+        )
+        ?.click();
+    act(toggleAll);
+    expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
+      2,
+    );
+    act(toggleAll);
+    expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
+      0,
+    );
     // Two queued messages share one "queued" heading.
     expect(container.textContent?.split('chat.queuePending').length).toBe(2);
     act(() => actions[1]?.click());

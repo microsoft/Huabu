@@ -1195,6 +1195,12 @@ async function executePreparedAgentTurn(
   let requestedPreferences: AgentRequest['initialPreferences'];
   let requestDispatched = false;
   let releasePreparation: ((attempted?: boolean) => void) | undefined;
+  const requestId = createId('request');
+  const createSubmittedMessage = () => ({
+    ...createAgentTurnUserMessage(prepared),
+    queuedTurnId: callbacks.queuedTurnId,
+    inboxMessageId: requestId,
+  });
   // Set while a message is displayed ahead of dispatch; cleared once `run`
   // adopts it as the turn's user message.
   let shownMessage: Extract<ChatMessage, { role: 'user' }> | undefined;
@@ -1259,11 +1265,9 @@ async function executePreparedAgentTurn(
     setPreparingCancel(acceptanceKey, () =>
       abortAgentStreamClaim(requestScope.canvasId, threadId),
     );
-    const requestId = createId('request');
     setActiveRequest(acceptanceKey, requestId);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    const userMessage = shownMessage ?? createAgentTurnUserMessage(prepared);
-    userMessage.queuedTurnId = callbacks.queuedTurnId;
+    const userMessage = shownMessage ?? createSubmittedMessage();
     try {
       if (
         prepared.sources.canvasId !== requestScope.canvasId ||
@@ -1706,7 +1710,7 @@ async function executePreparedAgentTurn(
     };
     setPreparingCancel(key, cancel);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    shownMessage = createAgentTurnUserMessage(prepared);
+    shownMessage = createSubmittedMessage();
     addMessage(threadId, shownMessage);
     try {
       while (!cancelled && sendNotReady(session)) {

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { CornerDownRight, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, CornerDownRight, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -92,14 +92,15 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
   // A turn being sent is already in the conversation once it is prepared, and
   // stays in the queue until the server accepts it. It is listed in one place.
   // One sent back to pending keeps its row, and with it Resume and Remove.
   const shownAbove = useChatStore((state) =>
     (state.threadsById[threadId]?.messages ?? [])
       .flatMap((message) =>
-        message.role === 'user' && message.queuedTurnId
-          ? [message.queuedTurnId]
+        message.role === 'user'
+          ? [message.queuedTurnId, message.inboxMessageId].filter(Boolean)
           : [],
       )
       .join('\n'),
@@ -110,9 +111,14 @@ export function ThreadChatInput({
       .filter((turn) => turn.status === 'pending' || !above.has(turn.id))
       .map((turn) => ({
         ...turn,
-        message: createAgentTurnUserMessage(turn.prepared),
+        expanded: expandedIds.includes(turn.id),
+        message: above.has(turn.id)
+          ? undefined
+          : createAgentTurnUserMessage(turn.prepared),
       }));
-  }, [queuedTurns, shownAbove]);
+  }, [queuedTurns, shownAbove, expandedIds]);
+  const previews = queuedMessages.filter((turn) => turn.message);
+  const allExpanded = previews.every((turn) => turn.expanded);
   const paused = useChatStore(
     (state) => state.threadsById[threadId]?.queuePaused ?? false,
   );
@@ -145,39 +151,56 @@ export function ThreadChatInput({
           className="mb-2 min-w-0 text-xs"
           aria-label={t('chat.queuedMessages')}
         >
-          {paused ? (
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-fg-muted" role="status">
-                {t('chat.queuePaused', { count: queuedMessages.length })}
-              </span>
+          <div className="flex items-center justify-between gap-2">
+            {paused ? (
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-fg-muted" role="status">
+                  {t('chat.queuePaused', { count: queuedMessages.length })}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  // Resuming while a turn runs only lifts the pause: the queue
+                  // sends once that turn has ended.
+                  disabled={
+                    stopping ||
+                    props.disabled ||
+                    props.submitDisabled ||
+                    queuedTurns[0].status !== 'pending'
+                  }
+                  onClick={() => resumeAgentTurnQueue(session)}
+                >
+                  {t('chat.resumeQueue')}
+                </Button>
+              </div>
+            ) : null}
+            {/* One heading for the whole list, not one status per message. */}
+            {!paused &&
+            !stopping &&
+            queuedMessages.some(
+              (turn) => turn.status === 'pending' && !turn.steer,
+            ) ? (
+              <div className="text-fg-muted flex items-center" role="status">
+                {t('chat.queuePending')}
+              </div>
+            ) : null}
+            {previews.length > 1 ? (
               <Button
                 variant="ghost"
                 size="sm"
-                // Resuming while a turn runs only lifts the pause: the queue
-                // sends once that turn has ended.
-                disabled={
-                  stopping ||
-                  props.disabled ||
-                  props.submitDisabled ||
-                  queuedTurns[0].status !== 'pending'
+                className="ml-auto"
+                aria-expanded={allExpanded}
+                onClick={() =>
+                  setExpandedIds(
+                    allExpanded ? [] : previews.map((turn) => turn.id),
+                  )
                 }
-                onClick={() => resumeAgentTurnQueue(session)}
               >
-                {t('chat.resumeQueue')}
+                {t(allExpanded ? 'chat.collapseQueue' : 'chat.expandQueue')}
               </Button>
-            </div>
-          ) : null}
-          {/* One heading for the whole list, not one status per message. */}
-          {!paused &&
-          !stopping &&
-          queuedMessages.some(
-            (turn) => turn.status === 'pending' && !turn.steer,
-          ) ? (
-            <div className="text-fg-muted flex items-center" role="status">
-              {t('chat.queuePending')}
-            </div>
-          ) : null}
-          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
+            ) : null}
+          </div>
+          <ol className="-mx-2 max-h-[min(30dvh,15rem)] space-y-1 overflow-y-auto overscroll-contain px-2">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {/* A steer being delivered reads as sending at once; it
@@ -191,10 +214,46 @@ export function ThreadChatInput({
                     {t('chat.queueSending')}
                   </div>
                 ) : null}
-                {/* What can be done with the message shows on the message
-                    itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
-                  <UserMessage {...turn.message} isFirst />
+                  {turn.message ? (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="w-full min-w-0 justify-start px-0 pr-16 text-left"
+                        aria-expanded={turn.expanded}
+                        onClick={() =>
+                          setExpandedIds((ids) =>
+                            ids.includes(turn.id)
+                              ? ids.filter((id) => id !== turn.id)
+                              : [...ids, turn.id],
+                          )
+                        }
+                      >
+                        {turn.expanded ? (
+                          <ChevronUp aria-hidden />
+                        ) : (
+                          <ChevronDown aria-hidden />
+                        )}
+                        <span className="truncate">
+                          {turn.expanded
+                            ? t('chat.collapseQueuedMessage')
+                            : turn.message.content.trim() ||
+                              turn.message.quotedComments?.[0]?.comment ||
+                              turn.message.attachments?.[0]?.label ||
+                              turn.message.invokedSkills?.[0] ||
+                              t('chat.queuePending')}
+                        </span>
+                      </Button>
+                      {turn.expanded ? (
+                        <UserMessage {...turn.message} isFirst />
+                      ) : null}
+                    </>
+                  ) : (
+                    <div className="text-fg-muted flex min-h-7 items-center pr-16">
+                      {t('chat.queuedInChat')}
+                    </div>
+                  )}
                   {turn.inboxError ? (
                     <div className="text-danger text-xs" role="status">
                       {turn.inboxError}
@@ -203,7 +262,7 @@ export function ThreadChatInput({
                   {/* A steer being delivered has nothing to offer: it cannot
                       be sent again, and taking it back is no longer possible. */}
                   {!turn.steer ? (
-                    <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                    <div className="pointer-events-none absolute top-0 right-0 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                       {/* One capsule: send it now, or take it out of the queue. */}
                       <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
                         {turn.status === 'pending' &&

@@ -75,7 +75,17 @@ function HistoryFixture() {
         }
         className="bg-bg-default mx-auto flex h-full w-full max-w-3xl flex-col p-4"
       >
-        {scenario && <CompletionControls scenario={scenario} />}
+        {scenario === 'refresh' ? (
+          <Button
+            onClick={() =>
+              useChatStore.getState().setHistoryLoaded(SESSION.threadId, false)
+            }
+          >
+            Refresh history
+          </Button>
+        ) : (
+          scenario && <CompletionControls scenario={scenario} />
+        )}
         <MessageList
           messages={thread?.messages ?? []}
           threadId={SESSION.threadId}
