@@ -6,9 +6,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/_client';
-import { useChatStore } from '@/store/chatStore';
+import { ChatInput } from '@/components/Panels/ChatPanel/ChatInput';
+import { ChatSessionProvider } from '@/hooks/useChatSession';
+import { selectThreadDraft, useChatStore } from '@/store/chatStore';
 import {
   conversationOwnerKey,
+  refreshConversationOwner,
   useRemoteConversationOwnerStore,
 } from '@/store/remoteConversationOwner';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -29,6 +32,21 @@ const mocks = vi.hoisted(() => ({
   invalidateTitle: vi.fn(),
   sync: undefined as ((event: CanvasSyncEvent) => void) | undefined,
   canvasId: 'parent',
+  realComposer: false,
+  submit: vi.fn(),
+}));
+vi.mock('../ChatPanel/ChatContextSources', () => ({
+  ChatContextSources: () => null,
+}));
+vi.mock('../ChatPanel/ContextUsageRing', () => ({
+  ContextUsageRing: () => null,
+}));
+vi.mock('../ChatPanel/useNodeMentionTypeahead', () => ({
+  useNodeMentionTypeahead: () => ({
+    open: false,
+    handleKeyDown: () => false,
+    syncCaret: vi.fn(),
+  }),
 }));
 vi.mock('@/store/conversationTitleStore', () => ({
   invalidateConversationTitle: mocks.invalidateTitle,
@@ -122,6 +140,9 @@ vi.mock('../ChatPanel', () => ({
     ownerStreamUnavailable?: boolean;
   }) => {
     mocks.chat(session);
+    const draft = useChatStore((state) =>
+      selectThreadDraft(state, session.threadId),
+    );
     useEffect(() => {
       useChatStore.getState().setHistoryLoaded(session.threadId, true);
     }, [session.threadId, ownerUnavailable]);
@@ -132,7 +153,25 @@ vi.mock('../ChatPanel', () => ({
         data-stream-unavailable={ownerStreamUnavailable}
       >
         Original conversation
-        <input aria-label="Draft" />
+        {mocks.realComposer ? (
+          <ChatSessionProvider value={session}>
+            <ChatInput
+              value={draft}
+              onChange={(value) =>
+                useChatStore.getState().setDraft(session.threadId, value)
+              }
+              onSubmit={(event) => {
+                event.preventDefault();
+                mocks.submit(session.threadId, draft);
+              }}
+              onStop={vi.fn()}
+              mode="ask"
+              submitDisabled={ownerUnavailable}
+            />
+          </ChatSessionProvider>
+        ) : (
+          <input aria-label="Draft" />
+        )}
       </div>
     );
   },
@@ -154,6 +193,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.canvasId = 'parent';
+  mocks.realComposer = false;
   useChatStore.setState({ threadsById: {} });
   useRemoteConversationOwnerStore.setState({ entries: {} });
   useWorkspaceStore.setState({
@@ -179,6 +219,93 @@ async function render() {
     );
   });
 }
+
+it('restores two real send buttons after independent timeouts without new SSE events or replaying drafts', async () => {
+  vi.useFakeTimers();
+  mocks.realComposer = true;
+  const secondTarget = {
+    ...target,
+    nodeId: 'agent-two',
+    threadId: 'thread-two',
+  };
+  const read = async (_canvas: string, threadId: string) => ({
+    ...owner,
+    nodeId: threadId === 'thread' ? 'agent' : 'agent-two',
+    threadId,
+  });
+  mocks.getOwner.mockImplementation(read);
+  const chat = useChatStore.getState();
+  chat.setDraft('thread', 'First unsent draft');
+  chat.setDraft('thread-two', 'Second unsent draft');
+  await act(async () =>
+    root.render(
+      <>
+        <SpaceConversationPreview target={target} previewTabId="one" />
+        <SpaceConversationPreview target={secondTarget} previewTabId="two" />
+      </>,
+    ),
+  );
+  const firstPanel = host.querySelector('[data-chat-thread="thread"]');
+  const secondPanel = host.querySelector('[data-chat-thread="thread-two"]');
+  assert(firstPanel && secondPanel);
+  const firstDraft = firstPanel.querySelector('textarea');
+  const secondDraft = secondPanel.querySelector('textarea');
+  const firstSend = firstPanel.querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  );
+  const secondSend = secondPanel.querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  );
+  assert(firstDraft && secondDraft && firstSend && secondSend);
+  expect(firstSend.disabled).toBe(false);
+  expect(secondSend.disabled).toBe(false);
+  const message =
+    'Unable to refresh the conversation: the status query timed out';
+  mocks.getOwner.mockRejectedValue(new ApiError(408, {}, message));
+  await act(async () => {
+    await expect(
+      refreshConversationOwner('child', 'agent', 'thread'),
+    ).rejects.toMatchObject({ status: 408 });
+  });
+  expect(firstSend.disabled).toBe(true);
+  expect(secondSend.disabled).toBe(false);
+  await act(async () => {
+    await expect(
+      refreshConversationOwner('child', 'agent-two', 'thread-two'),
+    ).rejects.toMatchObject({ status: 408 });
+  });
+  expect(secondSend.disabled).toBe(true);
+  expect(firstDraft.disabled).toBe(false);
+  expect(secondDraft.disabled).toBe(false);
+  expect(host.textContent).toContain(message);
+  act(() => {
+    firstSend.click();
+    firstDraft.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    firstPanel
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(mocks.submit).not.toHaveBeenCalled();
+  mocks.getOwner.mockImplementation(read);
+  await act(async () => vi.advanceTimersByTimeAsync(499));
+  expect(firstSend.disabled).toBe(true);
+  expect(secondSend.disabled).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(firstSend.disabled).toBe(false);
+  expect(secondSend.disabled).toBe(false);
+  expect(firstPanel.querySelector('textarea')).toBe(firstDraft);
+  expect(secondPanel.querySelector('textarea')).toBe(secondDraft);
+  expect(firstDraft.value).toBe('First unsent draft');
+  expect(secondDraft.value).toBe('Second unsent draft');
+  expect(mocks.submit).not.toHaveBeenCalled();
+  act(() => firstSend.click());
+  expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+    'thread',
+    'First unsent draft',
+  );
+});
 
 it('centers loading feedback with an inline information icon and no Retry', async () => {
   let resolveOwner!: (value: typeof owner) => void;
