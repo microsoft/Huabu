@@ -393,6 +393,35 @@ describe('manual virtual chat', () => {
     expect(messageAnchorDelta(row, 0, saved)).toBe(0);
   });
 
+  it('restores a matching block when widening makes the old row offset unreachable', async () => {
+    const { rememberMessageListScrollAnchor, forgetPreviewScrollPosition } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewKey = 'chat:canvas-1:wider';
+    rememberMessageListScrollAnchor(document.createElement('div'), viewKey, {
+      messageId: 'assistant',
+      offsetTop: -800,
+      source: { block: '0:128', offsetTop: -40 },
+    });
+    render({ viewKey }, 0);
+    const scroller = container.querySelector<HTMLElement>(
+      '[data-chat-thread-root]',
+    );
+    const row = container.querySelector<HTMLElement>(
+      '[data-chat-message-id="assistant"]',
+    );
+    if (!scroller || !row) throw new Error('Missing message viewport');
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, -scroller.scrollTop, 900, 400);
+    const code = document.createElement('section');
+    code.dataset.cvBlock = '0:128';
+    code.getBoundingClientRect = () =>
+      new DOMRect(0, 200 - scroller.scrollTop, 900, 180);
+    row.append(code);
+    act(() => vi.advanceTimersByTime(600));
+    expect(code.getBoundingClientRect().top).toBe(-40);
+    forgetPreviewScrollPosition(viewKey);
+  });
+
   it('reports the latest end only after hydration and placement, and clears it when hidden', () => {
     const onLatestVisibleChange = vi.fn();
     render({ onLatestVisibleChange, isHistoryReady: false });

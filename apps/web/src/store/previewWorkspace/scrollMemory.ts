@@ -223,20 +223,24 @@ export function messageAnchorDelta(
   row: HTMLElement,
   containerTop: number,
   saved: NonNullable<PreviewScrollPosition['messageAnchor']>,
+  waitForMeasurement = false,
 ) {
+  let target = row;
+  let offset = saved.offsetTop;
   if (saved.source) {
     for (const element of row.querySelectorAll<HTMLElement>(
       '[data-cv-block]',
     )) {
-      if (element.dataset.cvBlock === saved.source.block)
-        return (
-          element.getBoundingClientRect().top -
-          containerTop -
-          saved.source.offsetTop
-        );
+      if (element.dataset.cvBlock === saved.source.block) {
+        target = element;
+        offset = saved.source.offsetTop;
+        break;
+      }
     }
   }
-  return row.getBoundingClientRect().top - containerTop - saved.offsetTop;
+  const bounds = target.getBoundingClientRect();
+  if (waitForMeasurement && bounds.height <= -offset) return 0;
+  return bounds.top - containerTop - offset;
 }
 
 export function rememberMessageListScrollAnchor(

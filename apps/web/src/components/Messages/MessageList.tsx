@@ -467,15 +467,11 @@ function VirtualMessageList({
           !currentMessages.current.has(saved.messageId)
         )
           return;
-        if (
-          placementRequest.current &&
-          row.getBoundingClientRect().height <= -saved.offsetTop
-        )
-          return;
         const delta = messageAnchorDelta(
           row,
           scroller.getBoundingClientRect().top,
           saved,
+          placementRequest.current,
         );
         if (Math.abs(delta) > 0.5) {
           anchorCorrectionUntil.current = performance.now() + 200;
