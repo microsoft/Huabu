@@ -5,6 +5,7 @@ import { resolveConnectedAgentletId } from '@agenetes/agentlet-host';
 
 import type { agenetes } from '../agenetes/drivers.js';
 
+/** The device an external thread runs on, read from its persisted record. */
 export function resolveThreadAgentletId(
   record: Awaited<ReturnType<typeof agenetes.record>> | undefined,
 ): string | undefined {

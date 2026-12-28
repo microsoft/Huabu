@@ -74,6 +74,9 @@ export interface AgentHandle<
   TTurnCtx = unknown,
   TDriverState = unknown,
 > {
+  /** Optionally ready a Deployment without submitting input or starting a turn. */
+  prepare?(ctx: TTurnCtx): Promise<void>;
+
   /**
    * Run one turn by resolving the submission's canonical inputs, lowering
    * them to the backend, and streaming the resulting events.

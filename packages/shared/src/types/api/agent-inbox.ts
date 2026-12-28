@@ -26,7 +26,7 @@ export const inboxMessageSchema = z.object({
   status: z.enum(['pending', 'dispatching', 'uncertain', 'failed']),
   content: z.string(),
   request: agentRequestSchema.optional(),
-  source: z.enum(['chat', 'rfs', 'automation']),
+  source: z.enum(['chat', 'rfs', 'automation', 'space-assistant']),
   createdAt: z.number(),
   error: z.string().optional(),
 });

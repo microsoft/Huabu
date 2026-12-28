@@ -143,6 +143,7 @@ import { StructuredDropOverlay } from './StructuredDropOverlay.tsx';
 import { useImportPlaceholderFlow } from './useImportPlaceholderFlow.ts';
 import { useInitialCanvasViewport } from './useInitialCanvasViewport.ts';
 import { useRevealCreatedNodes } from './useRevealCreatedNodes';
+import { useSpaceAssistantPreheat } from './useSpaceAssistantPreheat.ts';
 import { MAX_ZOOM, MIN_ZOOM } from '../../../config/canvas.ts';
 import useCanvasStore from '../../../store/canvasStore.ts';
 import { useConnectPortStore } from '../../../store/connectPortStore.ts';
@@ -421,6 +422,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const edges = useCanvasStore((state) => state.edges);
   const canvasId = useCanvasStore((state) => state.canvasId);
   useSyncOpenableConversations(canvasId, nodes);
+  useSpaceAssistantPreheat(canvasId);
   const minimapEnabled = useCanvasStore((state) => state.minimapEnabled);
   const pendingNodeType = useToolStore((state) => state.pendingNodeType);
   const toolIntent = useToolStore((state) => state.toolIntent);

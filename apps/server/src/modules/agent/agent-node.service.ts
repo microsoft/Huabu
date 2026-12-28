@@ -52,6 +52,17 @@ export interface CreateAgentNodeInput {
   position: Point;
   anchor?: AgentNodeAnchor;
   launchOverrides?: AgentLaunchOverrides;
+  /**
+   * Ids chosen by a caller that must be able to repeat the call, such as the
+   * Space Assistant resuming after a restart. When a node with `nodeId`
+   * already exists the call changes nothing and reports it.
+   */
+  nodeId?: CanvasNodeId;
+  threadId?: string;
+  /** Title shown until the conversation names itself. */
+  label?: string;
+  /** How the node's conversation starts; Agent Nodes default to `ask`. */
+  agentMode?: 'ask' | 'operate';
 }
 
 export interface CreateAgentNodeResult {
@@ -62,6 +73,8 @@ export interface CreateAgentNodeResult {
   model?: string;
   thoughtLevel?: string;
   parentConnection: 'not_requested' | 'connected' | 'failed';
+  /** True when `input.nodeId` named a node that was already there. */
+  existed?: boolean;
 }
 
 export type AgentNodeCreationErrorCode =
@@ -91,7 +104,7 @@ export class AgentNodeCreationError extends Error {
 interface StoredNode {
   id: string;
   type?: string;
-  data?: { threadId?: unknown };
+  data?: { threadId?: unknown; agentBinding?: unknown };
 }
 
 interface AgentNodeServiceDependencies {
@@ -298,6 +311,31 @@ export class AgentNodeService {
         `Canvas ${input.canvasId} does not exist`,
       );
     }
+    // A node under a given id is made once: a repeat finds it as it is, before
+    // anything about its Agent is checked, so a device that is offline now does
+    // not turn a repeat of what was already done into a failure.
+    const existing = input.nodeId
+      ? nodes.find((node) => node.id === input.nodeId)
+      : undefined;
+    if (existing) {
+      const binding = existing.data?.agentBinding as
+        | { kind?: string; profileId?: string }
+        | undefined;
+      return {
+        canvasId: input.canvasId,
+        nodeId: existing.id as CanvasNodeId,
+        threadId:
+          typeof existing.data?.threadId === 'string'
+            ? existing.data.threadId
+            : (input.threadId ?? ''),
+        profileId:
+          binding?.kind === 'external' && binding.profileId
+            ? binding.profileId
+            : HUABU_AGENT_PROFILE_ID,
+        parentConnection: 'not_requested',
+        existed: true,
+      };
+    }
     const sourceNodeId = resolveAnchor(nodes, input.anchor);
 
     const profileId =
@@ -371,8 +409,8 @@ export class AgentNodeService {
       agentIcon = readAgentIcon(profile);
     }
 
-    const nodeId = createId('node') as CanvasNodeId;
-    const threadId = createId('thread');
+    const nodeId = input.nodeId ?? (createId('node') as CanvasNodeId);
+    const threadId = input.threadId ?? createId('thread');
     const output = await this.dependencies.execute({
       canvasId: input.canvasId,
       commands: [
@@ -389,6 +427,10 @@ export class AgentNodeService {
                 agentBinding: binding,
                 agentBindingPolicy: 'fixed',
                 agentIcon,
+                ...(input.agentMode ? { agentMode: input.agentMode } : {}),
+                ...(input.label
+                  ? { label: input.label, labelSource: 'agent' as const }
+                  : {}),
                 ...(launchOverrides
                   ? { agentLaunchOverrides: launchOverrides }
                   : {}),

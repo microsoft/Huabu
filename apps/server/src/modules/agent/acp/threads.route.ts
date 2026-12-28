@@ -26,7 +26,7 @@ import {
   rememberProfileConfigPreference,
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
-import { resolveThreadAgentletId } from './thread-agentlet.js';
+import { resolveThreadAgentletId } from './thread-device.js';
 import { beginTurnSteer } from './turn-host-events.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';

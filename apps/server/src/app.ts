@@ -51,6 +51,11 @@ import inboxRoutes, {
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
+import { feedDispatchMentions } from './modules/agent/space-assistant/dispatch-mentions.js';
+import { spaceDispatchService } from './modules/agent/space-assistant/dispatch-service.js';
+import { routerPool } from './modules/agent/space-assistant/router-pool.js';
+import { getSpaceAssistantSettings } from './modules/agent/space-assistant/settings.js';
+import spaceAssistantRoutes from './modules/agent/space-assistant/space-assistant.route.js';
 import artifactRoute from './modules/artifact/artifact.route.js';
 import { startArtifactSweep } from './modules/artifact/sweep/schedule.js';
 import canvasRoutes from './modules/canvas/canvas.route.js';
@@ -328,6 +333,9 @@ let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
   agentThreadService.inbox.configure(identity.service, app.log);
   await agentThreadService.inbox.start();
+  // Dispatches a restart left open resume here (local mode) or when their Workspace next calls in.
+  // With the feature off nothing is looked for: no Space is asked about a queue.
+  if ((await getSpaceAssistantSettings()).enabled) spaceDispatchService.kick();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
@@ -339,6 +347,10 @@ app.addHook('onReady', async () => {
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 app.addHook('preClose', () => agentThreadService.inbox.close());
+app.addHook('onClose', async () => {
+  spaceDispatchService.stop();
+  await routerPool.stopAll();
+});
 // Files nothing uses any more go away on their own: once shortly after start,
 // then daily. The agent domain says what conversations still mention.
 startArtifactSweep(app, {
@@ -346,6 +358,7 @@ startArtifactSweep(app, {
   stamps: conversationStamps,
   stale: findStaleConversations,
   remove: removeStaleConversation,
+  queued: feedDispatchMentions,
 });
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a
@@ -379,6 +392,7 @@ installAcpProfileCachePort();
 app.register(acpProfilesRoutes, { prefix: '/api/acp' });
 app.register(deviceFilesRoutes, { prefix: '/api/acp' });
 app.register(agentDefaultsRoutes, { prefix: '/api/agent/defaults' });
+app.register(spaceAssistantRoutes, { prefix: '/api/space-assistant' });
 app.register(acpAgentletRoutes, { prefix: '/api/acp' });
 app.register(acpAgentCliRoutes, { prefix: '/api/acp' });
 app.register(acpThreadsRoutes, { prefix: '/api/acp' });

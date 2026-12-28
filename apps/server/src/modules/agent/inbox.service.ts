@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
 import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
-import { resolveThreadAgentletId } from './acp/thread-agentlet.js';
+import { resolveThreadAgentletId } from './acp/thread-device.js';
 import { beginTurnSteer } from './acp/turn-host-events.js';
 import { agenetes } from './agenetes/drivers.js';
 import { AgentAutomationService } from './automation.service.js';

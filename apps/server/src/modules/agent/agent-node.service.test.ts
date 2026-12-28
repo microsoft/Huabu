@@ -359,4 +359,96 @@ describe('AgentNodeService', () => {
 
     expect(execute).not.toHaveBeenCalled();
   });
+  it('creates the node under ids a repeating caller chose, with its title and mode', async () => {
+    const { service, execute } = createHarness();
+
+    const result = await service.create({
+      canvasId: 'canvas-a',
+      profileId: 'profile-a',
+      position: { x: 1, y: 2 },
+      nodeId: 'node-chosen' as CanvasNodeId,
+      threadId: 'thread-chosen',
+      label: 'Competitor chart',
+      agentMode: 'operate',
+    });
+
+    expect(result).toMatchObject({
+      nodeId: 'node-chosen',
+      threadId: 'thread-chosen',
+    });
+    expect(result.existed).toBeUndefined();
+    expect(execute.mock.calls[0]?.[0].commands[0].nodes[0]).toMatchObject({
+      id: 'node-chosen',
+      data: {
+        threadId: 'thread-chosen',
+        label: 'Competitor chart',
+        labelSource: 'agent',
+        agentMode: 'operate',
+      },
+    });
+  });
+
+  it('changes nothing when the chosen node already exists', async () => {
+    const { service, execute } = createHarness({
+      nodes: [
+        {
+          id: 'node-chosen',
+          type: 'question',
+          data: { threadId: 'thread-chosen' },
+        } as never,
+      ],
+    });
+
+    const result = await service.create({
+      canvasId: 'canvas-a',
+      profileId: 'profile-a',
+      position: { x: 1, y: 2 },
+      nodeId: 'node-chosen' as CanvasNodeId,
+      threadId: 'thread-other',
+    });
+
+    expect(result).toMatchObject({
+      nodeId: 'node-chosen',
+      threadId: 'thread-chosen',
+      profileId: 'huabu',
+      existed: true,
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('finds a node that already exists even when its Agent is not available now', async () => {
+    const { service, execute } = createHarness({
+      selectableIds: [],
+      nodes: [
+        {
+          id: 'node-chosen',
+          type: 'question',
+          data: {
+            threadId: 'thread-chosen',
+            agentBinding: {
+              kind: 'external',
+              profileId: 'profile-offline',
+              alias: 'Offline',
+            },
+          },
+        } as never,
+      ],
+    });
+
+    await expect(
+      service.create({
+        canvasId: 'canvas-a',
+        profileId: 'profile-offline',
+        position: { x: 1, y: 2 },
+        nodeId: 'node-chosen' as CanvasNodeId,
+        threadId: 'thread-other',
+      }),
+    ).resolves.toMatchObject({
+      nodeId: 'node-chosen',
+      threadId: 'thread-chosen',
+      profileId: 'profile-offline',
+      existed: true,
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
 });

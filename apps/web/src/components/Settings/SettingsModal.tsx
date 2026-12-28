@@ -31,6 +31,7 @@ import { HomeFolderSettings } from './sections/HomeFolderSettings';
 import { LLMSettings } from './sections/LLMSettings';
 import { PeopleSettings } from './sections/PeopleSettings';
 import { ServicesSettings } from './sections/ServicesSettings';
+import { SpaceAssistantSettings } from './sections/SpaceAssistantSettings';
 import { getElectronBridge } from '../../hooks/useElectron';
 import {
   useIdentityStore,
@@ -392,6 +393,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       keepMounted
                     >
                       <AgentBehaviorSettings />
+                      <SpaceAssistantSettings />
                     </SettingSection>
                     <SettingSection
                       title={t('settings.externalAgentRuntime')}

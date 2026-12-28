@@ -220,6 +220,8 @@ describe('ACP Handle session self-repair', () => {
       undefined,
       'Deployment',
       namespace,
+      undefined,
+      undefined,
     );
     expect(entry).toMatchObject({
       cwd: '/original',
@@ -339,6 +341,7 @@ describe('ACP Handle session self-repair', () => {
         'Deployment',
         namespace,
         { model: 'model-1' },
+        undefined,
       );
 
       spawn.resolve({ sessionId: 'session-repaired', pid: 42 });
@@ -385,6 +388,7 @@ describe('ACP Handle session self-repair', () => {
       'Deployment',
       namespace,
       { model: 'model-1' },
+      undefined,
     );
     expect(repaired.persistedToDisk).toBe(false);
   });

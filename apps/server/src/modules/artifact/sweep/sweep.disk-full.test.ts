@@ -18,6 +18,7 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import { feedDispatchMentions } from '../../agent/space-assistant/dispatch-mentions.js';
 import { canvasRoot } from '../../storage/backends/disk/layout.js';
 import { createSpace, space } from '../../storage/index.js';
 import {
@@ -85,6 +86,7 @@ const CONVERSATIONS = {
   stamps: conversationStamps,
   stale: findStaleConversations,
   remove: removeStaleConversation,
+  queued: feedDispatchMentions,
 };
 const DAY = 24 * 60 * 60 * 1000;
 const png = (label: string) =>

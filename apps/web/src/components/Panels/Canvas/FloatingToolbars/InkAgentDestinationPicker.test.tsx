@@ -647,4 +647,110 @@ describe('InkAgentDestinationPicker', () => {
     expect(menu()?.textContent).toContain('继续');
     expect(menu()?.textContent).not.toContain('当前画布');
   });
+
+  describe('Space Assistant', () => {
+    it('offers no Space Assistant unless it is on', async () => {
+      await render();
+      await openMenu();
+      expect(menu()?.textContent).not.toContain(en.spaceAssistant.name);
+    });
+
+    it('lists it first, and chooses it', async () => {
+      const onSelect = vi.fn();
+      await render({ spaceAssistant: { selected: false, onSelect } });
+      await openMenu();
+      const items = [
+        ...required(menu()).querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]',
+        ),
+      ];
+      expect(items[0]?.textContent).toContain(en.spaceAssistant.name);
+      // It reads as an option, not a heading: a hint, no fill, a rule under it.
+      expect(items[0]?.textContent).toContain(en.spaceAssistant.hint);
+      expect(items[0]?.getAttribute('aria-current')).toBeNull();
+      // Like the rows below it, it carries an icon.
+      expect(items[0]?.querySelector('svg')).not.toBeNull();
+      expect(items[0]?.nextElementSibling?.getAttribute('role')).toBe(
+        'separator',
+      );
+      await act(async () => items[0]?.click());
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(menu()).toBeNull();
+    });
+
+    it('names it on the trigger when chosen, and marks it in the menu', async () => {
+      await render({
+        binding: null,
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+        conversations: [],
+      });
+      expect(trigger().textContent).toContain(en.spaceAssistant.name);
+      // The button that names it shows the same icon.
+      expect(trigger().querySelector('svg.lucide-sparkles')).not.toBeNull();
+      await openMenu();
+      expect(row(en.spaceAssistant.name).getAttribute('aria-current')).toBe(
+        'true',
+      );
+      // Chosen, it shows the check instead of the hint.
+      expect(row(en.spaceAssistant.name).textContent).not.toContain(
+        en.spaceAssistant.hint,
+      );
+    });
+
+    it('marks one current destination: with the assistant chosen, the last conversation used is not also checked', async () => {
+      await render({
+        selectedNodeId: 'first',
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+      });
+      await openMenu();
+      const checked = [
+        ...required(menu()).querySelectorAll('[aria-current="true"]'),
+      ];
+      expect(checked).toHaveLength(1);
+      expect(checked[0]?.textContent).toContain(en.spaceAssistant.name);
+    });
+
+    it('marks only the conversation chosen when the assistant is not', async () => {
+      await render({
+        selectedNodeId: 'first',
+        spaceAssistant: { selected: false, onSelect: vi.fn() },
+      });
+      await openMenu();
+      const checked = [
+        ...required(menu()).querySelectorAll('[aria-current="true"]'),
+      ];
+      expect(checked).toHaveLength(1);
+      expect(checked[0]?.textContent).not.toContain(en.spaceAssistant.name);
+    });
+
+    it('calls the other Spaces row by what it holds, so it is not read as the rest of the Spaces', async () => {
+      await render({
+        spaceAssistant: { selected: false, onSelect: vi.fn() },
+        hasOtherSpaces: true,
+        onToggleOtherSpaces: vi.fn(),
+      });
+      await openMenu();
+      const continueTab = [
+        ...required(menu()).querySelectorAll<HTMLElement>(
+          '[role="menuitemradio"]',
+        ),
+      ].find(
+        (tab) => tab.textContent === en.toolbar.inkAgentPicker.continueTab,
+      );
+      await act(async () => continueTab?.click());
+      expect(menu()?.textContent).toContain(
+        en.toolbar.inkAgentPicker.otherSpaceConversations,
+      );
+    });
+
+    it('is written in Chinese too', async () => {
+      await i18n.changeLanguage('zh-CN');
+      await render({
+        binding: null,
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+        conversations: [],
+      });
+      expect(trigger().textContent).toContain(zh.spaceAssistant.name);
+    });
+  });
 });

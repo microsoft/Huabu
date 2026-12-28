@@ -51,10 +51,22 @@ export interface Point {
 
 export async function readScreenshotPixels(page: Page, points: Point[]) {
   const screenshot = await page.screenshot();
+  return readImagePixels(
+    page,
+    `data:image/png;base64,${screenshot.toString('base64')}`,
+    points,
+  );
+}
+
+export async function readImagePixels(
+  page: Page,
+  dataUrl: string,
+  points: Point[],
+) {
   return page.evaluate(
-    async ({ png, points }) => {
+    async ({ dataUrl, points }) => {
       const image = new Image();
-      image.src = `data:image/png;base64,${png}`;
+      image.src = dataUrl;
       await image.decode();
       const canvas = document.createElement('canvas');
       canvas.width = image.width;
@@ -68,7 +80,7 @@ export async function readScreenshotPixels(page: Page, points: Point[]) {
         ),
       );
     },
-    { png: screenshot.toString('base64'), points },
+    { dataUrl, points },
   );
 }
 

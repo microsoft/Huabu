@@ -155,7 +155,7 @@ function collectSketchNodeIds(nodes: WireSelectionNode[]): string[] {
  * entries (a KEEP list — render only these strokes). Sketch nodes without
  * `strokeIds` render in full and never appear here.
  */
-function collectSketchStrokeSubsets(
+export function collectSketchStrokeSubsets(
   nodes: WireSelectionNode[],
 ): { nodeId: string; strokeIds: string[] }[] {
   const out: { nodeId: string; strokeIds: string[] }[] = [];
@@ -170,6 +170,31 @@ function collectSketchStrokeSubsets(
   };
   walk(nodes);
   return out;
+}
+
+export function selectedInkGeometry(
+  nodes: CanvasNode[],
+  strokeSubsets: ReturnType<typeof collectSketchStrokeSubsets>,
+) {
+  const selectedIds = new Set(
+    strokeSubsets.flatMap((subset) => subset.strokeIds),
+  );
+  const strokes = getInkSigilStrokes(nodes, selectedIds);
+  return strokeSubsets.map(({ nodeId, strokeIds }) => {
+    const wanted = new Set(strokeIds);
+    const selected = strokes.filter(
+      (stroke) => stroke.nodeId === nodeId && wanted.has(stroke.stroke.id),
+    );
+    if (
+      selected.length !== wanted.size ||
+      selected.some((stroke) => !stroke.points.length)
+    )
+      throw new InkVisualPreparationError([nodeId]);
+    const bounds = inkSigilBounds(selected);
+    if (!Object.values(bounds).every(Number.isFinite))
+      throw new InkVisualPreparationError([nodeId]);
+    return { nodeId, strokeIds: [...strokeIds], bounds };
+  });
 }
 
 /**
@@ -541,25 +566,7 @@ export async function buildChatEnvelope(
     snapshotAttachments = derived.snapshotAttachments;
     consumedImageIds = derived.consumedImageIds;
     if (requireInkVisuals && derived.preparedNodes) {
-      const selectedIds = new Set(
-        strokeSubsets.flatMap((subset) => subset.strokeIds),
-      );
-      const strokes = getInkSigilStrokes(derived.preparedNodes, selectedIds);
-      inkGeometry = strokeSubsets.map(({ nodeId, strokeIds }) => {
-        const wanted = new Set(strokeIds);
-        const selected = strokes.filter(
-          (stroke) => stroke.nodeId === nodeId && wanted.has(stroke.stroke.id),
-        );
-        if (
-          selected.length !== wanted.size ||
-          selected.some((stroke) => !stroke.points.length)
-        )
-          throw new InkVisualPreparationError([nodeId]);
-        const bounds = inkSigilBounds(selected);
-        if (!Object.values(bounds).every(Number.isFinite))
-          throw new InkVisualPreparationError([nodeId]);
-        return { nodeId, strokeIds: [...strokeIds], bounds };
-      });
+      inkGeometry = selectedInkGeometry(derived.preparedNodes, strokeSubsets);
     }
     if (
       requireInkVisuals &&

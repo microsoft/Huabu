@@ -57,6 +57,7 @@ import { DiskStructuredStore } from './backends/disk/structured-store.js';
 import { DiskWorkspaceRepository } from './backends/disk/workspace-repository.js';
 import { PostgresStructuredStore } from './backends/postgres/structured-store.js';
 import { PostgresWorkspaceRepository } from './backends/postgres/workspace-repository.js';
+import { createDispatchLedger } from './backends/sql/dispatch-ledger.js';
 import { SqliteStructuredStore } from './backends/sqlite/structured-store.js';
 import { SqliteWorkspaceRepository } from './backends/sqlite/workspace-repository.js';
 import { refreshCanvasDirIndex } from './canvas-dirs.js';
@@ -402,6 +403,12 @@ export function agentExecutionDatabase() {
     diskExecution = new DatabaseSync(join(root, 'agent-execution.sqlite'));
   }
   return diskExecution;
+}
+
+export function getDispatchLedger() {
+  return createDispatchLedger(
+    getStructuredStore().kind === 'disk' ? 'disk' : agentExecutionDatabase(),
+  );
 }
 
 let workspaces: WorkspaceRepository | null = null;

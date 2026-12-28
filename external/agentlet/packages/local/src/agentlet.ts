@@ -111,6 +111,8 @@ export class Agentlet {
   private controlWs: WebSocket | null = null;
   private readonly agents = new Map<string, ManagedAgent>();
   private readonly startingAgents = new Set<AgentProcess>();
+  /** Processes of reserved spawns: they do not count toward `maxAgents`. */
+  private readonly reservedProcesses = new WeakSet<AgentProcess>();
   private readonly startingCleanupTimers = new Map<
     AgentProcess,
     ReturnType<typeof setTimeout>
@@ -718,6 +720,13 @@ export class Agentlet {
       });
       return;
     }
+    if (params.reserved !== undefined && typeof params.reserved !== 'boolean') {
+      this.sendDaemonResponse(requestId, undefined, {
+        code: -32602,
+        message: 'Invalid reserved',
+      });
+      return;
+    }
 
     if (
       sessionSpec &&
@@ -751,6 +760,7 @@ export class Agentlet {
                 'env',
                 'autoRestart',
                 'idleTimeoutSecs',
+                'sessionNewMeta',
               ].includes(key),
           )
         ) {
@@ -764,6 +774,10 @@ export class Agentlet {
           (sessionSpec.idleTimeoutSecs !== undefined &&
             (!Number.isFinite(sessionSpec.idleTimeoutSecs) ||
               sessionSpec.idleTimeoutSecs < 0)) ||
+          (sessionSpec.sessionNewMeta !== undefined &&
+            (sessionSpec.sessionNewMeta === null ||
+              typeof sessionSpec.sessionNewMeta !== 'object' ||
+              Array.isArray(sessionSpec.sessionNewMeta))) ||
           (sessionSpec.env !== undefined &&
             (sessionSpec.env === null ||
               typeof sessionSpec.env !== 'object' ||
@@ -882,8 +896,9 @@ export class Agentlet {
     }
 
     if (
+      !params.reserved &&
       this.options.maxAgents &&
-      this.agents.size + this.startingAgents.size >= this.options.maxAgents
+      this.countedAgents() >= this.options.maxAgents
     ) {
       const active = {
         total: this.agents.size + this.startingAgents.size,
@@ -923,6 +938,7 @@ export class Agentlet {
       inheritEnv: false,
     });
     this.startingAgents.add(agent);
+    if (params.reserved) this.reservedProcesses.add(agent);
     // Detaches what watches the agent between bootstrap and its session;
     // set only while the agent is still a reservation.
     let releasePreSession: (() => void) | undefined;
@@ -946,6 +962,9 @@ export class Agentlet {
           {
             cwd,
             sessionId: params.sessionId,
+            ...(sessionSpec.sessionNewMeta
+              ? { meta: sessionSpec.sessionNewMeta }
+              : {}),
           },
           this.logger,
         );
@@ -1301,6 +1320,18 @@ export class Agentlet {
         }
       }
     }
+  }
+
+  /** Agents that count toward `maxAgents`: running and starting, reserved ones excluded. */
+  private countedAgents(): number {
+    let counted = 0;
+    for (const managed of this.agents.values()) {
+      if (!this.reservedProcesses.has(managed.agent)) counted++;
+    }
+    for (const starting of this.startingAgents) {
+      if (!this.reservedProcesses.has(starting)) counted++;
+    }
+    return counted;
   }
 
   private async stopStartingAgent(agent: AgentProcess): Promise<void> {

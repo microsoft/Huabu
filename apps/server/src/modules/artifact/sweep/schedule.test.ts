@@ -24,6 +24,7 @@ const NOTHING_STALE = {
   stamps: async () => new Map<string, string>(),
   stale: async () => ({ threads: new Map<string, string>(), undated: 0 }),
   remove: async () => false,
+  queued: async () => undefined,
 };
 const DAY = 24 * 60 * MINUTE;
 

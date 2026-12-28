@@ -665,7 +665,7 @@ export function createAgenetesInstance(
   // `get(threadId)` returns the same logging handle every turn; a threaded
   // Job is decorated per-turn (it never enters the live table).
   //
-  // The proxy guards run/control against a conflicting stored owner; run
+  // The proxy guards prepare/run/control against a conflicting stored owner; run
   // also records the turn. Other driver-native surfaces retain their shape.
   const decorateForLogging = (
     inner: AgentHandle,
@@ -775,6 +775,14 @@ export function createAgenetesInstance(
                 (ctx as { signal?: AbortSignal } | undefined)?.signal,
               );
             })();
+          };
+        }
+        if (prop === 'prepare') {
+          const prepare = target.prepare;
+          if (!prepare) return undefined;
+          return async (ctx: unknown) => {
+            await readRecord(namespace, threadId);
+            await prepare.call(target, ctx);
           };
         }
         if (prop === 'control')

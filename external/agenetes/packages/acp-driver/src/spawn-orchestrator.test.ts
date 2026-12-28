@@ -193,4 +193,57 @@ describe('spawn sessionPreferences negotiation and fallback', () => {
       appliedSessionPreferences: { model: 'gemini-3.8-flash' },
     });
   });
+
+  it('forwards a launch policy as the reserved flag and the session metadata', async () => {
+    const sessions = new Map<string, { status: 'connected' }>();
+    const spawnOnAgentlet = vi.fn(async (agentletId: string) => {
+      sessions.set(JSON.stringify([agentletId, 'session-reserved']), {
+        status: 'connected',
+      });
+      return { sessionId: 'session-reserved', pid: 7 };
+    });
+    host.gateway = {
+      getAgentlet: (agentletId: string) =>
+        agentletId === 'device-1'
+          ? {
+              agentletId,
+              status: 'connected',
+              agentletProfile: {
+                capabilities: { harnessLaunch: { version: 2 } },
+              },
+            }
+          : undefined,
+      getSession: (agentletId: string, sessionId: string) =>
+        sessions.get(JSON.stringify([agentletId, sessionId])),
+      spawnOnAgentlet,
+    };
+
+    await ensureAgentForThread(
+      'device-1',
+      'router-thread',
+      structuredRecipe,
+      undefined,
+      undefined,
+      0,
+      'Deployment',
+      { name: 'canvas-1' },
+      undefined,
+      {
+        launchPolicy: {
+          reserved: true,
+          sessionNewMeta: { systemPrompt: 'route' },
+        },
+      },
+    );
+
+    const params = spawnOnAgentlet.mock.calls[0]?.[1] as unknown as {
+      reserved?: boolean;
+      sessionSpec: { idleTimeoutSecs: number; sessionNewMeta?: unknown };
+    };
+    expect(params.reserved).toBe(true);
+    expect(params.sessionSpec).toMatchObject({
+      idleTimeoutSecs: 0,
+      sessionNewMeta: { systemPrompt: 'route' },
+    });
+  });
 });

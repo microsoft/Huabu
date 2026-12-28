@@ -42,6 +42,10 @@ class Handle {
   runGate?: Promise<void>;
   closed = false;
   controls = 0;
+  preparations = 0;
+  async prepare() {
+    this.preparations++;
+  }
   onState(listener: (snapshot: AgentStateSnapshot) => void) {
     this.listener = listener;
     return () => {
@@ -244,7 +248,10 @@ describe('namespace-qualified thread ownership', () => {
 
   it('refuses a stale live handle report after the stored namespace owner changes', async () => {
     const { instance, spec, raw, store } = setup();
-    await instance.create(spec(a));
+    const handle = await instance.create(spec(a));
+    await handle.prepare?.(undefined);
+    expect(raw(a).preparations).toBe(1);
+    expect((await instance.history(a, threadId)).turns).toHaveLength(0);
     const record = await store.get(a, threadId);
     if (!record) throw new Error('Missing record');
     const foreign = {
@@ -252,6 +259,10 @@ describe('namespace-qualified thread ownership', () => {
       spec: { ...record.spec, namespace: { ...a, ownerId: 'foreign' } },
     };
     await store.upsert(a, threadId, foreign);
+    await expect(handle.prepare?.(undefined)).rejects.toThrow(
+      'another namespace',
+    );
+    expect(raw(a).preparations).toBe(1);
     raw(a).emit('old-owner');
     await expect(instance.record(a, threadId)).rejects.toThrow(
       'another namespace',

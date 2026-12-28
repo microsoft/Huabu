@@ -40,6 +40,13 @@ interface FragmentCommentPopoverProps {
   onDismiss: () => void;
   children?: ReactNode;
   addDisabled?: boolean;
+  /**
+   * The comment cannot be kept to be sent later (the Space Assistant takes it at
+   * once): Enter and the button send it, and nothing offers to add it.
+   */
+  sendOnly?: boolean;
+  /** The comment is being sent: it cannot be edited or sent again until that ends. */
+  busy?: boolean;
 }
 
 export function FragmentCommentPopover({
@@ -50,6 +57,8 @@ export function FragmentCommentPopover({
   onDismiss,
   children,
   addDisabled = false,
+  sendOnly = false,
+  busy = false,
 }: FragmentCommentPopoverProps) {
   const { t } = useTranslation();
   const [comment, setComment] = useState('');
@@ -57,12 +66,15 @@ export function FragmentCommentPopover({
   const docked = usePressSettledIsNotMouse();
   useAutoSizeTextArea(inputRef, comment, true);
   useCommentSelectionHighlight(selection.domRange);
-  const addLabel = t('messages.addCommentToInput');
-  const submitTitle = onSend
-    ? t('messages.addCommentToInputShortcutHint', {
-        shortcut: formatShortcut('Ctrl/Cmd+Enter'),
-      })
-    : addLabel;
+  const addLabel = sendOnly ? t('chat.send') : t('messages.addCommentToInput');
+  // What Enter and the button do; with `sendOnly` that is to send.
+  const submit = sendOnly ? (onSend ?? onAdd) : onAdd;
+  const submitTitle =
+    onSend && !sendOnly
+      ? t('messages.addCommentToInputShortcutHint', {
+          shortcut: formatShortcut('Ctrl/Cmd+Enter'),
+        })
+      : addLabel;
 
   return (
     <Popover
@@ -83,7 +95,7 @@ export function FragmentCommentPopover({
         className="flex flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          if (comment.trim() && !addDisabled) onAdd(comment);
+          if (comment.trim() && !addDisabled && !busy) submit(comment);
         }}
       >
         {/* The passage is already marked where it was selected, so the form
@@ -104,6 +116,7 @@ export function FragmentCommentPopover({
             aria-label={t('messages.fragmentComment')}
             placeholder={t('messages.fragmentCommentPlaceholder')}
             value={comment}
+            readOnly={busy}
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
@@ -121,7 +134,7 @@ export function FragmentCommentPopover({
                 !event.shiftKey
               ) {
                 event.preventDefault();
-                if (comment.trim() && !addDisabled) {
+                if (comment.trim() && !addDisabled && !busy) {
                   (onSend ?? onAdd)(comment);
                 }
                 return;
@@ -149,16 +162,17 @@ export function FragmentCommentPopover({
               aria-label={addLabel}
               title={submitTitle}
               className="size-7 shrink-0 p-1"
-              disabled={!comment.trim() || addDisabled}
+              disabled={!comment.trim() || addDisabled || busy}
               onClick={(event) => {
                 if (
                   onSend &&
+                  !sendOnly &&
                   (event.ctrlKey || event.metaKey) &&
                   !event.altKey &&
                   !event.shiftKey
                 ) {
                   event.preventDefault();
-                  if (comment.trim() && !addDisabled) {
+                  if (comment.trim() && !addDisabled && !busy) {
                     onSend(comment);
                   }
                 }
