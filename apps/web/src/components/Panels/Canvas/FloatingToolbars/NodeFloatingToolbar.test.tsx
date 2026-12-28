@@ -517,6 +517,12 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     };
     expect(entry('board.html')).not.toBeNull();
     expect(entry('data:text/html,<p>Hello</p>')).not.toBeNull();
+    expect(entry('data:text/html;base64,SGVsbG8=')).not.toBeNull();
+    expect(entry('data:text/html;charset=utf-16,%3C%00')).toBeNull();
+    expect(entry('data:text/html;charset=UTF-32LE,%3C%00%00%00')).toBeNull();
+    expect(entry('data:text/html;base64,//48AA==')).toBeNull();
+    expect(entry('data:text/html,%00%00%FE%FF%00%00%00%3C')).toBeNull();
+    expect(entry('data:text/html;base64,***')).toBeNull();
     expect(entry('saved.MHTML')).toBeNull();
     expect(entry('')).toBeNull();
     expect(entry('https://example.org/article')).toBeNull();

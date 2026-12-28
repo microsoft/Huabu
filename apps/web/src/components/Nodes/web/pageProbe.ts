@@ -16,6 +16,8 @@ import {
   type WebPageProbeResult,
 } from '@huabu/shared/web-page-probe';
 
+import { parseProbeableDataPage } from './webSource';
+
 /**
  * The live pages on the Canvas that carry the page probe, by Web node. A page
  * is asked through its frame's window and answers by message; only a message
@@ -154,28 +156,14 @@ export function carriesPageProbe(pageSrc: string | undefined): boolean {
  * it is, since ASCII bytes appended to it would read as other characters.
  */
 export function withPageProbe(dataUrl: string): string | null {
-  const comma = dataUrl.indexOf(',');
-  if (!dataUrl.startsWith('data:') || comma < 0) return null;
-  const header = dataUrl.slice(5, comma);
-  if (!/^text\/html\b/i.test(header)) return null;
-  const hash = dataUrl.indexOf('#', comma);
-  const payload = dataUrl.slice(comma + 1, hash < 0 ? undefined : hash);
-  const fragment = hash < 0 ? '' : dataUrl.slice(hash);
-  if (/charset\s*=\s*"?(utf-?16|utf-?32|ucs-?2|ucs-?4|unicode)/i.test(header))
-    return null;
+  const page = parseProbeableDataPage(dataUrl);
+  if (!page) return null;
+  const { header, payload, fragment, base64 } = page;
   const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
-  // White space is allowed around the marker: `data:text/html; base64,`.
-  if (!/;\s*base64\s*$/i.test(header)) {
-    if (/^(%ff%fe|%fe%ff)/i.test(payload)) return null;
-    return `data:${header},${payload}${encodeURIComponent(probe)}${fragment}`;
-  }
-  try {
-    const bytes = atob(decodeURIComponent(payload));
-    if (/^(\xff\xfe|\xfe\xff)/.test(bytes)) return null;
-    return `data:${header},${btoa(bytes + probe)}${fragment}`;
-  } catch {
-    return null;
-  }
+  const body = base64
+    ? btoa(payload + probe)
+    : payload + encodeURIComponent(probe);
+  return `data:${header},${body}${fragment}`;
 }
 
 /** Make a Web node's live frame reachable; returns its release. */

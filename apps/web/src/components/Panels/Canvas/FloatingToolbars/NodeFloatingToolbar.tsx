@@ -248,10 +248,13 @@ export const NodeFloatingToolbar = memo(
     // The toolbar's distance from the node depends on the pointer. Hold it
     // through a press so its controls stay under the pointer that hit them.
     const offsetIsNotMouse = usePressSettledIsNotMouse();
-    const showAnnotate =
-      !offsetIsNotMouse &&
-      isAnnotatableNodeType(data.type) &&
-      (data.type !== 'web' || canAnnotateWebPage(data));
+    const showAnnotate = useMemo(
+      () =>
+        !offsetIsNotMouse &&
+        isAnnotatableNodeType(data.type) &&
+        (data.type !== 'web' || canAnnotateWebPage(data)),
+      [data, offsetIsNotMouse],
+    );
     const annotating = useToolStore(
       (s) => s.mouseToolPreference === 'annotate' && !s.pendingNodeType,
     );
