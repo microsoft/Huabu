@@ -649,11 +649,12 @@ const historyAnswer = (turn: number) =>
 
 test.describe('mobile text diagrams', () => {
   test.use({ hasTouch: true, isMobile: true });
-  test('wide text diagrams scroll inside the fence on narrow screens', async ({
+  test('wide text diagrams scroll inside the fence while code wraps on narrow screens', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 800 });
     const line = `│${'  left    right  '.repeat(8)}│`;
+    const code = `const name = "${'x'.repeat(160)}";`;
     await page.route('**/api/agent/history/*/page?*', (route) =>
       route.fulfill({
         json: {
@@ -668,7 +669,7 @@ test.describe('mobile text diagrams', () => {
                   parts: [
                     {
                       kind: 'text',
-                      text: `\`\`\`text\n${line}\n\`\`\`\n\n> \`\`\`text\n> ${line}\n> \`\`\``,
+                      text: `\`\`\`text\n${line}\n\`\`\`\n\n> \`\`\`text\n> ${line}\n> \`\`\`\n\n\`\`\`ts\n${code}\n\`\`\``,
                     },
                   ],
                 },
@@ -681,7 +682,18 @@ test.describe('mobile text diagrams', () => {
     );
     await page.goto('/playground/chat-performance?mode=history');
     const viewport = scroll(page);
-    const pre = viewport.locator('section[data-cv-block] pre');
+    const fences = viewport.locator('section[data-cv-block] pre');
+    const pre = fences.first();
+    const ordinary = fences.last();
+    await expect(ordinary).toHaveJSProperty('textContent', code);
+    expect(
+      await ordinary.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBe(0);
+    expect(
+      await ordinary.evaluate(
+        (el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+      ),
+    ).toBeGreaterThan(1);
     await expect(pre).toBeVisible();
     const row = pre.locator('code > span').first();
     await expect(row).toHaveJSProperty('textContent', line);

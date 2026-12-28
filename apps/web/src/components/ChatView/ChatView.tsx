@@ -63,10 +63,12 @@ const defaultLabels = {
 export const ContentBlock = memo(function ContentBlock({
   block,
   complete,
+  wrapCode = false,
   labels = defaultLabels,
 }: {
   block: Block;
   complete: boolean;
+  wrapCode?: boolean;
   labels?: typeof defaultLabels;
 }) {
   const [copy, setCopy] = useState<'copy' | 'copied' | 'failed'>('copy');
@@ -110,7 +112,9 @@ export const ContentBlock = memo(function ContentBlock({
           {labels[copy]}
         </Button>
       </div>
-      <pre className="overflow-x-auto text-sm leading-6">
+      <pre
+        className={`overflow-x-auto text-sm leading-6 ${wrapCode ? 'wrap-anywhere whitespace-pre-wrap' : ''}`}
+      >
         <code>
           {block.text.length > 32768
             ? block.text

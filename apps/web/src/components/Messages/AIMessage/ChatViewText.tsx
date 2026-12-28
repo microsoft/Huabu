@@ -11,6 +11,7 @@ import {
   registerSearchSource,
   resolveMarkdownSlice,
 } from '@/hooks/useSearchSource';
+import { isPlainTextFence } from '@/utils/isPlainTextFence';
 
 import { MilkdownMessageCard } from './MilkdownMessageCard';
 
@@ -37,7 +38,14 @@ function Code({
     }),
     [t],
   );
-  return <ContentBlock block={block} labels={labels} complete={complete} />;
+  return (
+    <ContentBlock
+      block={block}
+      labels={labels}
+      complete={complete}
+      wrapCode={!isPlainTextFence(block.language)}
+    />
+  );
 }
 
 // Keep the projection local to a mounted row. React can discard speculative
