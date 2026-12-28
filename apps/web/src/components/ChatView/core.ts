@@ -33,6 +33,13 @@ function openingFence(line: string) {
   return match?.[1].startsWith('`') && match[2].includes('`') ? null : match;
 }
 
+function listFence(line: string) {
+  const prefix = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}/.exec(line)?.[0];
+  if (!prefix) return;
+  const marker = openingFence(line.slice(prefix.length))?.[1];
+  if (marker) return { marker, indent: ' '.repeat(prefix.length) };
+}
+
 function deindent(body: string, opening: string) {
   const indent = opening.length - opening.trimStart().length;
   return indent
@@ -103,11 +110,23 @@ export function blocksFor(
       if (text.endsWith('\n')) text = text.slice(0, -1);
       text = deindent(text, first);
     } else {
-      while (index < lines.length && !openingFence(lines[index])) {
-        const line = lines[index++];
+      // Keep list-contained fences in Milkdown, including blank lines and the closer.
+      let nested = listFence(first);
+      while (index < lines.length) {
+        const line = lines[index];
+        if (nested && line.trim() && !line.startsWith(nested.indent))
+          nested = undefined;
+        if (!nested && openingFence(line)) break;
+        index++;
         raw += line;
         offset += line.length;
-        if (line.trim() === '') break;
+        if (nested) {
+          if (closes(line.slice(nested.indent.length), nested.marker))
+            nested = undefined;
+        } else {
+          if (line.trim() === '') break;
+          nested = listFence(line);
+        }
       }
       text = raw.replace(/\n+$/, '');
     }

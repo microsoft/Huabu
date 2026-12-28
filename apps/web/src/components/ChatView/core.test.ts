@@ -6,6 +6,32 @@ import { describe, expect, it } from 'vitest';
 import { blocksFor, ChatDocument, projectBlocks, syntheticParts } from './core';
 
 describe('projected ChatView document', () => {
+  it.each(['- ', '1. '])(
+    'keeps %slist fences in Markdown across appends',
+    (marker) => {
+      const indent = ' '.repeat(marker.length);
+      const list = `Intro\n${marker}\`\`\`js\n${indent}run()\n\n${indent}\`\`\`\n\nAfter\n`;
+      const part = { kind: 'text' as const, text: list + '~~~js\nnext()\n~~~' };
+      const blocks = blocksFor('p', part);
+      expect(
+        blocks
+          .filter((block) => block.kind === 'code')
+          .map((block) => block.text),
+      ).toEqual(['next()']);
+      expect(blocks.map((block) => block.source).join('')).toBe(part.text);
+      const previous = {
+        ...part,
+        text: list.slice(0, list.lastIndexOf('```') + 2),
+      };
+      expect(
+        projectBlocks('p', part, {
+          part: previous,
+          blocks: blocksFor('p', previous),
+        }).blocks,
+      ).toEqual(blocks);
+    },
+  );
+
   it('rejoins prose when an appended backtick invalidates a tentative opener', () => {
     const part = { kind: 'text' as const, text: 'Intro\n```inline' };
     const next = { ...part, text: part.text + ' `value` here```\nAfter' };
