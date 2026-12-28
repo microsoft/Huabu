@@ -14,6 +14,7 @@ import {
 } from '../../../hooks/useSearchSource';
 import { useChatStore } from '../../../store/chatStore';
 import { AssistantDisclosure } from '../AssistantDisclosure';
+import { ChatViewText } from './ChatViewText';
 
 import { AIMessage } from './index';
 
@@ -153,6 +154,17 @@ afterEach(() => {
 });
 
 describe('assistant activity presentation', () => {
+  it('skips unchanged text during tool progress but renders appended text', () => {
+    const text = { kind: 'text' as const, text: 'Working on it' };
+    const renders = vi.spyOn(ChatViewText.prototype, 'render');
+    render([text, { ...tool('a'), status: 'in_progress' }]);
+    renders.mockClear();
+    render([{ ...text }, tool('a')]);
+    expect(renders).not.toHaveBeenCalled();
+    render([{ ...text, text: 'Working on it now' }, tool('a')]);
+    expect(container.textContent).toContain('Working on it now');
+  });
+
   it.each([
     [{ isStreaming: false }, true],
     [{ isStreaming: true }, false],

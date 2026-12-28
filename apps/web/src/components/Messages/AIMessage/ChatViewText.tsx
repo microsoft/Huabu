@@ -51,8 +51,14 @@ function Code({
 // Keep the projection local to a mounted row. React can discard speculative
 // snapshots without advancing a shared document or mutating the host session.
 export class ChatViewText extends PureComponent<Props, Snapshot> {
-  static getDerivedStateFromProps(props: Props, previous?: Snapshot) {
+  static getDerivedStateFromProps(props: Props, previous?: Snapshot): Snapshot {
     const id = String(props.segmentIndex);
+    if (
+      previous?.id === id &&
+      previous.part.kind === 'text' &&
+      previous.part.text === props.content
+    )
+      return previous;
     const part = { kind: 'text' as const, text: props.content };
     const { blocks } = projectBlocks(
       id,
