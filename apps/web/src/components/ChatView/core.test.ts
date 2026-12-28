@@ -3,9 +3,28 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { blocksFor, ChatDocument, syntheticParts } from './core';
+import { blocksFor, ChatDocument, projectBlocks, syntheticParts } from './core';
 
 describe('projected ChatView document', () => {
+  it('deindents streamed code without changing source offsets or treating metadata as language', () => {
+    const text =
+      '   ```python title="sample"\n   def run():\n       pass\n  \n x\n   ```\nAfter';
+    let part = { kind: 'text' as const, text: '' };
+    let blocks = blocksFor('p', part);
+    for (const char of text) {
+      const next = { kind: 'text' as const, text: part.text + char };
+      blocks = projectBlocks('p', next, { part, blocks }).blocks.slice();
+      part = next;
+      expect(blocks).toEqual(blocksFor('p', part));
+    }
+    expect(blocks[0]).toMatchObject({
+      language: 'python',
+      text: 'def run():\n    pass\n\nx',
+      source: text.slice(0, text.indexOf('After')),
+    });
+    expect(blocks[1].start).toBe(text.indexOf('After'));
+  });
+
   it('keeps inline backtick spans and following prose outside fences', () => {
     const text =
       '```a `value` here```\n\nFollowing prose\n~~~`example`\nbody\n~~~';

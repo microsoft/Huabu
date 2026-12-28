@@ -6,9 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentApi } from '../../../api/agent';
-import { countMatches } from '../../../hooks/searchDom';
+import { countMatches, findProjectedRange } from '../../../hooks/searchDom';
 import {
   hashSearchSource,
+  registerSearchSource,
   resolveSourceRange,
 } from '../../../hooks/useSearchSource';
 import { useChatStore } from '../../../store/chatStore';
@@ -870,9 +871,46 @@ describe('assistant activity presentation', () => {
     ).toBe('false');
   });
 
-  it('locates repeated source matches across prose and code but not toolbar labels', async () => {
-    const text = 'needle\n\n```ts\nfirst line\nneedle\n```\n\nneedle';
+  it('preserves code line boundaries and enables copying an unfinished fence after interruption', async () => {
+    const segments: AssistantSegment[] = [
+      { kind: 'text', text: '   ```ts\n   foo\n   bar' },
+    ];
+    render(segments);
+    expect(button('settings.copyCode').disabled).toBe(true);
+    expect(container.querySelector('code')?.textContent).toBe('foo\nbar');
+    expect(countMatches(container, 'foobar')).toBe(0);
+    render(segments, { endStatus: 'interrupted' });
+    expect(button('settings.copyCode').disabled).toBe(false);
+    render(segments, { isStreaming: false });
+    await act(async () => button('settings.copyCode').click());
+    expect(copy).toHaveBeenCalledWith('foo\nbar');
+  });
+
+  it('locates repeated source matches across prose, rendered Mermaid and code but not toolbar labels', async () => {
+    const diagram = '```mermaid title="Build"\ngraph TD\n```';
+    const text = `needle\n\n${diagram}\n\n   \`\`\`ts\n   first line\n   needle\n   \`\`\`\n\nneedle`;
     render([{ kind: 'text', text }], { isStreaming: false });
+    const cards = container.querySelectorAll<HTMLElement>('[data-prose-index]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain(diagram);
+    const unregister = [...cards].map((card) => {
+      const markdown = card.textContent ?? '';
+      card.textContent = 'needle';
+      return registerSearchSource(
+        card,
+        markdown,
+        'markdown',
+        (model, start, end) => {
+          const offset = model.indexOf('needle');
+          return findProjectedRange(
+            card,
+            'needle',
+            start - offset,
+            end - offset,
+          );
+        },
+      );
+    });
     const hash = await hashSearchSource(text);
     await vi.waitFor(() =>
       expect(
@@ -896,6 +934,7 @@ describe('assistant activity presentation', () => {
       expect(range?.toString()).toBe('needle');
       expect(targets[index].contains(range?.startContainer ?? null)).toBe(true);
     }
+    unregister.forEach((dispose) => dispose());
   });
 
   it('skips blank prose between fences without trimming real Markdown', () => {

@@ -62,9 +62,11 @@ const defaultLabels = {
 
 export const ContentBlock = memo(function ContentBlock({
   block,
+  complete,
   labels = defaultLabels,
 }: {
   block: Block;
+  complete: boolean;
   labels?: typeof defaultLabels;
 }) {
   const [copy, setCopy] = useState<'copy' | 'copied' | 'failed'>('copy');
@@ -95,7 +97,7 @@ export const ContentBlock = memo(function ContentBlock({
         <Button
           size="sm"
           variant="ghost"
-          disabled={!block.closed}
+          disabled={!block.closed && !complete}
           onClick={async () => {
             try {
               await copyToClipboard(block.text);
@@ -112,13 +114,14 @@ export const ContentBlock = memo(function ContentBlock({
         <code>
           {block.text.length > 32768
             ? block.text
-            : block.text.split('\n').map((line, i) => (
+            : block.text.split('\n').map((line, i, lines) => (
                 <span
                   key={i}
                   className="block min-h-6"
                   data-cv-line={`${block.id}/${i}`}
                 >
                   {line}
+                  {i < lines.length - 1 ? '\n' : null}
                 </span>
               ))}
         </code>
@@ -188,7 +191,7 @@ const Part = memo(function Part({
       </p>
     );
   return entry.blocks.map((block) => (
-    <ContentBlock key={block.id} block={block} />
+    <ContentBlock key={block.id} block={block} complete={entry.complete} />
   ));
 });
 

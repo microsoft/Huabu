@@ -327,6 +327,7 @@ export const AIMessage = memo(function AIMessage({
             >
               <ChatViewText
                 content={seg.text}
+                complete={!isStreaming || !!terminalStatus}
                 renderMermaid={
                   renderMermaid &&
                   !isStreaming &&

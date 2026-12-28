@@ -73,6 +73,22 @@ export function useSearchSource(
   }, [root, text, format, resolver]);
 }
 
+/** Resolve a slice of a larger source through its own Markdown renderer. */
+export function resolveMarkdownSlice(
+  root: HTMLElement,
+  markdown: string,
+  start: number,
+  end: number,
+): Range | null {
+  const renderer = root.querySelector<HTMLElement>('[data-search-source]');
+  const source = renderer && sources.get(renderer);
+  if (source?.format !== 'markdown' || source.text !== markdown) return null;
+  const target = markdownSearchTarget(markdown, start, end - start);
+  return target && source.resolveRange
+    ? source.resolveRange(target.text, target.start, target.end)
+    : null;
+}
+
 export function resolveSourceRange(
   root: HTMLElement,
   query: string,

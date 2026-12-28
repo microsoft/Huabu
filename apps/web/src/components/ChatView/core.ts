@@ -33,6 +33,13 @@ function openingFence(line: string) {
   return match?.[1].startsWith('`') && match[2].includes('`') ? null : match;
 }
 
+function deindent(body: string, opening: string) {
+  const indent = opening.length - opening.trimStart().length;
+  return indent
+    ? body.replace(/^ {1,3}/gm, (spaces) => spaces.slice(indent))
+    : body;
+}
+
 function closes(line: string, delimiter: string) {
   const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line);
   return (
@@ -94,6 +101,7 @@ export function blocksFor(
         text += line;
       }
       if (text.endsWith('\n')) text = text.slice(0, -1);
+      text = deindent(text, first);
     } else {
       while (index < lines.length && !openingFence(lines[index])) {
         const line = lines[index++];
@@ -110,7 +118,7 @@ export function blocksFor(
       text,
       start,
       closed,
-      language: fence?.[2]?.trim(),
+      language: fence?.[2]?.trim().split(/\s+/, 1)[0],
     });
   }
   return result;
@@ -150,7 +158,8 @@ export function projectBlocks(
     last.source.includes('\n')
   ) {
     const body = last.start + last.source.indexOf('\n') + 1;
-    const marker = openingFence(text.slice(last.start, body))?.[1];
+    const opening = text.slice(last.start, body);
+    const marker = openingFence(opening)?.[1];
     if (!marker) throw new Error('Invalid open fence');
     // A closing delimiter may straddle the snapshot boundary.
     let cursor = old.lastIndexOf('\n') + 1;
@@ -168,13 +177,22 @@ export function projectBlocks(
     const end = closed ? text.indexOf('\n', cursor) : -1;
     start = end < 0 ? text.length : end + 1;
     parsed = start - from;
-    const bodyEnd =
-      cursor > body && text[cursor - 1] === '\n' ? cursor - 1 : cursor;
+    // Reuse deindented complete lines, replacing only the unfinished line.
+    const settled =
+      from === body
+        ? ''
+        : old.endsWith('\n')
+          ? last.text + '\n'
+          : last.text.slice(0, last.text.lastIndexOf('\n') + 1);
+    const code = opening.startsWith(' ')
+      ? settled + deindent(text.slice(from, cursor), opening)
+      : text.slice(body, cursor);
     prefix.push({
       ...last,
       closed,
       source: text.slice(last.start, start),
-      text: text.slice(body, bodyEnd),
+      text:
+        cursor > body && text[cursor - 1] === '\n' ? code.slice(0, -1) : code,
     });
   }
   const suffix = text.slice(start);

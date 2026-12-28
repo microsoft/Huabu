@@ -16,7 +16,7 @@ Within a tall message the viewport bookmarks the ChatView block intersecting its
 
 Whitespace-only gaps between code fences do not mount a Milkdown card. Nonblank prose retains its original whitespace and source offsets. A nonempty conversation reserves 2.5rem at the end of the scrollable content for the floating navigation controls, independent of their visibility, so the final line remains readable at maximum scroll.
 
-For segments split around ordinary code fences, Canvas search uses the complete segment's Markdown hash and maps its visible projection across prose and code lines. Preview Find excludes code toolbar labels. Backtick fence info strings cannot contain backticks; inline spans stay in Markdown.
+For segments split around ordinary code fences, Canvas search checks the complete segment's source hash, then maps the matched slice through Milkdown's model or the code body independently. A rendered Mermaid diagram need not expose its source for adjacent matches. Preview Find excludes code toolbar labels and preserves line breaks. Backtick fence info strings cannot contain backticks; inline spans stay in Markdown. Only the first info token selects the language. Display and copy remove up to the opening fence's indentation from each line without changing raw source offsets. Copy becomes available when the fence closes or generation ends, including interruptions.
 
 ## Turn completion probe
 
