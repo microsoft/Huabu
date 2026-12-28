@@ -119,6 +119,8 @@ Everything from here on is what happens **inside** the document. Pointer routing
 | [`MilkdownPreview`](../../apps/web/src/components/Milkdown/MilkdownPreview.tsx) | `editable: false`                      | Pure display with `contenteditable=false`. Defaults to `linkActivation="plain"`; canvas `NoteNode` explicitly uses `modifier` so plain clicks remain available for node selection.                                           |
 | `MilkdownPreview` with `enableBlockDrag`                                        | `editable: true` + `previewMode: true` | ProseMirror stays editable for block-drag hit testing, but input verbs are swallowed at capture and `aria-readonly` is set. Chat explicitly uses `plain` with the shared host navigation callback, without link-edit chrome. |
 
+**Markdown tables** — Canvas Notes, offscreen measurement and drag-enabled Chat previews render native tables; the expanded editor uses Crepe's table block. Both share cell padding and content-based column sizing in `milkdown-overrides.css`. On tinted Canvas Notes the header uses the accent's `bg` against the document's `softBg`; White Notes, Chat and expanded editors use the neutral `--bg-markdown-table-header`. Long strings wrap within cells, while explicit column widths retain ProseMirror's fixed layout. Height layout version 24 invalidates measurements made before this change.
+
 ---
 
 ## 5. Tab / Shift-Tab — indentation

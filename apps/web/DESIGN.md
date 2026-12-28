@@ -66,6 +66,7 @@ Reuse [Common components](src/components/Common) and their current contracts. Us
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | Solid info button        | `info-fg` fill with `fg-inverse` text; hover adds an inset `fg-inverse` ring without changing the fill or dimensions |
 | Chat composer focus      | `info` 1px border and opaque `info-bg` 2px outer ring                                                                |
+| Markdown table header    | `fg-default` on the tinted Note's accent `bg`; otherwise use `bg-markdown-table-header`                              |
 | Side-panel resize handle | translucent `info`, 30% on hover and 50% while dragging; neutral divider and transparent fill at rest                |
 | Selected toolbar control | `info` icon, `info-fg` text/shortcut, and `info-bg` surface                                                          |
 | Connection control       | Borderless `info-light` idle dot; larger `info` dot when targeted; preserve hit geometry                             |

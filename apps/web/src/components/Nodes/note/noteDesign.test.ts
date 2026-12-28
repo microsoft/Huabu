@@ -17,9 +17,20 @@ describe('Note surface design', () => {
       '--note-surface-background': 'var(--bg-note-surface)',
       backgroundColor: NOTE_SURFACE_BACKGROUND,
     });
-    for (const accent of ['teal', 'var(--accent-teal)', '#008080', 'white']) {
+    for (const accent of ['teal', 'var(--accent-teal)', '#008080']) {
       expect(noteSurfaceStyle(accent)).toEqual({
         '--note-surface-background': getAccentTokens(accent).softBg,
+        '--note-table-header-background': getAccentTokens(accent).bg,
+        backgroundColor: NOTE_SURFACE_BACKGROUND,
+      });
+    }
+  });
+
+  it('keeps neutral table headers on white and legacy white surfaces', () => {
+    for (const accent of ['white', '#fff', '#ffffff']) {
+      expect(noteSurfaceStyle(accent)).toEqual({
+        '--note-surface-background': getAccentTokens(accent).softBg,
+        '--note-table-header-background': undefined,
         backgroundColor: NOTE_SURFACE_BACKGROUND,
       });
     }
