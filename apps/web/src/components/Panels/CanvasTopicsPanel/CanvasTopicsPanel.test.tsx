@@ -279,8 +279,20 @@ describe('CanvasTopicsPanel', () => {
     expect(shared[0].dataset.topicRow).not.toBe(shared[1].dataset.topicRow);
     act(() => {
       shared[0].click();
-      shared[1].click();
+      shared[1].focus();
+      shared[1].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
     });
+    act(() => {
+      agent('c')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'shared',
+      'c',
+    ]);
     expect(
       Object.values(usePreviewWorkspaceStore.getState().workspace.tabs).filter(
         (tab) => tab.target.kind === 'node' && tab.target.nodeId === 'shared',

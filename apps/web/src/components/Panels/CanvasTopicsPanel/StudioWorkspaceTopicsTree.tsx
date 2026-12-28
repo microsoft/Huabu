@@ -1543,6 +1543,10 @@ export function StudioWorkspaceTopicsTree({
             : new Set<string>();
 
       const isSelected = selectedIdSet.has(node.id);
+      const activateRow = (permanent: boolean) => {
+        rangeAnchor.current = { canvasId: entry.canvasId, rowId: row.id };
+        activateSpaceNode(entry, node, permanent);
+      };
       const isBatchSelected =
         explicitSet !== null && explicitSet.size > 1 && isSelected;
       const shortcutTargetId =
@@ -1601,8 +1605,7 @@ export function StudioWorkspaceTopicsTree({
             const isShift = event.shiftKey;
             const isMulti = event.metaKey || event.ctrlKey;
             if (!isShift && !isMulti) {
-              rangeAnchor.current = { canvasId: entry.canvasId, rowId: row.id };
-              activateSpaceNode(entry, node, false);
+              activateRow(false);
               return;
             }
             const studioState = useSidebarSelectionStore.getState();
@@ -1688,12 +1691,12 @@ export function StudioWorkspaceTopicsTree({
               next.anchorId,
             );
           }}
-          onDoubleClick={() => activateSpaceNode(entry, node, true)}
+          onDoubleClick={() => activateRow(true)}
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
-              activateSpaceNode(entry, node, false);
+              activateRow(false);
               return;
             }
             if (
