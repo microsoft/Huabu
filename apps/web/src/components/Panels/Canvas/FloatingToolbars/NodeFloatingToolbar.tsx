@@ -39,6 +39,7 @@ import {
 } from '@/components/Common/FloatingToolbar';
 import { toast } from '@/components/Common/Toast';
 import { useHeightMode } from '@/components/Nodes/shared/height/useHeightMode';
+import { canAnnotateWebPage } from '@/components/Nodes/web/webSource';
 import { requestCreateChildSpace } from '@/components/Space/createChildSpaceAction';
 import { NODE_ICON } from '@/config/nodeIcons';
 import { nodeToolbarOffset } from '@/config/nodeInteractionChrome';
@@ -75,6 +76,7 @@ import {
 } from './nodeAccentPickerOptions';
 import { TextFontSizePicker } from './TextFontSizePicker';
 import { NodeAgentSources } from '../attention/NodeAgentSources';
+import { isAnnotatableNodeType } from '../canvasInputPolicy';
 
 import type { CanvasNodeType, NodeData } from '@/components/Nodes/types';
 
@@ -246,6 +248,13 @@ export const NodeFloatingToolbar = memo(
     // The toolbar's distance from the node depends on the pointer. Hold it
     // through a press so its controls stay under the pointer that hit them.
     const offsetIsNotMouse = usePressSettledIsNotMouse();
+    const showAnnotate = useMemo(
+      () =>
+        !offsetIsNotMouse &&
+        isAnnotatableNodeType(data.type) &&
+        (data.type !== 'web' || canAnnotateWebPage(data)),
+      [data, offsetIsNotMouse],
+    );
     const annotating = useToolStore(
       (s) => s.mouseToolPreference === 'annotate' && !s.pendingNodeType,
     );
@@ -547,9 +556,7 @@ export const NodeFloatingToolbar = memo(
         <FloatingToolbar.Divider />
         <NodeAgentSources nodeId={id} sources={data.agentSources} />
 
-        {/* An Image or a Note can be annotated: point at part of it and
-            comment to an Agent. Annotate is a mouse tool. */}
-        {(type === 'image' || type === 'note') && !offsetIsNotMouse && (
+        {showAnnotate && (
           <Button
             variant="ghost"
             iconOnly
