@@ -85,6 +85,7 @@
   --bg-sidebar: #fbfaf7;
   --bg-sidebar-selected: #eae7e0;
   --bg-note-surface: var(--bg-surface);
+  --bg-markdown-table-header: var(--bg-hover);
 
   --bg-hover: #f2f2f2;
   --bg-inverse: #1f1f1f;
@@ -224,6 +225,7 @@
     var(--fg-default)
   );
   --bg-hover: oklch(0.25 0 0);
+  --bg-markdown-table-header: var(--accent-white-highlight-bg);
   --bg-inverse: oklch(0.87 0 0);
   --edge-default: oklch(1 0 0 / 10%);
 

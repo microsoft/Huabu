@@ -412,22 +412,50 @@
   font-size: 1em;
 }
 
-/* Table borders. Crepe mixes `--crepe-color-outline` with 80%
-   transparency, which makes the cell grid nearly disappear on our
-   light surfaces. Use the app's default edge token at full strength so
-   tables retain a visible structure in both themes. */
+/* Note and Chat previews render bare tables; Crepe wraps editable ones. */
 .milkdown .milkdown-table-block {
   max-width: 100%;
   overflow-x: auto;
 }
-.milkdown .milkdown-table-block th,
-.milkdown .milkdown-table-block td {
-  border-color: var(--edge-default);
+
+.milkdown
+  .ProseMirror
+  :where(table:not(.milkdown-table-block *), .milkdown-table-block) {
+  margin-block: 8px;
 }
 
-/* Read-only canvas Notes render native tables without Crepe's table block. */
-.huabu-note-content-host .ProseMirror table :is(th, td) {
+/* Keep ProseMirror's fixed layout when a column has an explicit width. */
+.milkdown
+  .ProseMirror
+  table:not(:has([data-colwidth], col[style], .column-resize-dragging)) {
+  table-layout: auto;
+
+  /* Limit the intrinsic width contribution of long strings, not the table. */
+  & :is(th, td) {
+    max-width: 24rem;
+  }
+}
+
+.milkdown .ProseMirror :is(th, td) {
   border: 1px solid var(--edge-default);
+  padding: 4px 8px;
+}
+
+.milkdown .ProseMirror :is(th, td) > p {
+  padding: 0;
+}
+
+.milkdown .ProseMirror th {
+  background: var(--bg-markdown-table-header);
+  color: var(--fg-default);
+  font-weight: 600;
+}
+
+.huabu-note-content-host .ProseMirror th {
+  background: var(
+    --note-table-header-background,
+    var(--bg-markdown-table-header)
+  );
 }
 
 /* Shared navigation affordance for Chat and expanded Notes. */
