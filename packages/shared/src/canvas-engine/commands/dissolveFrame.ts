@@ -18,18 +18,18 @@ const dissolveFrame: CommandDefinition<Cmd> = {
     const frameId = cmd.frameId as string;
     const frame = state.nodes.find((n) => n.id === frameId);
     if (!frame) return noop(state, 'not-found');
+    if (frame.type !== 'frame') return noop(state, 'invalid-target');
 
     const result = unframe(state.nodes as NestableNode[], state.edges, frameId);
+    const retained = result.nodes.find((node) => node.id === frameId);
 
     return {
       applied: true,
       nodes: result.nodes,
       edges: result.edges,
-      // The frame node itself is removed from canvas state — its
-      // sibling `<safe(label)>.md` (frontmatter-only, written for every
-      // MD-backed node type, frame included) would otherwise be left
-      // orphaned in `<canvasDir>/nodes/`.
-      deletedNodeIds: [frameId],
+      mutatedNodes: retained ? [retained] : [],
+      deletedNodeIds: retained ? [] : [frameId],
+      affectedFrameIds: frame.parentId ? [frame.parentId] : [],
     };
   },
 };

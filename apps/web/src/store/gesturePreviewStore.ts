@@ -117,6 +117,8 @@ type GesturePreviewData = {
    * Cleared in `canvasStore.onNodeDragStop` and on resize-end.
    */
   frameFitPreviews: FrameFitPreview[];
+  /** Incoming children hide the introduction even on manual Frames without fit outlines. */
+  enteringFrameIds: ReadonlySet<string>;
 
   /**
    * Smart-snap guide lines to render this frame. Written by the snap
@@ -188,7 +190,10 @@ type GesturePreviewState = GesturePreviewData & {
    * Replace the preview list. Called by `canvasStore` after it has
    * computed the fit for each affected frame.
    */
-  setFrameFitPreviews: (previews: FrameFitPreview[]) => void;
+  setFrameFitPreviews: (
+    previews: FrameFitPreview[],
+    entering?: Iterable<string>,
+  ) => void;
 
   /** Clear the frame fit previews (e.g. when drag or resize ends). */
   clearFrameFitPreview: () => void;
@@ -261,6 +266,7 @@ const INITIAL_PREVIEW_DATA: GesturePreviewData = {
   sketchStrokeMoveCarriedNodeIds: [],
   inkSubmissionPreparing: false,
   frameFitPreviews: [],
+  enteringFrameIds: new Set(),
   snapGuides: [],
   structuredDropPreview: null,
   nodeGeometryPreviews: null,
@@ -334,8 +340,10 @@ export const useGesturePreviewStore = create<GesturePreviewState>()(
       set({ sketchStrokeMoveCarriedNodeIds }),
     setInkSubmissionPreparing: (inkSubmissionPreparing) =>
       set({ inkSubmissionPreparing }),
-    setFrameFitPreviews: (previews) => set({ frameFitPreviews: previews }),
-    clearFrameFitPreview: () => set({ frameFitPreviews: [] }),
+    setFrameFitPreviews: (previews, entering) =>
+      set({ frameFitPreviews: previews, enteringFrameIds: new Set(entering) }),
+    clearFrameFitPreview: () =>
+      set({ frameFitPreviews: [], enteringFrameIds: new Set() }),
     setSnapGuides: (guides) => set({ snapGuides: guides }),
     clearSnapGuides: () => set({ snapGuides: [] }),
     setStructuredDropPreview: (preview) => {

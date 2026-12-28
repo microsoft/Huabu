@@ -326,7 +326,11 @@ export type CanvasUiIntent =
        */
       dropPoint: Point;
     }
-  | { type: 'CONVERT_NODE_TYPE'; nodeId: string; to: 'text' | 'note' };
+  | {
+      type: 'CONVERT_NODE_TYPE';
+      nodeId: string;
+      to: 'text' | 'note' | 'frame';
+    };
 
 // ---------------------------------------------------------------------------
 // Resolver result — commands + trace

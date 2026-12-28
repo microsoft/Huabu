@@ -28,6 +28,7 @@ async function mountFrames(
     narrowChildCount = 1,
     childLabel = 'note',
     regionTitle = '研究资料与工作笔记',
+    intro = '',
     contentSize = { width: 400, height: 320 },
     innerSize = { width: 800, height: 600 },
     structure = false,
@@ -60,6 +61,7 @@ async function mountFrames(
       narrowChildCount,
       childLabel,
       regionTitle,
+      intro,
       contentSize,
       innerSize,
       structure,
@@ -131,6 +133,7 @@ async function mountFrames(
         zIndex: parentId ? 21 : id === 'empty' ? 22 : 20,
         data: {
           label: id === 'outer' ? regionTitle : id === 'note' ? childLabel : id,
+          ...(id === 'outer' && intro ? { content: intro } : {}),
           sizing: 'manual',
           layoutMode: 'free',
           style: { accent },
@@ -326,6 +329,7 @@ async function mountFrames(
       narrowChildCount,
       childLabel,
       regionTitle,
+      intro,
       contentSize,
       innerSize,
       structure,
@@ -585,6 +589,36 @@ test('opening another branch does not shrink the GenUI title', async ({
   await zoomTo(page, 0.52);
   await expect(region(page, 'other')).toHaveCount(0);
   await expect(title).toHaveCSS('font-size', '14px');
+});
+
+test('a Frame introduction replaces only the overview directory without moving children', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, {
+    regionTitle: 'Terminal tools',
+    intro: '# Terminal tools\n\n**Stay in the terminal**\n\n- Remote approvals',
+  });
+  const owner = region(page, 'outer');
+  await expect(owner.locator('[data-frame-intro] strong')).toHaveText(
+    'Stay in the terminal',
+  );
+  await expect(owner.locator('[data-frame-intro]')).not.toContainText(
+    'Terminal tools',
+  );
+  await expect(owner.locator('[data-frame-region-summary]')).toHaveCount(0);
+  await zoomTo(page, 1);
+  await expect(owner).toHaveCount(0);
+  await expect(
+    shell(page, 'outer').locator('[data-frame-header] button'),
+  ).toHaveCount(0);
+  await zoomTo(page, 0.2);
+  await expect(owner.locator('[data-frame-intro]')).toContainText(
+    'Remote approvals',
+  );
+  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
+    audit.snapshot,
+  );
+  expect(audit.writes).toEqual([]);
 });
 
 test('short directories center as one block while entries stay left aligned', async ({

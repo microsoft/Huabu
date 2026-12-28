@@ -885,9 +885,9 @@ type RFState = {
     width: number;
     height: number;
   }) => void;
-  unframe: (frameId: string) => void;
+  unframe: (frameId: string) => Promise<void>;
   /** Convert a `text` node to a `note` node or vice-versa (preserves content; undoable). */
-  convertNodeType: (nodeId: string, to: 'text' | 'note') => void;
+  convertNodeType: (nodeId: string, to: 'text' | 'note' | 'frame') => void;
 
   /**
    * @internal Signal the start of a continuous gesture (drag, resize) that will
@@ -5454,7 +5454,9 @@ const useCanvasStore = create<RFState>()(
               height: size.height,
             };
           });
-          useGesturePreviewStore.getState().setFrameFitPreviews(aligned);
+          useGesturePreviewStore
+            .getState()
+            .setFrameFitPreviews(aligned, enteringByFrame.keys());
         };
 
         // ── Where the drop would land ────────────────────────────────
@@ -5491,7 +5493,13 @@ const useCanvasStore = create<RFState>()(
           : undefined;
         const gridCfg = readFrameGridConfig(targetFrame);
 
-        if (enteringFrameId && targetFrame && !gridCfg) {
+        // A first child would make an empty Hug target follow the pointer.
+        // Keep the drop surface stable until release, then fit normally.
+        const firstDrop =
+          enteringFrameId &&
+          draggedNodes.length === 1 &&
+          !liveNodes.some((node) => node.parentId === enteringFrameId);
+        if (enteringFrameId && targetFrame && !gridCfg && !firstDrop) {
           projectedGestureNodes = projectNodeIntoFrame(
             projectedGestureNodes,
             draggedNode.id,
@@ -6547,7 +6555,30 @@ const useCanvasStore = create<RFState>()(
       get().dispatchUiIntent({ type: 'GROUP_RECT_INTO_FRAME', flowRect });
     },
 
-    unframe: (frameId) => {
+    unframe: async (frameId) => {
+      // Both executors decide whether to keep the node and edges from its body.
+      if (nodeContentQueue.hasUnsaved(frameId)) {
+        const { canvasId } = get();
+        if (!canvasId) return;
+        const pending = nodeContentQueue.whenInFlightSaved(frameId);
+        try {
+          if (pending.onlyInFlight) await pending.done;
+          else await nodeContentQueue.flushNow(canvasId, frameId);
+        } catch {
+          // The queue reports the failure and keeps the edit for retry.
+          return;
+        }
+        // Conflicts freeze the queue without rejecting. A newer edit may also
+        // have arrived while this save was in flight.
+        if (
+          get().canvasId !== canvasId ||
+          get().isLoading ||
+          nodeContentQueue.hasUnsaved(frameId)
+        )
+          return;
+      }
+      if (get().nodes.find((node) => node.id === frameId)?.type !== 'frame')
+        return;
       get().dispatchUiIntent({ type: 'DISSOLVE_FRAME', frameId });
     },
 

@@ -1200,7 +1200,7 @@
     "propertiesRetryUnavailable": "空间、权限或相关属性已变化，无法重试这次修改。",
     "propertiesNumberError": "请输入有效的有限数字。",
     "propertiesBooleanError": "此值无法转为复选框，请先改为 true、false、1 或 0。",
-    "pdfNotes": "笔记",
+    "notes": "笔记",
     "addPdfNotes": "添加笔记",
     "openPdfNotes": "打开笔记",
     "pdfNotesReadOnly": "此空间只读，可以打开已有笔记，但不能新建笔记。",
@@ -1956,6 +1956,7 @@
     "ingestionInProgress": "正在导入处理",
     "convertToText": "转换为文本",
     "convertToNote": "转换为笔记",
+    "convertToFrame": "展开为分组框",
     "dragBlockToCanvas": "拖动块到 Space"
   },
   "edgeToolbar": {

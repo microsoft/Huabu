@@ -30,7 +30,7 @@ it.each(['canvas', 'preview'] as const)(
       expect(container.querySelector('button')?.textContent).toBe('');
       expect(
         container.querySelector('button')?.getAttribute('aria-label'),
-      ).toBe(surface === 'preview' ? 'node.addPdfNotes' : 'node.pdfNotes');
+      ).toBe(surface === 'preview' ? 'node.addPdfNotes' : 'node.notes');
       act(() => container.querySelector('button')?.click());
       expect(openPdfNotes).toHaveBeenCalledExactlyOnceWith('pdf');
       expect(document.querySelector('[role="dialog"], input')).toBeNull();
@@ -41,7 +41,7 @@ it.each(['canvas', 'preview'] as const)(
       );
       expect(
         container.querySelector('button')?.getAttribute('aria-label'),
-      ).toBe(surface === 'preview' ? 'node.openPdfNotes' : 'node.pdfNotes');
+      ).toBe(surface === 'preview' ? 'node.openPdfNotes' : 'node.notes');
     } finally {
       act(() => root.unmount());
       container.remove();

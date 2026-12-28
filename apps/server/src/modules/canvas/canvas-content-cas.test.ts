@@ -76,16 +76,19 @@ async function buildApp() {
   return app;
 }
 
-/** Seed topology with a single note node (no `.md` body yet). */
-function seedCanvas(canvasId: string, nodeId: string, label: string): void {
+/** Seed topology with a single node (no `.md` body yet). */
+function seedCanvas(
+  canvasId: string,
+  nodeId: string,
+  label: string,
+  type: 'frame' | 'note' = 'note',
+): void {
   getCanvasStore(canvasId).write({
     canvasId,
     title: null,
     version: 1,
     state: {
-      nodes: [
-        { id: nodeId, type: 'note', position: { x: 0, y: 0 }, data: { label } },
-      ],
+      nodes: [{ id: nodeId, type, position: { x: 0, y: 0 }, data: { label } }],
       edges: [],
     },
     createdAt: Date.now(),
@@ -234,6 +237,94 @@ describe('content saved after a load', () => {
 });
 
 describe('PUT /nodes/:nodeId/content — content CAS', () => {
+  it('updates the saved record on promotion so the Frame can be cleared', async () => {
+    seedCanvas('c1', 'node-topic', 'Topic');
+    const app = await buildApp();
+    try {
+      const saved = await putContent(app, 'c1', 'node-topic', {
+        nodeType: 'note',
+        label: 'Topic',
+        content: 'Intro',
+        expectRev: REV_EMPTY,
+      });
+      expect(saved.statusCode).toBe(200);
+      const promoted = await app.inject({
+        method: 'POST',
+        url: '/canvas/c1/execute',
+        payload: {
+          edits: editsPerCommand([
+            { type: 'CHANGE_NODE_TYPE', nodeId: 'node-topic', to: 'frame' },
+          ]),
+        },
+      });
+      expect(promoted.statusCode).toBe(200);
+      const store = getCanvasStore('c1');
+      expect(store.readNode('node-topic')).toMatchObject({
+        type: 'frame',
+        label: 'Topic',
+        labelSource: 'user',
+        content: 'Intro',
+      });
+      const cleared = await putContent(app, 'c1', 'node-topic', {
+        nodeType: 'frame',
+        content: '',
+        expectRev: saved.json().rev,
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(store.readNode('node-topic')?.content).toBe('');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('rejects stale Frame edits and only clears the current body with its revision', async () => {
+    seedCanvas('c1', 'f1', 'Topic', 'frame');
+    const app = await buildApp();
+    try {
+      const save = (content: string, expectRev?: string) =>
+        putContent(app, 'c1', 'f1', { nodeType: 'frame', content, expectRev });
+      const first = await save('First', REV_EMPTY);
+      expect(first.statusCode).toBe(200);
+      const firstRev = first.json().rev;
+      const second = await save('Second', firstRev);
+      expect(second.statusCode).toBe(200);
+      expect((await save('Stale', firstRev)).statusCode).toBe(409);
+      expect((await save('', firstRev)).statusCode).toBe(409);
+      expect((await save('')).statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')?.content).toBe('Second');
+      expect((await save('', second.json().rev)).statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')?.content).toBe('');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('persists Frame Markdown across a rename', async () => {
+    seedCanvas('c1', 'f1', 'Topic', 'frame');
+    const app = await buildApp();
+    try {
+      const save = await putContent(app, 'c1', 'f1', {
+        nodeType: 'frame',
+        content: '**intro**',
+        expectRev: REV_EMPTY,
+      });
+      expect(save.statusCode).toBe(200);
+      const rename = await putContent(app, 'c1', 'f1', {
+        nodeType: 'frame',
+        label: 'Changed',
+        expectRev: save.json().rev,
+      });
+      expect(rename.statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')).toMatchObject({
+        type: 'frame',
+        label: 'Changed',
+        content: '**intro**',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects existing Note claims over HTTP but initializes a new hidden Note in one batch', async () => {
     seedCanvas('c1', 'node-existing', 'Independent');
     const app = await buildApp();

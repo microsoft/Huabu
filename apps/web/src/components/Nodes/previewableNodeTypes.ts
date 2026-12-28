@@ -9,6 +9,7 @@
 const PREVIEWABLE_NODE_TYPES = [
   'fileReference',
   'data',
+  'frame',
   'note',
   'web',
   'pdf',
@@ -24,6 +25,7 @@ export const hasNodePreview = (nodeType: string): boolean =>
   (PREVIEWABLE_NODE_TYPES as readonly string[]).includes(nodeType);
 
 const SEARCHABLE_PREVIEW_NODE_TYPES = [
+  'frame',
   'fileReference',
   'note',
   'pdf',

@@ -38,8 +38,7 @@ export default function resolveMoveNoteBlockIntoNote(
     { type: 'MERGE_NODE_DATA' }
   >['patches'] = [];
 
-  const sourceIsNote = sourceNode?.type === 'note';
-  if (sourceIsNote) {
+  if (sourceNode?.type === 'note' || sourceNode?.type === 'frame') {
     const currentContent = (
       sourceNode.data as { content?: unknown } | undefined
     )?.content;

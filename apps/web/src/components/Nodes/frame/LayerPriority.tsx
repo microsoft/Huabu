@@ -12,7 +12,9 @@ import {
   previewDesign,
   farLabelContentBox,
 } from '../design/farZoomDesign';
+import { NoteExcerpt } from '../semanticZoom/NoteExcerpt';
 
+import type { MarkdownExcerptRow } from '@huabu/shared/canvas-engine';
 import type { CSSProperties } from 'react';
 
 // One line grid lets the browser wrap the title first and spend the remaining
@@ -52,6 +54,7 @@ const FrameIndex = memo(function FrameIndex({ names }: { names: string }) {
 export function LayerLabel({
   title,
   description,
+  intro,
   count,
   accent,
   width,
@@ -61,6 +64,7 @@ export function LayerLabel({
 }: {
   title: string;
   description?: string;
+  intro?: readonly MarkdownExcerptRow[];
   count: number;
   accent?: string | null;
   width: number;
@@ -100,7 +104,7 @@ export function LayerLabel({
   const showCount =
     availableWidth >= fontSize + badgeWidth &&
     Math.ceil(titleWidth) + badgeWidth <= availableWidth * lines;
-  const showDescription = description && lines > 1;
+  const showDescription = (intro?.length || description) && lines > 1;
   const colors =
     accent && !isWhiteAccent(accent) ? getAccentTokens(accent) : null;
   return (
@@ -142,7 +146,18 @@ export function LayerLabel({
             {count}
           </span>
         )}
-        {showDescription && <FrameIndex names={description} />}
+        {showDescription &&
+          (intro?.length ? (
+            <span
+              data-frame-intro=""
+              className="text-fg-muted block"
+              style={{ fontSize: MIN_BODY_FONT, lineHeight: 'inherit' }}
+            >
+              <NoteExcerpt rows={intro} lines={lines - 1} />
+            </span>
+          ) : (
+            description && <FrameIndex names={description} />
+          ))}
       </div>
     </div>
   );
