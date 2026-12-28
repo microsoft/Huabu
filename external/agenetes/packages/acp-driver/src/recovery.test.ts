@@ -559,8 +559,8 @@ describe('ACP durable history recovery', () => {
     ]);
   });
 
-  it('does not replace a committed live session or replay stale history when native repair fails', async () => {
-    const { entry, prompt } = sessionEntry(true);
+  it.each([true, false])('guards history (closed: %s)', async (closed) => {
+    const { entry, prompt } = sessionEntry(closed);
     entry.persistedToDisk = true;
     acpSessionRegistry.set('machine-a', spec.threadId, entry);
     const failure = new AcpServiceError(
@@ -568,10 +568,19 @@ describe('ACP durable history recovery', () => {
       'native session is gone',
     );
     sessionMocks.ensureAcpSession.mockRejectedValueOnce(failure);
-    const authorizeHistoryLoad = vi.fn();
+    const authorizeHistoryLoad = vi.fn(async () => ({
+      allowed: true,
+      estimatedSize: 0,
+    }));
     const handle = new AcpAgentHandle(
       spec,
       durableContext(authorizeHistoryLoad),
+      {
+        getIdleTimeoutSecs: () => {
+          Object.defineProperty(entry.client, 'isClosed', { value: true });
+          return 600;
+        },
+      },
     );
     await expect(
       handle.run(submission, { overlay: emptyAcpOverlay(), logger }).next(),
