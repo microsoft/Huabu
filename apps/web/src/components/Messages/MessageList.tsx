@@ -619,7 +619,7 @@ function VirtualMessageList({
         offset: 0,
         behavior: 'auto',
       });
-      setHasNew(false);
+      if (!id) setHasNew(false);
       settlePosition();
     },
     [ids, settlePosition, updateReadingAnchor],

@@ -146,6 +146,11 @@ for (const width of [1280, 390]) {
     await expect(newMessage.locator('svg')).toBeVisible();
     await settle(page);
     await page.screenshot({ path: info.outputPath('return-new-message.png') });
+    await panel(page)
+      .getByRole('button', { name: 'Go to previous question' })
+      .click();
+    await settle(page);
+    await expect(newMessage).toBeVisible();
     await newMessage.click();
     await settle(page);
     expect(
@@ -267,6 +272,9 @@ test('composing and sending a multiline draft while reading history preserves it
 }) => {
   await open(page);
   await go(page, 0.4);
+  await expect(
+    scroll(page).locator('[data-chat-loading-indicator]'),
+  ).toHaveCount(0);
   const saved = await anchor(page);
   await panel(page).locator('textarea').fill('A long draft line.\n'.repeat(12));
   await settle(page);
