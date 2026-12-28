@@ -7,7 +7,11 @@ import { memo } from 'react';
 import { NODE_TYPE_LABEL } from '@/config/nodeIcons';
 import { resolveFarLabelLayout } from '@/config/semanticZoom';
 
-import { FAR_CARD_DESIGN, notePreviewDesign } from './design/farZoomDesign';
+import {
+  FAR_CARD_DESIGN,
+  previewDesign,
+  screenTitleFont,
+} from './design/farZoomDesign';
 import { NODE_BORDER_WIDTH } from './design/nodeBoundary';
 import { FarZoomLabel } from './semanticZoom/FarZoomLabel';
 import { useZoomFade } from './semanticZoom/useZoomFade';
@@ -33,7 +37,7 @@ interface SemanticPlaceholderProps {
   height: number;
   zoom: number;
   label?: SemanticLabel;
-  borderRadius?: number;
+  borderRadius?: number | string;
 }
 
 /** Keep continuous zoom updates inside the lightweight visible label layer. */
@@ -71,17 +75,15 @@ export function SemanticPlaceholder({
     NODE_TYPE_LABEL[type] ||
     type;
 
+  const screenWidth = Math.max(0, width - NODE_BORDER_WIDTH * 2) * zoom;
+  const screenHeight = Math.max(0, height - NODE_BORDER_WIDTH * 2) * zoom;
   const design =
     type === 'note'
-      ? notePreviewDesign(zoom)
+      ? previewDesign(screenWidth, screenHeight, screenTitleFont(zoom))
       : type === 'office'
         ? FAR_CARD_DESIGN
         : undefined;
-  const layout = resolveFarLabelLayout(
-    Math.max(0, width - NODE_BORDER_WIDTH * 2) * zoom,
-    Math.max(0, height - NODE_BORDER_WIDTH * 2) * zoom,
-    design,
-  );
+  const layout = resolveFarLabelLayout(screenWidth, screenHeight, design);
 
   return (
     <div

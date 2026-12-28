@@ -2,13 +2,16 @@
 // Licensed under the MIT license.
 
 import { Pin, Plus, X } from 'lucide-react';
-import { memo, useMemo } from 'react';
+import { memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { createStore, useStore, type StoreApi } from 'zustand';
 
 import { resolveArtifactUrl } from '@/api/artifact';
 import { Button } from '@/components/Common/Button';
+import { Modal } from '@/components/Common/Modal';
 import { toast } from '@/components/Common/Toast';
 import { Tooltip } from '@/components/Common/Tooltip';
+import { PreviewImage } from '@/components/Nodes/image/ImagePreview';
 import { NodeRef } from '@/components/Nodes/NodeRef/NodeRef';
 import { useChatSession } from '@/hooks/useChatSession';
 import useCanvasStore from '@/store/canvasStore';
@@ -23,7 +26,10 @@ import { useSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { buildSpaceNodeChatAttachment } from '@/utils/io/crossSpaceAttachment';
 
-import type { ChatAttachment, WireSelectionNode } from '@huabu/shared';
+import type { DraftAttachment } from '@/store/chatStore';
+import type { WireSelectionNode } from '@huabu/shared';
+
+type RetryUpload = (file: File, attachment: DraftAttachment) => void;
 
 const chipSurfaceClassName =
   'bg-hover text-fg-muted group-focus-within/composer:bg-info-bg group-focus-within/composer:text-info-fg transition-colors';
@@ -32,16 +38,51 @@ const chipActionClassName =
 const candidateActionClassName =
   'group-focus-within/composer:border-info group-focus-within/composer:text-info-fg h-6 max-w-full justify-start gap-1 border-dashed bg-transparent px-1.5 py-0 enabled:hover:bg-transparent [&_svg]:h-3 [&_svg]:w-3';
 
+// Keep the same layer through confirmation so the last gap closes before it fades.
+const confirmed = createStore<number | null>(() => 1);
+
+function UploadFill({
+  progress,
+  label,
+}: {
+  progress?: StoreApi<number | null>;
+  label: string;
+}) {
+  const fraction = useStore(progress ?? confirmed);
+  // Sending the last byte doesn't mean the server accepted the artifact.
+  const measured = fraction !== null && fraction < 1;
+  return (
+    <span
+      role={progress ? 'progressbar' : undefined}
+      aria-label={progress ? label : undefined}
+      aria-valuenow={measured ? Math.floor(fraction * 100) : undefined}
+      className={`pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] ${progress ? '' : 'opacity-0 motion-safe:transition-opacity motion-safe:delay-200'}`}
+    >
+      <span
+        className={`bg-edge-default absolute inset-y-0 left-0 origin-left motion-safe:transition-[transform,right] motion-safe:duration-200 motion-safe:ease-out ${progress ? 'right-1' : 'right-0'}`}
+        style={{ transform: `scaleX(${fraction ?? 0})` }}
+      />
+      {fraction === null ? (
+        <span className="bg-edge-default absolute inset-y-0 left-0 w-2/5 motion-safe:animate-[upload-sweep_1.4s_ease-in-out_infinite]" />
+      ) : null}
+    </span>
+  );
+}
+
 function AttachmentSource({
   attachment,
   canvasId,
   onPin,
   onRemove,
+  onRetry,
+  onPreview,
 }: {
-  attachment: ChatAttachment;
+  attachment: DraftAttachment;
   canvasId: string | null;
   onPin?: () => void;
   onRemove: () => void;
+  onRetry?: RetryUpload;
+  onPreview?: (src: string | File, label: string) => void;
 }) {
   const { t } = useTranslation();
   const isExcerpt = attachment.source === 'excerpt' && !!attachment.content;
@@ -50,27 +91,44 @@ function AttachmentSource({
     : attachment.label || attachment.filename || attachment.content;
   const previewText = preview || t('chat.attachmentFallbackFile');
   const tooltipText = attachment.content || previewText;
-  const previewContent = (
-    <>
-      {attachment.type === 'image' && attachment.url ? (
-        <img
-          src={resolveArtifactUrl(
+  const { upload } = attachment;
+  const progress = upload?.progress;
+  const failed = progress === null;
+  const image =
+    attachment.type === 'image'
+      ? (upload?.file ??
+        (attachment.url &&
+          resolveArtifactUrl(
             attachment.url,
             attachment.originCanvasId ?? canvasId ?? undefined,
-          )}
+          )))
+      : undefined;
+  const previewContent = (
+    <>
+      {image ? (
+        <PreviewImage
+          src={image}
           alt={attachment.label ?? t('chat.attachedImageAlt')}
           className="h-4 w-4 shrink-0 rounded object-contain"
         />
       ) : null}
-      <span className="max-w-32 min-w-0 truncate text-xs">{previewText}</span>
+      {!failed || !image ? (
+        <span className="max-w-32 min-w-0 truncate text-xs">{previewText}</span>
+      ) : null}
     </>
   );
 
   return (
     <div
       data-context-attachment
-      className={`${chipSurfaceClassName} flex h-6 max-w-40 min-w-0 shrink-0 items-center rounded-md`}
+      className={`${attachment.source === 'upload' ? 'bg-hover text-fg-default' : chipSurfaceClassName} relative isolate flex h-6 max-w-40 min-w-0 shrink-0 items-center rounded-md`}
     >
+      {attachment.source === 'upload' && !failed ? (
+        <UploadFill
+          progress={progress}
+          label={t('node.uploadingFile', { name: previewText })}
+        />
+      ) : null}
       {!onPin ? (
         <Button
           variant="ghost"
@@ -125,6 +183,16 @@ function AttachmentSource({
             <Pin aria-hidden className="rotate-45" />
             {previewContent}
           </Button>
+        ) : image && onPreview ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t('chat.previewImage', { name: previewText })}
+            className={`${chipActionClassName} h-6 max-w-full min-w-0 gap-1 px-1 py-0`}
+            onClick={() => onPreview(image, previewText)}
+          >
+            {previewContent}
+          </Button>
         ) : (
           <div
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
@@ -136,6 +204,18 @@ function AttachmentSource({
           </div>
         )}
       </Tooltip>
+      {failed && upload && onRetry ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          tone="danger"
+          title={t('node.uploadFailed')}
+          className="h-6 shrink-0 px-1 py-0 text-xs"
+          onClick={() => onRetry(upload.file, attachment)}
+        >
+          {t('node.retryUpload')}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -145,13 +225,25 @@ export const ChatContextSources = memo(function ChatContextSources({
   adjacentNodeSourceCanvasId,
   onCommit,
   onActionComplete,
+  onRetry,
 }: {
+  onRetry?: RetryUpload;
   adjacentNodeSourceId?: string;
   adjacentNodeSourceCanvasId?: string;
   onCommit?: () => void;
   onActionComplete?: () => void;
 }) {
   const { t } = useTranslation();
+  const previewTitleId = useId();
+  const [preview, setPreview] = useState<{
+    src: string | File;
+    label: string;
+  } | null>(null);
+  const closePreview = () => {
+    setPreview(null);
+    // Restore the caret after the modal releases its focus trap.
+    if (onActionComplete) requestAnimationFrame(onActionComplete);
+  };
   const {
     threadId,
     ownerCanvasId: canvasId,
@@ -290,6 +382,8 @@ export const ChatContextSources = memo(function ChatContextSources({
               key={index}
               attachment={attachment}
               canvasId={canvasId}
+              onRetry={onRetry}
+              onPreview={(src, label) => setPreview({ src, label })}
               onRemove={() => {
                 removePendingAttachment(threadId, index);
                 onCommit?.();
@@ -297,6 +391,33 @@ export const ChatContextSources = memo(function ChatContextSources({
               }}
             />
           ))}
+          {preview ? (
+            <Modal
+              isOpen
+              onClose={closePreview}
+              labelledBy={previewTitleId}
+              className="h-[80dvh] w-[90vw] rounded-xl px-10 py-3 portrait:px-3 portrait:py-10"
+            >
+              <span id={previewTitleId} hidden>
+                {preview.label}
+              </span>
+              <Button
+                variant="ghost"
+                shape="pill"
+                iconOnly
+                tooltipWrapperClassName="absolute top-2 right-2"
+                title={t('actions.close')}
+                onClick={closePreview}
+              >
+                <X />
+              </Button>
+              <PreviewImage
+                src={preview.src}
+                alt={preview.label}
+                className="h-full w-full object-contain"
+              />
+            </Modal>
+          ) : null}
         </div>
       ) : null}
       {showCandidate ? (

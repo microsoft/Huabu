@@ -19,6 +19,15 @@ onlyBuiltDependencies:
   - electron
   - ffmpeg-static
 
-# Keep this installer-only dependency from hoisting Node 10 types into workspaces.
 overrides:
+  # Keep this installer-only dependency from hoisting Node 10 types into workspaces.
   'http-response-object>@types/node': '^22.19.21'
+  'cross-spawn@>=7.0.0 <7.1.1': '7.1.1'
+  'dompurify@<3.5.0': '3.5.0'
+  'domutils@<4.1.0': '4.1.0'
+  'http-cache-semantics@<4.3.0': '4.3.0'
+  # node-gyp 12 pipes into tar.extract(), which tar 8 no longer supports.
+  '@electron/rebuild>node-gyp': '13.2.0'
+  'app-builder-lib>tar': '8.0.2'
+  'unzipper@<0.12.5': '0.12.5'
+  'ws@>=8.0.0 <8.23.0': '8.23.1'

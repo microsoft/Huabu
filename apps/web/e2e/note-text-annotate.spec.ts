@@ -426,6 +426,7 @@ test('the reader preserves Note formatting and excludes formulas from marked quo
   );
   const reader = note.locator('.ProseMirror');
   await expect(reader.locator('strong')).toHaveText('工单比对话活得久。');
+  await expect(reader.locator('strong')).toHaveCSS('font-weight', '600');
   await expect(
     reader.locator('[data-huabu-text-color="orange"]'),
   ).toBeVisible();

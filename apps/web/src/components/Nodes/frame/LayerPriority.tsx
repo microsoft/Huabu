@@ -6,10 +6,15 @@ import { memo, useMemo } from 'react';
 import { FONT_FAMILY_CSS } from '@/utils/node/nodeFontConfig';
 import { buildFontStr, measureSingleLine } from '@/utils/node/textMeasure';
 
-import { overviewTextBox } from './frameZoom';
 import { getAccentTokens, isWhiteAccent } from '../design/accentTokens';
-import { MIN_BODY_FONT } from '../design/farZoomDesign';
+import {
+  MIN_BODY_FONT,
+  previewDesign,
+  farLabelContentBox,
+} from '../design/farZoomDesign';
+import { NoteExcerpt } from '../semanticZoom/NoteExcerpt';
 
+import type { MarkdownExcerptRow } from '@huabu/shared/canvas-engine';
 import type { CSSProperties } from 'react';
 
 // One line grid lets the browser wrap the title first and spend the remaining
@@ -49,6 +54,7 @@ const FrameIndex = memo(function FrameIndex({ names }: { names: string }) {
 export function LayerLabel({
   title,
   description,
+  intro,
   count,
   accent,
   width,
@@ -58,6 +64,7 @@ export function LayerLabel({
 }: {
   title: string;
   description?: string;
+  intro?: readonly MarkdownExcerptRow[];
   count: number;
   accent?: string | null;
   width: number;
@@ -65,19 +72,31 @@ export function LayerLabel({
   zoom: number;
   fontSize: number;
 }) {
-  const lineHeight = fontSize + 4;
+  const {
+    labelLine: lineHeight,
+    labelWeight,
+    labelInset,
+    labelInsetInline,
+  } = previewDesign(width, height, fontSize);
   const titleWidth = useMemo(
     () =>
       measureSingleLine(
         title,
-        buildFontStr(fontSize, FONT_FAMILY_CSS.default, '500', 'normal'),
+        buildFontStr(
+          fontSize,
+          FONT_FAMILY_CSS.default,
+          String(labelWeight),
+          'normal',
+        ),
       ) ?? title.length * fontSize,
-    [title, fontSize],
+    [title, fontSize, labelWeight],
   );
   if (height < lineHeight || width < fontSize) return null;
-  const { lines, availableWidth, verticalInset } = overviewTextBox(
+  const { lines, availableWidth, verticalInset } = farLabelContentBox(
     width,
     height,
+    labelInsetInline,
+    labelInset,
     lineHeight,
   );
   // Keep the title's full line budget. Omit the entire badge on tight fits.
@@ -85,7 +104,7 @@ export function LayerLabel({
   const showCount =
     availableWidth >= fontSize + badgeWidth &&
     Math.ceil(titleWidth) + badgeWidth <= availableWidth * lines;
-  const showDescription = description && lines > 1;
+  const showDescription = (intro?.length || description) && lines > 1;
   const colors =
     accent && !isWhiteAccent(accent) ? getAccentTokens(accent) : null;
   return (
@@ -105,7 +124,7 @@ export function LayerLabel({
         className="w-fit max-w-full self-center"
         style={{ ...lineGrid(lines, lineHeight), fontSize }}
       >
-        <span data-frame-region-title="" className="font-medium">
+        <span data-frame-region-title="" style={{ fontWeight: labelWeight }}>
           {title}
         </span>
         {showCount && (
@@ -127,7 +146,18 @@ export function LayerLabel({
             {count}
           </span>
         )}
-        {showDescription && <FrameIndex names={description} />}
+        {showDescription &&
+          (intro?.length ? (
+            <span
+              data-frame-intro=""
+              className="text-fg-muted block"
+              style={{ fontSize: MIN_BODY_FONT, lineHeight: 'inherit' }}
+            >
+              <NoteExcerpt rows={intro} lines={lines - 1} />
+            </span>
+          ) : (
+            description && <FrameIndex names={description} />
+          ))}
       </div>
     </div>
   );

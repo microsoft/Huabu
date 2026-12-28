@@ -23,9 +23,8 @@ export default function resolveMoveNoteExcerpt(
   );
 
   const sourceNode = ui.nodes.find((n) => n.id === intent.sourceNodeId);
-  const sourceIsNote = sourceNode?.type === 'note';
-  // Degrade to a plain add when the source is gone or no longer a note.
-  if (!sourceIsNote) return addResolution;
+  if (sourceNode?.type !== 'note' && sourceNode?.type !== 'frame')
+    return addResolution;
 
   const currentContent = (sourceNode.data as { content?: unknown } | undefined)
     ?.content;

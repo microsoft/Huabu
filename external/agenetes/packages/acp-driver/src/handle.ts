@@ -514,13 +514,13 @@ export class AcpAgentHandle<
       this.sessionThreadId,
       this.spec.namespace,
     );
-    const repairingCommittedSession =
+    // The client can disconnect while openSession resolves launch policy.
+    const hasCommittedSession =
       liveEntry?.profileId === this.spec.spec.binding.profileId &&
-      liveEntry.persistedToDisk &&
-      liveEntry.client.isClosed;
+      liveEntry.persistedToDisk;
 
     if (
-      !repairingCommittedSession &&
+      !hasCommittedSession &&
       turns.length > 0 &&
       (forkInput !== undefined ||
         sourceState?.driverState.sessionId === undefined)
@@ -532,7 +532,7 @@ export class AcpAgentHandle<
       return await this.openSession(sourceState, logger);
     } catch (error) {
       if (
-        repairingCommittedSession ||
+        hasCommittedSession ||
         !(error instanceof AcpServiceError) ||
         error.code !== 'session_resume_unavailable' ||
         turns.length === 0

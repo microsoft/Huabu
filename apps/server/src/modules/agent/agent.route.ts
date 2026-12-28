@@ -574,10 +574,13 @@ const agentRoutes: FastifyPluginAsync = async (
    * buffer is kept.
    */
   fastify.get<{
-    Params: { threadId: string };
+    Params: AgentHistoryPageParams;
     Querystring: AgentCanvasIdQuery;
   }>('/stream/:threadId', async function (request, reply) {
-    const { threadId } = request.params;
+    const parsedParams = agentHistoryPageParamsSchema.safeParse(request.params);
+    if (!parsedParams.success)
+      return reply.code(400).send({ message: 'Invalid parameters' });
+    const { threadId } = parsedParams.data;
     const parsedQuery = agentCanvasIdQuerySchema.safeParse(request.query);
     if (!parsedQuery.success) {
       return reply.code(400).send({
@@ -614,6 +617,16 @@ const agentRoutes: FastifyPluginAsync = async (
     request.raw.socket?.once('close', onClose);
 
     try {
+      // The host acceptance isn't part of the Agenetes event tail.
+      const acceptance = agentThreadService.activeAcceptance(
+        threadId,
+        canvasId ?? '',
+      );
+      if (acceptance?.requestId)
+        writeSSE(reply.raw, {
+          type: AGENT_HOST_SSE_EVENTS.Accepted,
+          data: acceptance,
+        });
       // Replay the in-flight turn's events (fenced to just after the last
       // folded turn) and follow live appends. The tail self-terminates on
       // the run's terminal frame; the handles emit `done` / `error` (the

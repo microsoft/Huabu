@@ -37,6 +37,28 @@ function runContentEdit(
 }
 
 describe('executeCanvasCommands: AI note provenance', () => {
+  it('persists Frame edits and deletions with their original Markdown', () => {
+    const start = {
+      ...note('f1', { content: 'Original.\n\nKept.\n\nRemoved.' }),
+      type: 'frame',
+    };
+    const { out, provenance } = runContentEdit(
+      'agent',
+      start,
+      'Updated.\n\nKept.',
+    );
+    expect(provenance?.blocks).toMatchObject([
+      { kind: 'modified', baselineMarkdown: 'Original.' },
+    ]);
+    expect(provenance?.deletedBlocks).toMatchObject([
+      { baselineMarkdown: 'Removed.' },
+    ]);
+    expect(
+      out.pendingEffects.mutatedNodes.find((n) => n.id === 'f1')?.data
+        .provenance,
+    ).toEqual(provenance);
+  });
+
   it('stamps block provenance for an agent content rewrite', () => {
     const start = note('n1', { content: '# Title\n\nOriginal paragraph.' });
     const { provenance } = runContentEdit(

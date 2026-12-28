@@ -18,6 +18,7 @@ import {
 } from '@/components/Milkdown/createMilkdown';
 import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
 import { resetAgentTurnAcceptanceObserversForTests } from '@/hooks/agentTurnController';
+import { useAgentStream } from '@/hooks/useAgentStream';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
@@ -527,7 +528,7 @@ it.each(['ctrlKey', 'metaKey'] as const)(
   },
 );
 
-it('restores the comment to composer input if direct send is rejected before acceptance', async () => {
+it('keeps a rejected direct comment on one bubble and retries its original quote once', async () => {
   vi.mocked(agentApi.streamMessage).mockImplementationOnce(
     async (_content, _threadId, _mode, callbacks) => {
       callbacks.onError(new ApiError(400, {}, 'Invalid request'));
@@ -557,12 +558,57 @@ it('restores the comment to composer input if direct send is rejected before acc
     );
     expect(hasAgentStreamClaim('space', 'thread')).toBe(false);
   });
+  const users = () =>
+    useChatStore
+      .getState()
+      .threadsById.thread.messages.filter((message) => message.role === 'user');
+  const quote = vi.mocked(agentApi.streamMessage).mock.calls[0][4]
+    ?.quotedComments;
+  expect(quote).toMatchObject([
+    {
+      quote: 'selected',
+      comment: 'Explain this',
+      source: { kind: 'note', canvasId: 'space', nodeId: 'note' },
+    },
+  ]);
+  expect(users()).toMatchObject([
+    { delivery: 'undelivered', quotedComments: quote },
+  ]);
   expect(
-    selectThreadQuotedComments(useChatStore.getState(), 'thread').map(
-      (item) => item.comment,
-    ),
-  ).toEqual(['Explain this']);
-  expect(document.body.textContent).toContain('Comment added to Reader input.');
+    selectThreadQuotedComments(useChatStore.getState(), 'thread'),
+  ).toHaveLength(0);
+  expect(document.body.textContent).not.toContain(
+    'Comment added to Reader input.',
+  );
+
+  let stream!: ReturnType<typeof useAgentStream>;
+  function RetryHarness() {
+    stream = useAgentStream({
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      threadId: 'thread',
+      conversationView: null,
+    });
+    return null;
+  }
+  vi.mocked(agentApi.streamMessage).mockImplementationOnce(
+    async (_content, threadId, _mode, callbacks, options) => {
+      callbacks.onAccepted?.({
+        threadId,
+        turnStartSeq: 1,
+        requestId: options?.requestId,
+      });
+      callbacks.onComplete();
+    },
+  );
+  await act(async () => root.render(<RetryHarness />));
+  await act(async () => stream.retryStream(users()[0], 'ask'));
+  expect(agentApi.streamMessage).toHaveBeenCalledTimes(2);
+  expect(
+    vi.mocked(agentApi.streamMessage).mock.calls[1][4]?.quotedComments,
+  ).toEqual(quote);
+  expect(users()).toMatchObject([{ quotedComments: quote }]);
+  expect(users()[0].delivery).toBeUndefined();
 });
 
 it('supports Ctrl/Cmd+Enter isolated direct send inside a Chat conversation without showing a hidden-destination toast', async () => {

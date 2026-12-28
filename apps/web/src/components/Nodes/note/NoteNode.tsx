@@ -14,22 +14,14 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  lazy,
-  Suspense,
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-
-import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
-import {
-  MilkdownPreview,
-  type MilkdownPreviewSelection,
-} from '@/components/Milkdown/MilkdownPreview';
+import { MilkdownPreview } from '@/components/Milkdown/MilkdownPreview';
 import { NoteAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
 import { canvasReadability } from '@/config/canvasReadability';
 import { useIsNotMouse } from '@/hooks/useInputMode';
@@ -39,7 +31,6 @@ import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { useToolStore } from '@/store/toolStore';
 import {
   canMoveHuabuPayload,
   canReadHuabuPayload,
@@ -55,12 +46,14 @@ import { MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
 import { useTrackNoteFixedHeight } from './heightMemory';
 import { NoteContentViewport } from './NoteContentViewport';
+import { NOTE_SURFACE_DESIGN_CONFIG } from './noteDesign';
 import {
   canScrollNote,
   containNoteWheel,
   noteScrollIndicator,
 } from './noteScroll';
 import { NoteTruncationOverlay } from './NoteTruncationOverlay';
+import { previewDesign, screenTitleFont } from '../design/farZoomDesign';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { useFrameSuppressed } from '../frame/FrameZoomContext';
 import { useDeferredHydration } from '../shared/nodeHydrationScheduler';
@@ -70,20 +63,11 @@ import type { CanvasNoteNodeData } from '../types';
 
 export type NoteNodeType = Node<CanvasNoteNodeData, 'note'>;
 
-const Comment = lazy(async () => ({
-  default: (await import('@/components/Messages/SelectionCommentAction'))
-    .SelectionCommentAction,
-}));
-
 function readableSize(native: number, floor: number) {
   return `max(${native}px, calc(${floor} * var(--note-screen-px)))`;
 }
 
 const typography = {
-  '--node-title-size': readableSize(
-    NODE_TYPOGRAPHY.title.size,
-    canvasReadability.title,
-  ),
   '--node-h2-size': readableSize(
     NODE_TYPOGRAPHY.h2.size,
     canvasReadability.heading,
@@ -126,7 +110,7 @@ function appendMarkdownBlock(existing: string, snippet: string): string {
 }
 
 export const NoteNode = memo(
-  ({ id, data, selected }: NodeProps<NoteNodeType>) => {
+  ({ id, data, selected, width, height }: NodeProps<NoteNodeType>) => {
     const { t } = useTranslation();
     const updateNodeData = useCanvasStore((s) => s.updateNodeData);
     const canWrite = useCanvasStore(selectCanWriteCanvas);
@@ -143,10 +127,6 @@ export const NoteNode = memo(
     const suppressed = useFrameSuppressed(id);
     const visible = !suppressed && presentation.isVisible;
     const selectedCount = useCanvasStore((s) => selectSelectedCount(s.nodes));
-    const [selection, setSelection] = useState<MilkdownPreviewSelection | null>(
-      null,
-    );
-    const [commenting, setCommenting] = useState(false);
     const [scrollTop, setScrollTop] = useState(0);
     const exposed = visible && !data.contentMissing;
     const scrollingEnabled = canScrollNote({
@@ -205,33 +185,63 @@ export const NoteNode = memo(
     const [hostHeight, setHostHeight] = useState(0);
     const [contentHeight, setContentHeight] = useState(0);
     const hydrated = useDeferredHydration(!exposed, true) && exposed;
-    const selectTool = useToolStore((s) => s.mouseToolPreference === 'select');
-    const selectable = scrollingEnabled && !isNotMouse && selectTool;
-    useEffect(() => {
-      if (!hydrated || (!selectable && !commenting)) setSelection(null);
-      if (!hydrated) setCommenting(false);
-    }, [hydrated, selectable, commenting]);
     const flow = useStoreApi();
-    useLayoutEffect(() => {
-      if (!selection || commenting) return;
-      return flow.subscribe(({ transform }, previous) => {
-        if (transform.some((value, i) => value !== previous.transform[i]))
-          setSelection(null);
-      });
-    }, [flow, selection, commenting]);
     useLayoutEffect(() => {
       const host = previewHostRef.current;
       if (!host || !hydrated) return;
       for (const [name, value] of Object.entries(typography))
         host.style.setProperty(name, value);
-      const update = (zoom: number) =>
+      const update = (zoom: number) => {
         host.style.setProperty('--note-screen-px', `${1 / zoom}px`);
+        const title = screenTitleFont(zoom);
+        host.style.setProperty('--node-title-size', `${title / zoom}px`);
+        const { borderWidth, contentPaddingBlock, contentPaddingInline } =
+          NOTE_SURFACE_DESIGN_CONFIG;
+        const preview = previewDesign(
+          Math.max(0, (width ?? 0) - 2 * borderWidth) * zoom,
+          Math.max(0, (height ?? 0) - 2 * borderWidth) * zoom,
+          title,
+        );
+        // At native scale the document must still match its offscreen measurer.
+        const floor = preview.descriptionFont / NODE_TYPOGRAPHY.noteBody.size;
+        const native = Math.min(1, Math.max(0, (zoom - floor) / (1 - floor)));
+        const blend = (screen: number, original: number) =>
+          `${((1 - native) * screen) / zoom + native * original}px`;
+        host.style.paddingInline = blend(
+          preview.labelInsetInline,
+          contentPaddingInline,
+        );
+        host.style.paddingBlock = blend(
+          preview.labelInset,
+          contentPaddingBlock,
+        );
+        host.style.setProperty(
+          '--node-title-weight',
+          String(
+            zoom >= 1 ? NODE_TYPOGRAPHY.title.weight : preview.labelWeight,
+          ),
+        );
+        host.style.setProperty(
+          '--node-title-line',
+          blend(
+            preview.labelLine,
+            NODE_TYPOGRAPHY.title.size * NODE_TYPOGRAPHY.title.lineHeight,
+          ),
+        );
+        host.style.setProperty(
+          '--node-body-line',
+          blend(
+            preview.descriptionLine,
+            NODE_TYPOGRAPHY.noteBody.size * NODE_TYPOGRAPHY.noteBody.lineHeight,
+          ),
+        );
+      };
       update(flow.getState().transform[2]);
       return flow.subscribe((state, previous) => {
         if (state.transform[2] !== previous.transform[2])
           update(state.transform[2]);
       });
-    }, [flow, hydrated]);
+    }, [flow, hydrated, width, height]);
     // Responsive measurements are scroll metrics, never intrinsic height hints.
     useEffect(() => {
       const host = previewHostRef.current;
@@ -489,61 +499,13 @@ export const NoteNode = memo(
                     linkActivation="modifier"
                     noteImageSizes={noteImageSizes ?? null}
                     onLinkClick={handleCardLinkClick}
-                    onTextSelection={
-                      selectable && !commenting ? setSelection : undefined
-                    }
                     canvasId={canvasId ?? undefined}
-                    className={clsx(
-                      'w-full',
-                      selectable
-                        ? 'nodrag select-text'
-                        : 'pointer-events-none select-none',
-                    )}
+                    className="pointer-events-none w-full select-none"
                   />
                 )}
                 {visible && (
                   <div aria-hidden className="note-preview-loading" />
                 )}
-                {hydrated &&
-                  (selectable || commenting) &&
-                  selection?.selectionRect &&
-                  canvasId &&
-                  createPortal(
-                    <div
-                      className="nodrag bg-surface shadow-bottom fixed z-50 rounded-md"
-                      style={{
-                        left: selection.selectionRect.left,
-                        top: Math.max(0, selection.selectionRect.top - 36),
-                      }}
-                    >
-                      <Suspense fallback={null}>
-                        <Comment
-                          canvasId={canvasId}
-                          boundary={scrollViewportRef.current}
-                          selectionRect={selection.selectionRect}
-                          capture={() => ({
-                            quote: selection.text,
-                            contextBefore: selection.contextBefore,
-                            contextAfter: selection.contextAfter,
-                            source: {
-                              kind: 'note',
-                              canvasId,
-                              nodeId: id,
-                              snapshotRevision: nodeRevisionOf({
-                                content: selection.sourceMarkdown,
-                              }),
-                            },
-                          })}
-                          onEditingChange={setCommenting}
-                          onDismiss={() => {
-                            document.getSelection()?.removeAllRanges();
-                            setSelection(null);
-                          }}
-                        />
-                      </Suspense>
-                    </div>,
-                    document.body,
-                  )}
                 {hydrated ? (
                   <NoteAnnotationMarks
                     canvasId={canvasId}

@@ -223,6 +223,7 @@ export const AIMessage = memo(function AIMessage({
     isStreaming &&
     !terminalStatus &&
     !isAwaitingPermission &&
+    !(lastSegment?.kind === 'text' && lastSegment.text.trim()) &&
     (lastGroup?.kind !== 'activity' ||
       lastGroup.summary.visibleGroupCount <= 1);
   const showMessageActions =

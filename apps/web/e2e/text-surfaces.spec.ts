@@ -113,7 +113,7 @@ test('Text shares the Note tint without a painted border and keeps unaccented te
       await expect(shell).toHaveCSS('border-top-width', '1px');
       await expect(shell).not.toHaveClass(/hover:ring/);
     }
-    await expect(note).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    await expect(note).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   }
   await text.dblclick();
   const editor = text.locator('textarea');

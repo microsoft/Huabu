@@ -75,6 +75,8 @@ Both hello methods are requests and require a matching JSON-RPC response before 
 | `agent/suspended` | Notification | Idle timeout suspended a resumable session.        |
 | `agent/pong`      | Notification | Application-level heartbeat response.              |
 
+After `agent/suspended`, a stop or recovery for the same Session ID waits for the in-flight suspension cleanup. Cleanup releases only the process instance it owns.
+
 ### Gateway to daemon
 
 | Method                     | Shape        | Meaning                                                                                                                      |

@@ -32,7 +32,7 @@ and `apps/web`. Deviations require updating this file in the same PR.
 | `apps/server/src/modules/<feature>/<feature>.route.ts` | route handler                              |
 | `apps/web/src/api/<feature>.ts`                        | client helper (uses `apiFetch` + routes)   |
 | `apps/web/src/api/_routes.ts`                          | URL builders (`encodeURIComponent` inside) |
-| `apps/web/src/api/_client.ts`                          | `apiFetch` / `ApiError`                    |
+| `apps/web/src/api/_client.ts`                          | `apiFetch` / `apiUpload` / `ApiError`      |
 
 ## End-to-end template
 

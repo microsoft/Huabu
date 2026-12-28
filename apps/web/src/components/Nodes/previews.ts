@@ -22,6 +22,7 @@ export const NodePreviews: Record<
   fileReference: FileReferencePreview,
   data: DataPreview,
   note: NotePreview,
+  frame: NotePreview,
   web: WebPreview,
   pdf: PDFPreview,
   office: OfficePreview,

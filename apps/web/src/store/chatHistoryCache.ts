@@ -8,6 +8,11 @@ export interface ChatHistoryPage {
   before?: string;
   limit: number;
   messageIds: string[];
+  requestIds?: readonly [
+    requestId: string,
+    messageId: string,
+    turnId?: string,
+  ][];
   loaded: boolean;
 }
 
@@ -29,19 +34,31 @@ export function isProtectedHistoryMessage(message: ChatMessage): boolean {
  * Carry the messages the page sent and has no turn for from `current` into
  * `next`, a transcript rebuilt from server history. Each keeps its place:
  * directly after the last persisted turn that preceded it, or first when that
- * turn is no longer loaded. One whose delivery is still being confirmed gives
- * way to a newer turn in history with the same content.
+ * turn is no longer loaded. A local attempt gives way to the history entry
+ * with its request ID, including a durable failure.
  */
 export function keepUnsentMessages(
   current: readonly ChatMessage[],
   next: ChatMessage[],
 ): ChatMessage[] {
   const present = new Set(next.map((message) => message.id));
+  const requests = new Set(
+    next.flatMap((message) =>
+      message.role === 'user' && message.historyTurnId && message.requestId
+        ? [message.requestId]
+        : [],
+    ),
+  );
   const kept: { after?: string; message: ChatMessage }[] = [];
   let lastTurn: string | undefined;
   for (const message of current) {
     if (message.historyTurnId) lastTurn = message.historyTurnId;
-    if (message.role === 'user' && message.delivery && !present.has(message.id))
+    if (
+      message.role === 'user' &&
+      (message.delivery || (message.requestId && !message.historyTurnId)) &&
+      !present.has(message.id) &&
+      !(message.requestId && requests.has(message.requestId))
+    )
       kept.push({ after: lastTurn, message });
   }
   if (kept.length === 0) return next;
@@ -54,23 +71,6 @@ export function keepUnsentMessages(
       (after === undefined || result[anchor]?.historyTurnId !== after)
     )
       anchor -= 1;
-    // A send still being confirmed that history now follows with a newer turn
-    // saying the same thing is taken to be that turn: showing both would
-    // repeat the message for as long as its answer streams. Any other newer
-    // turn is someone else's, or an earlier one only now given its identity.
-    if (
-      message.role === 'user' &&
-      message.delivery === 'confirming' &&
-      result
-        .slice(anchor + 1)
-        .some(
-          (later) =>
-            later.role === 'user' &&
-            later.historyTurnId &&
-            later.content === message.content,
-        )
-    )
-      continue;
     result.splice(anchor + 1, 0, message);
   }
   return result;
@@ -90,10 +90,11 @@ export function supersededFailedStarts(
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (
-      later &&
       message?.role === 'user' &&
       message.delivery === 'undelivered' &&
-      message.historyTurnId
+      message.historyTurnId &&
+      later &&
+      !message.failedInboxCanvasId
     )
       ids.add(message.id);
     // Only a later send replaces it: a status row after it, such as a failed

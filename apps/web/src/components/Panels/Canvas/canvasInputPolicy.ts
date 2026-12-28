@@ -151,6 +151,10 @@ export function getAvailableCanvasTools(isNotMouse: boolean): CanvasTool[] {
   return isNotMouse ? ['lasso'] : ['select', 'pan', 'lasso', 'annotate'];
 }
 
+export function isAnnotatableNodeType(type: string | undefined): boolean {
+  return type === 'image' || type === 'note' || type === 'web';
+}
+
 export function resolveCanvasToolShortcut(
   tool: CanvasTool,
   isNotMouse: boolean,

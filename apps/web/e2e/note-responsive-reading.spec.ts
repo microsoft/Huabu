@@ -39,44 +39,145 @@ async function mountNote(page: Page, content: string) {
   return page.locator('.react-flow__node[data-id="node-reader"]');
 }
 
-test('pan dismisses the selection action; leaving the viewport discards only the local draft', async ({
+test('a Note becomes a Frame with the same Markdown and editable introduction after reload', async ({
+  page,
+}) => {
+  const card = await mountNote(page, '# Reader\n\nKeep **this passage**.');
+  await card.click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Expand into frame' }).click();
+  await expect(card.locator('[data-frame-intro] strong')).toHaveText(
+    'this passage',
+  );
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const stored = async () => {
+    const response = await page.request.get(`/api/canvas/${canvasId}`);
+    expect(response.ok()).toBe(true);
+    return (await response.json()).state.nodes[0];
+  };
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'frame',
+    data: { content: '# Reader\n\nKeep **this passage**.', sizing: 'hug' },
+  });
+  await page.reload();
+  await card.click();
+  const toolbar = page.locator('.node-floating-toolbar');
+  const notes = toolbar.getByRole('button', { name: 'Notes', exact: true });
+  await expect(notes).toBeVisible();
+  const actions = toolbar.getByRole('button', {
+    name: /^(Layout|Notes|More)$/,
+  });
+  await expect(actions.nth(0)).toHaveAccessibleName('Layout');
+  await expect(actions.nth(1)).toHaveAccessibleName('Notes');
+  await expect(actions.nth(2)).toHaveAccessibleName('More');
+  await notes.click();
+  const editor = page.locator(
+    '.milkdown-note-preview .ProseMirror[contenteditable="true"]',
+  );
+  await expect(editor.locator('strong')).toHaveText('this passage');
+  await editor.fill('New introduction');
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'frame',
+    data: { content: '# New introduction' },
+  });
+  await page.reload();
+  await expect(card.locator('[data-frame-intro]')).toHaveText(
+    'New introduction',
+  );
+  await card.click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Unframe' }).click();
+  await expect.poll(stored).toMatchObject({
+    id: 'node-reader',
+    type: 'note',
+    data: { content: '# New introduction' },
+  });
+  await page.reload();
+  await expect(card.locator('.ProseMirror')).toHaveText('New introduction');
+});
+
+test('a first drop hides the introduction without moving the Hug target until release', async ({
+  page,
+}) => {
+  const note = await mountNote(page, 'Incoming note');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-target',
+              nodeType: 'frame',
+              data: { label: 'Target', content: 'Read this', sizing: 'hug' },
+              position: { x: 680, y: 100 },
+              size: { width: 360, height: 300 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const frame = page.locator('.react-flow__node[data-id="node-target"]');
+  const intro = frame.locator('[data-frame-intro]');
+  await expect(intro).toBeVisible();
+  const before = await frame.boundingBox();
+  const from = await note.boundingBox();
+  if (!before || !from) throw new Error('Missing drag geometry');
+  await page.mouse.move(from.x + 80, from.y + 80);
+  await page.mouse.down();
+  const enter = () =>
+    page.mouse.move(before.x + 90, before.y + 110, { steps: 12 });
+  await enter();
+  await expect(intro).toBeHidden();
+  expect(await frame.boundingBox()).toEqual(before);
+  await page.mouse.move(from.x + 80, from.y + 80, { steps: 12 });
+  await expect(intro).toBeVisible();
+  await enter();
+  await expect(intro).toBeHidden();
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await frame.boundingBox())?.width)
+    .toBeGreaterThan(before.width);
+  await expect(intro).toBeHidden();
+});
+
+test('dragging text moves the Note before and after selection', async ({
   page,
 }) => {
   const card = await mountNote(page, 'Select this passage.');
   const paragraph = card.locator('.ProseMirror p');
   await paragraph.waitFor();
-  await card.click({ position: { x: 30, y: 20 } });
-  const pan = (x: number) =>
-    page.evaluate(async (x) => {
-      const path = '/src/store/canvasStore.ts';
-      const { default: canvas } = await import(path);
-      await canvas.getState().rfInstance.setViewport({ x, y: 20, zoom: 1 });
-    }, x);
-  const action = page.getByRole('button', { name: 'Comment on selection' });
-  const select = async () => {
+  for (const selected of [false, true]) {
+    if (selected) await card.click({ position: { x: 30, y: 20 } });
+    else await page.mouse.click(20, 300);
+    await expect(card.locator('[data-note-content-viewport]')).toHaveAttribute(
+      'data-note-scroll-enabled',
+      String(selected),
+    );
+    const before = await card.boundingBox();
     const box = await paragraph.boundingBox();
-    if (!box) throw new Error('Missing paragraph');
-    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    if (!box || !before) throw new Error('Missing paragraph or card');
+    await page.mouse.move(box.x + 10, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 6 });
+    // React Flow starts tracking displacement after the drag threshold.
+    await page.mouse.move(box.x + 22, box.y + box.height / 2);
+    await page.mouse.move(box.x + 92, box.y + box.height / 2, { steps: 6 });
     await page.mouse.up();
-    await expect(action).toBeVisible();
-  };
-  await select();
-  await pan(50);
-  await expect(action).toHaveCount(0);
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
-  await select();
-  await action.click();
-  const draft = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await draft.fill('Not added yet');
-  await pan(75);
-  await expect(draft).toHaveValue('Not added yet');
-  await pan(-5000);
-  await expect(draft).toHaveCount(0);
-  await pan(50);
-  await expect(paragraph).toBeVisible();
-  await expect(draft).toHaveCount(0);
+    await expect
+      .poll(async () => (await card.boundingBox())?.x)
+      .toBeCloseTo(before.x + 70, 0);
+    expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
+      '',
+    );
+    await expect(
+      page.getByRole('button', { name: 'Comment on selection' }),
+    ).toHaveCount(0);
+  }
 });
 
 test('mixed-case Mermaid fences redraw in place when the theme changes', async ({
@@ -96,7 +197,7 @@ test('mixed-case Mermaid fences redraw in place when the theme changes', async (
   expect(await image.getAttribute('src')).not.toBe(original);
 });
 
-test('read-only Milkdown keeps the document, selection and geometry across scroll and zoom', async ({
+test('read-only Milkdown keeps the document and geometry across scroll and zoom', async ({
   page,
 }) => {
   const images: string[] = [];
@@ -154,23 +255,6 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
   ).toHaveCount(0);
   await card.click({ position: { x: 30, y: 20 } });
   await expect(viewport).toHaveAttribute('data-note-scroll-enabled', 'true');
-  const paragraph = reader.getByText('Select this passage.');
-  const rect = await paragraph.evaluate((el) => {
-    const range = document.createRange();
-    if (!el.firstChild) throw new Error('Missing passage');
-    range.setStart(el.firstChild, 7);
-    range.setEnd(el.firstChild, 11);
-    return range.getBoundingClientRect().toJSON();
-  });
-  await page.mouse.move(rect.left + 1, rect.top + rect.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(rect.right - 1, rect.top + rect.height / 2, {
-    steps: 6,
-  });
-  await page.mouse.up();
-  await expect(
-    page.getByRole('button', { name: 'Comment on selection' }),
-  ).toBeVisible();
   await viewport.evaluate((el) => {
     el.scrollTop = 18000;
   });
@@ -178,24 +262,6 @@ test('read-only Milkdown keeps the document, selection and geometry across scrol
     .poll(() => viewport.evaluate((el) => el.scrollTop))
     .toBeGreaterThan(17000);
   await expect(reader.locator('h1')).not.toBeInViewport();
-  expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
-    'this',
-  );
-  for (const key of ['Backspace', 'Delete']) {
-    await page.keyboard.press(key);
-    await expect(card).toBeAttached();
-  }
-  await viewport.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  await expect(reader.locator('h1')).toBeVisible();
-  await page.getByRole('button', { name: 'Comment on selection' }).click();
-  const comment = page.getByRole('textbox', { name: 'Comment', exact: true });
-  await expect(comment).toBeVisible();
-  await comment.fill('Review this passage');
-  await page.keyboard.press('Escape');
-  await expect(comment).toHaveCount(0);
-  await page.evaluate(() => document.getSelection()?.removeAllRanges());
   await viewport.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });

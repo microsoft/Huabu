@@ -33,7 +33,6 @@ import {
   hasAgentStreamClaim,
 } from './agentStreamCoordinator';
 import * as turnController from './agentTurnController';
-import { claimSteerFromResponse } from './agentTurnSteer';
 import { handleStreamEvent as mockedHandleStreamEvent } from './useAgentStream';
 import { useChatHistory, type ChatHistoryWindow } from './useChatHistory';
 
@@ -186,6 +185,8 @@ function seedStore(isStreaming: boolean) {
         settings: { modelId: null, reasoningEffort: null },
         pendingAttachments: [],
         queuedTurns: [],
+        records: new Map(),
+        queueIds: [],
         queuePaused: false,
       },
     },
@@ -427,6 +428,72 @@ describe('bounded history refill and completion', () => {
     ).toEqual(['old:0', 'old:1', 'latest:1']);
   });
 
+  it('retains the local reply across six catch-up pages and refills its evicted stable ID', async () => {
+    seedPages();
+    const state = useChatStore.getState();
+    state.addMessage(THREAD_ID, {
+      id: 'stable',
+      role: 'user',
+      content: 'Question',
+      requestId: 'sent',
+    });
+    state.addMessage(THREAD_ID, {
+      id: 'live',
+      role: 'assistant',
+      segments: [{ kind: 'text', text: 'Answer' }],
+    });
+    const page = (n: number): AgentHistoryPageResponse => ({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: n === 0 ? 'latest' : `turn-${n}`,
+          messages: [
+            {
+              role: 'user',
+              content: 'Question',
+              requestId: n === 5 ? 'sent' : `other-${n}`,
+            },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Answer' }] },
+          ],
+        },
+      ],
+      before: `page-${n - 1}`,
+      hasMore: n > 0,
+    });
+    for (let n = 5; n >= 0; n--)
+      apiMocks.fetchHistoryPage.mockResolvedValueOnce(page(n));
+    await renderHarness();
+    await act(async () => state.markTurnCompleted(THREAD_ID, 'live'));
+    const thread = () => useChatStore.getState().threadsById[THREAD_ID];
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(6);
+    expect(
+      thread()
+        .messages.slice(-2)
+        .map((m) => m.id),
+    ).toEqual(['stable', 'turn-5:1']);
+    const pages = thread().historyPages ?? [];
+    act(() => {
+      state.setHistoryPages(THREAD_ID, [
+        ...pages.map((p) => ({
+          ...p,
+          before: p.before ?? 'page-5',
+          loaded: true,
+        })),
+        { limit: 3, loaded: true, messageIds: ['next:0'] },
+      ]);
+      state.trimHistoryCache(THREAD_ID, ['latest:1']);
+    });
+    const evicted = thread().historyPages?.find((p) => p.before === 'page-5');
+    if (!evicted || evicted.loaded) throw new Error('Expected eviction');
+    expect(evicted.requestIds).toContainEqual(['sent', 'stable', 'turn-5']);
+    expect(thread().records.has('stable')).toBe(false);
+    apiMocks.fetchHistoryPage.mockResolvedValueOnce(page(5));
+    await act(async () => latestHistory.loadHistoryPage(evicted));
+    expect(latestHistory.historyPageError).toBeUndefined();
+    expect(thread().records.get('stable')?.requestId).toBe('sent');
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(7);
+  });
+
   it('keeps visible history on a stale cursor until an explicit reload retry', async () => {
     const page = seedPages();
     apiMocks.fetchHistoryPage.mockRejectedValueOnce(
@@ -640,6 +707,18 @@ describe('bounded history refill and completion', () => {
         role: 'assistant',
         segments: [{ kind: 'text', text: 'New answer' }],
       });
+      if (outcome === 'completed') {
+        useChatStore.getState().addMessage(THREAD_ID, {
+          id: 'injected',
+          role: 'user',
+          content: 'More',
+        });
+        useChatStore.getState().addMessage(THREAD_ID, {
+          id: 'after-steer',
+          role: 'assistant',
+          segments: [{ kind: 'text', text: 'New answer' }],
+        });
+      }
       const scrollRoot = document.createElement('div');
       const row = document.createElement('div');
       row.dataset.chatMessageId = 'live-answer';
@@ -682,7 +761,7 @@ describe('bounded history refill and completion', () => {
       await renderHarness();
       await act(async () => {
         if (outcome === 'completed')
-          useChatStore.getState().markTurnCompleted(THREAD_ID, 'live-answer');
+          useChatStore.getState().markTurnCompleted(THREAD_ID, 'after-steer');
         else
           useChatStore.getState().addMessage(THREAD_ID, {
             id: 'stopped',
@@ -719,6 +798,15 @@ describe('bounded history refill and completion', () => {
                 role: 'assistant',
                 parts: [{ kind: 'text', text: 'New answer' }],
               },
+              ...(outcome === 'completed'
+                ? [
+                    { role: 'user' as const, content: 'More' },
+                    {
+                      role: 'assistant' as const,
+                      parts: [{ kind: 'text' as const, text: 'New answer' }],
+                    },
+                  ]
+                : []),
             ],
           },
         ],
@@ -727,7 +815,7 @@ describe('bounded history refill and completion', () => {
       await act(async () => vi.advanceTimersByTimeAsync(500));
       expect(
         useChatStore.getState().threadsById[THREAD_ID]?.messages.at(-1)?.id,
-      ).toBe('completed:1');
+      ).toBe(outcome === 'completed' ? 'completed:3' : 'completed:1');
       expect(latestHistory.historyPageError).toBeUndefined();
       expect(readMessageListScrollBookmark(viewKey)).toEqual({
         messageId: 'completed:1',
@@ -910,10 +998,8 @@ describe('bounded history refill and completion', () => {
     }
   });
 
-  it('shows a steered message after reconnecting even when its response had displayed it before', async () => {
+  it('replays both anonymous same-text steers independently of their history snapshot', async () => {
     seedStore(false);
-    // The steer response had shown it; the rows are rebuilt from the replay.
-    claimSteerFromResponse(THREAD_ID, 'Make them about mountains');
     const row = (index: number) => ({
       id: `running:${index}`,
       historyTurnId: 'running',
@@ -928,8 +1014,9 @@ describe('bounded history refill and completion', () => {
         segments: [{ kind: 'text', text: 'Poem one.' }],
       },
       { ...row(2), role: 'user', content: 'Make them about mountains' },
+      { ...row(3), role: 'user', content: 'Make them about mountains' },
       {
-        ...row(3),
+        ...row(4),
         role: 'assistant',
         segments: [{ kind: 'text', text: 'Poem two.' }],
       },
@@ -943,6 +1030,7 @@ describe('bounded history refill and completion', () => {
           messages: [
             { role: 'user', content: 'Write poems' },
             { role: 'assistant', parts: [{ kind: 'text', text: 'Poem one.' }] },
+            { role: 'user', content: 'Make them about mountains' },
             { role: 'user', content: 'Make them about mountains' },
             { role: 'assistant', parts: [{ kind: 'text', text: 'Poem two.' }] },
           ],
@@ -961,6 +1049,10 @@ describe('bounded history refill and completion', () => {
           callbacks.onEvent({
             type: 'text_delta',
             data: { content: 'Poem one.' },
+          });
+          callbacks.onEvent({
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
           });
           callbacks.onEvent({
             type: 'user_steer',
@@ -986,8 +1078,10 @@ describe('bounded history refill and completion', () => {
         'user:Write poems',
         'assistant:Poem one.',
         'user:Make them about mountains',
+        'user:Make them about mountains',
         'assistant:Poem two.',
       ]);
+      expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
     } finally {
       vi.mocked(mockedHandleStreamEvent).mockReset();
     }
@@ -2404,6 +2498,141 @@ describe('useChatHistory paging', () => {
 });
 
 describe('useChatHistory reconnect', () => {
+  it.each([true, false])(
+    'preserves the explicit retry of a requestless failed row (stale history first: %s)',
+    async (stale) => {
+      seedStore(false);
+      const chat = useChatStore.getState();
+      const legacy = {
+        role: 'user' as const,
+        content: 'same',
+        notDelivered: { reason: 'Unavailable' },
+      };
+      const old = { id: 'old', messages: [legacy] };
+      const unrelated = {
+        id: 'other',
+        messages: [{ role: 'user' as const, content: 'same' }],
+      };
+      const replacement = {
+        id: 'new',
+        messages: [
+          { role: 'user' as const, content: 'same', requestId: 'retry' },
+          {
+            role: 'assistant' as const,
+            parts: [{ kind: 'text' as const, text: 'Done' }],
+          },
+        ],
+      };
+      const load = async (turns: AgentHistoryPageResponse['turns']) => {
+        apiMocks.fetchHistoryPage.mockResolvedValue({
+          threadId: THREAD_ID,
+          turns,
+          hasMore: false,
+        });
+        await act(async () => chat.setHistoryLoaded(THREAD_ID, false));
+      };
+      chat.setMessages(THREAD_ID, [
+        {
+          id: 'old:0',
+          role: 'user',
+          content: 'same',
+          historyTurnId: 'old',
+          delivery: 'undelivered',
+        },
+      ]);
+      await renderHarness();
+      const current = () =>
+        useChatStore.getState().threadsById[THREAD_ID].messages;
+      const retry = {
+        id: 'old:0',
+        role: 'user' as const,
+        content: 'same',
+        requestId: 'retry',
+        delivery: 'confirming' as const,
+        sendingSince: 10,
+      };
+      act(() => chat.addMessage(THREAD_ID, retry));
+      if (stale) {
+        await load([unrelated, old]);
+        expect(current()).toContainEqual(expect.objectContaining(retry));
+      }
+      await load([unrelated, old, replacement]);
+      expect(current()).toMatchObject([
+        { id: 'other:0' },
+        { id: 'old:0', historyTurnId: 'new', requestId: 'retry' },
+        { id: 'new:1' },
+      ]);
+      expect(current()[1]).not.toHaveProperty('delivery', 'undelivered');
+    },
+  );
+
+  it.each([
+    'match',
+    'other request',
+    'other Space',
+    'other thread',
+    'no identity',
+  ])(
+    'settles a retained receipt only for its own reconnect acceptance (%s)',
+    async (scope) => {
+      seedStore(false);
+      const chat = useChatStore.getState();
+      const bubble = {
+        id: 'local',
+        role: 'user' as const,
+        content: 'hi',
+        requestId: 'r',
+        delivery: 'confirming' as const,
+        sendingSince: 123,
+        receivedInboxCanvasId: scope === 'other Space' ? 'other' : CANVAS_ID,
+      };
+      const other = {
+        ...bubble,
+        id: 'earlier',
+        requestId: 'distinct',
+        sendingSince: 100,
+      };
+      chat.setMessages(THREAD_ID, [other, bubble]);
+      apiMocks.fetchHistoryPage.mockResolvedValue({
+        threadId: THREAD_ID,
+        turns: [],
+        hasMore: false,
+      });
+      const done = Promise.withResolvers<AgentStreamAttachResult>();
+      apiMocks.reconnectStream.mockReturnValueOnce(done.promise);
+      const loading = vi.fn();
+      await renderHarness(SESSION, loading);
+      const callbacks = apiMocks.reconnectStream.mock.calls[0][2];
+      const current = () =>
+        useChatStore.getState().threadsById[THREAD_ID].messages;
+      expect(current()).toMatchObject([other, bubble]);
+      expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
+      act(() =>
+        callbacks.onAccepted?.({
+          threadId: scope === 'other thread' ? 'other' : THREAD_ID,
+          turnStartSeq: 1,
+          requestId:
+            scope === 'no identity'
+              ? undefined
+              : scope === 'other request'
+                ? 'b'
+                : 'r',
+        }),
+      );
+      if (scope === 'match') {
+        expect(current()).toMatchObject([
+          other,
+          { id: 'local', delivery: undefined, sendingSince: undefined },
+        ]);
+        expect(loading).toHaveBeenCalledWith(THREAD_ID, true);
+      } else {
+        expect(current()).toMatchObject([other, bubble]);
+        expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
+      }
+      await act(async () => done.resolve({ status: 'aborted' }));
+    },
+  );
+
   it.each([
     [
       {

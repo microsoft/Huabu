@@ -15,7 +15,11 @@ import {
   directAgentNodeIdsForFrame,
   type FrameLayoutMode,
 } from '@huabu/shared';
-import { clampGridCount, frameAccentToken } from '@huabu/shared/canvas-engine';
+import {
+  clampGridCount,
+  frameAccentToken,
+  markdownExcerptRows,
+} from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
 import {
@@ -26,14 +30,18 @@ import { FloatingToolbar } from '@/components/Common/FloatingToolbar.tsx';
 import { Input } from '@/components/Common/Input.tsx';
 import { MissingFileBanner } from '@/components/Nodes/MissingFileBanner.tsx';
 import { NodeWrapper } from '@/components/Nodes/NodeWrapper.tsx';
+import { NODE_ICON } from '@/config/nodeIcons';
 import { canStartEditing } from '@/store/canvasPresence/editLock';
 import useCanvasStore from '@/store/canvasStore.ts';
+import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
 
 import { FRAME_DESIGN_CONFIG, frameVisualMetricsForSize } from './frameDesign';
 import { FrameHeader } from './FrameHeader.tsx';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics.ts';
 import { FrameRegionOverlay, FrameZoomHeader } from './FrameRegionLabel';
 import { shouldPreserveFrameAspectRatio } from './frameResizePolicy.ts';
+import { NoteExcerpt } from '../semanticZoom/NoteExcerpt';
 
 import type { CanvasFrameNodeData } from '@/components/Nodes/types.ts';
 import type { Node, NodeProps } from '@xyflow/react';
@@ -248,48 +256,53 @@ export const FrameNode = memo(
       });
     };
 
+    const receivingDrop = useGesturePreviewStore((s) =>
+      s.enteringFrameIds.has(id),
+    );
+    const content = typeof data.content === 'string' ? data.content : '';
     const FrameActions = (
-      <DropdownMenu
-        floating
-        placement="bottom"
-        contentRole="dialog"
-        className="node-toolbar-layout"
-        trigger={
-          <Button variant="ghost" iconOnly title={t('node.frameLayout')}>
-            <Grid2x2 />
-          </Button>
-        }
-      >
-        <div
-          className="node-toolbar-layout-modes"
-          role="group"
-          aria-label={t('node.frameLayout')}
-        >
-          {LAYOUT_MODE_OPTIONS.map((option) => (
-            <Button
-              key={option.value}
-              variant="ghost"
-              iconOnly
-              aria-pressed={layoutMode === option.value}
-              title={
-                option.value === 'free'
-                  ? t('node.frameLayoutFree')
-                  : option.value === 'column'
-                    ? t('node.frameLayoutColumn')
-                    : option.value === 'row'
-                      ? t('node.frameLayoutRow')
-                      : t('node.frameLayoutGrid')
-              }
-              onClick={() => setMode(option.value)}
-            >
-              {option.icon}
+      <>
+        <DropdownMenu
+          floating
+          placement="bottom"
+          contentRole="dialog"
+          className="node-toolbar-layout"
+          trigger={
+            <Button variant="ghost" iconOnly title={t('node.frameLayout')}>
+              <Grid2x2 />
             </Button>
-          ))}
-        </div>
+          }
+        >
+          <div
+            className="node-toolbar-layout-modes"
+            role="group"
+            aria-label={t('node.frameLayout')}
+          >
+            {LAYOUT_MODE_OPTIONS.map((option) => (
+              <Button
+                key={option.value}
+                variant="ghost"
+                iconOnly
+                aria-pressed={layoutMode === option.value}
+                title={
+                  option.value === 'free'
+                    ? t('node.frameLayoutFree')
+                    : option.value === 'column'
+                      ? t('node.frameLayoutColumn')
+                      : option.value === 'row'
+                        ? t('node.frameLayoutRow')
+                        : t('node.frameLayoutGrid')
+                }
+                onClick={() => setMode(option.value)}
+              >
+                {option.icon}
+              </Button>
+            ))}
+          </div>
 
-        {isStructuredLayout && (
-          <div className="node-toolbar-layout-counts">
-            {/*
+          {isStructuredLayout && (
+            <div className="node-toolbar-layout-counts">
+              {/*
               `grid` reads "rows x columns", matching how a matrix is
               written and how the pair is said out loud. The row box
               therefore comes first even though the column count is the
@@ -297,38 +310,48 @@ export const FrameNode = memo(
               convention the user already carries beats our internal
               ordering.
             */}
-            {layoutMode === 'grid' && (
-              <>
-                <FloatingToolbar.NumberInput
-                  label={t('node.frameLayoutRow')}
-                  ariaLabel={t('node.rows')}
-                  name="frame-rows"
-                  min={FRAME_GRID_MIN_COUNT}
-                  max={FRAME_GRID_MAX_COUNT}
-                  step={1}
-                  value={gridRowCount}
-                  applyUnchanged
-                  onApply={commitRowCount}
-                />
-              </>
-            )}
-            <FloatingToolbar.NumberInput
-              label={
-                countsRows
-                  ? t('node.frameLayoutRow')
-                  : t('node.frameLayoutColumn')
-              }
-              ariaLabel={countsRows ? t('node.rows') : t('node.columns')}
-              name="frame-count"
-              min={FRAME_GRID_MIN_COUNT}
-              max={maxCount}
-              step={1}
-              value={count}
-              onApply={commitCount}
-            />
-          </div>
-        )}
-      </DropdownMenu>
+              {layoutMode === 'grid' && (
+                <>
+                  <FloatingToolbar.NumberInput
+                    label={t('node.frameLayoutRow')}
+                    ariaLabel={t('node.rows')}
+                    name="frame-rows"
+                    min={FRAME_GRID_MIN_COUNT}
+                    max={FRAME_GRID_MAX_COUNT}
+                    step={1}
+                    value={gridRowCount}
+                    applyUnchanged
+                    onApply={commitRowCount}
+                  />
+                </>
+              )}
+              <FloatingToolbar.NumberInput
+                label={
+                  countsRows
+                    ? t('node.frameLayoutRow')
+                    : t('node.frameLayoutColumn')
+                }
+                ariaLabel={countsRows ? t('node.rows') : t('node.columns')}
+                name="frame-count"
+                min={FRAME_GRID_MIN_COUNT}
+                max={maxCount}
+                step={1}
+                value={count}
+                onApply={commitCount}
+              />
+            </div>
+          )}
+        </DropdownMenu>
+        <FloatingToolbar.ActionButton
+          title={t('node.notes')}
+          onClick={(event) => {
+            event.stopPropagation();
+            openPreviewNode(id, { userInitiated: true });
+          }}
+        >
+          <NODE_ICON.note />
+        </FloatingToolbar.ActionButton>
+      </>
     );
 
     const label = useMemo(() => {
@@ -336,6 +359,13 @@ export const FrameNode = memo(
       const trimmed = raw.trim();
       return trimmed.length > 0 ? trimmed : t('layers.filterLabels.frame');
     }, [data.label, t]);
+    const rows = useMemo(() => {
+      if (!content.trim()) return [];
+      const rows = markdownExcerptRows(content, { includeHeadings: true });
+      return rows[0]?.heading && rows[0].text.trim() === label
+        ? rows.slice(1)
+        : rows;
+    }, [content, label]);
     const [isEditingLabel, setIsEditingLabel] = useState(false);
     const [draftLabel, setDraftLabel] = useState(label);
     const labelInputRef = useRef<HTMLInputElement>(null);
@@ -417,63 +447,84 @@ export const FrameNode = memo(
 
     const frameAccent = frameAccentToken(data.style?.accent);
     const frameHeader = (metrics: typeof headerMetrics) => (
-      <FrameHeader
-        metrics={metrics}
-        accent={frameAccent}
-        instructionKind={instructionFrameKind}
-        directAgentCount={directAgentCount}
-      >
-        <span className="invisible col-start-1 row-start-1 min-w-0 truncate font-semibold whitespace-pre">
-          {draftLabel || ' '}
-        </span>
+      <>
+        <FrameHeader
+          metrics={metrics}
+          accent={frameAccent}
+          instructionKind={instructionFrameKind}
+          directAgentCount={directAgentCount}
+        >
+          <span className="invisible col-start-1 row-start-1 min-w-0 truncate font-semibold whitespace-pre">
+            {draftLabel || ' '}
+          </span>
 
-        <Input
-          ref={labelInputRef}
-          value={draftLabel}
-          readOnly={!isEditingLabel}
-          title={t('node.editFrameName')}
-          wrapperClassName="col-start-1 row-start-1 min-w-0 w-full"
-          tooltipOffset={0}
-          size={1}
-          className={clsx(
-            'nodrag pointer-events-auto col-start-1 row-start-1 w-full min-w-0! bg-transparent font-semibold text-ellipsis outline-none',
-            isEditingLabel
-              ? 'text-fg-default cursor-text'
-              : 'text-fg-default cursor-pointer',
-          )}
-          style={{
-            fontSize: 'inherit',
-            lineHeight: `${metrics.height}px`,
-          }}
-          onChange={(e) => {
-            if (!isEditingLabel) return;
-            setDraftLabel(e.target.value);
-          }}
-          onClick={() => {
-            if (isEditingLabel) return;
-            // One editor at a time: not while another page edits this Frame.
-            if (!canStartEditing(id)) return;
-            setIsEditingLabel(true);
-          }}
-          onBlur={() => {
-            if (!isEditingLabel) return;
-            commitLabel();
-          }}
-          onKeyDown={(e) => {
-            if (!isEditingLabel) return;
-            e.stopPropagation();
-            if (e.key === 'Enter') {
-              e.preventDefault();
+          <Input
+            ref={labelInputRef}
+            value={draftLabel}
+            readOnly={!isEditingLabel}
+            title={t('node.editFrameName')}
+            wrapperClassName="col-start-1 row-start-1 min-w-0 w-full"
+            tooltipOffset={0}
+            size={1}
+            className={clsx(
+              'nodrag pointer-events-auto col-start-1 row-start-1 w-full min-w-0! bg-transparent font-semibold text-ellipsis outline-none',
+              isEditingLabel
+                ? 'text-fg-default cursor-text'
+                : 'text-fg-default cursor-pointer',
+            )}
+            style={{
+              fontSize: 'inherit',
+              lineHeight: `${metrics.height}px`,
+            }}
+            onChange={(e) => {
+              if (!isEditingLabel) return;
+              setDraftLabel(e.target.value);
+            }}
+            onClick={() => {
+              if (isEditingLabel) return;
+              // One editor at a time: not while another page edits this Frame.
+              if (!canStartEditing(id)) return;
+              setIsEditingLabel(true);
+            }}
+            onBlur={() => {
+              if (!isEditingLabel) return;
               commitLabel();
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              setDraftLabel(label);
-              setIsEditingLabel(false);
-            }
-          }}
-        />
-      </FrameHeader>
+            }}
+            onKeyDown={(e) => {
+              if (!isEditingLabel) return;
+              e.stopPropagation();
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitLabel();
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setDraftLabel(label);
+                setIsEditingLabel(false);
+              }
+            }}
+          />
+        </FrameHeader>
+        {childCount === 0 && !receivingDrop && rows.length > 0 && (
+          <div
+            data-frame-intro=""
+            className="text-fg-muted pointer-events-none absolute overflow-hidden break-words select-none"
+            style={{
+              top: metrics.top + metrics.height + 8,
+              left: metrics.left,
+              width: metrics.maxWidth,
+              bottom: 8,
+              fontSize: metrics.fontSize * 0.8,
+              lineHeight: 1.5,
+            }}
+          >
+            <NoteExcerpt
+              rows={rows}
+              lines={Math.ceil(nodeHeight / metrics.fontSize)}
+            />
+          </div>
+        )}
+      </>
     );
 
     return (
@@ -525,7 +576,8 @@ export const FrameNode = memo(
               id={id}
               title={label}
               childCount={childCount}
-              summary={summary}
+              summary={receivingDrop ? '' : summary}
+              intro={receivingDrop ? undefined : rows}
               accent={frameAccent}
             />
           </div>

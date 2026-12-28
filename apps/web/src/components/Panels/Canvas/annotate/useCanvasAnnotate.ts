@@ -17,6 +17,7 @@ import { useToolStore } from '@/store/toolStore';
 import {
   canStartRetainedSelectionMove,
   closestNodeElement,
+  isAnnotatableNodeType,
 } from '../canvasInputPolicy';
 import {
   captureImageAnnotation,
@@ -50,7 +51,6 @@ interface AnnotateSession {
   passageStart: PassageStart | null;
 }
 
-const ANNOTATABLE = new Set(['image', 'note', 'web']);
 /** How far the pointer may move over text and still be clicking. */
 const CLICK_SLOP_PX = 4;
 /** Nodes a press passes through to reach what they are drawn over. */
@@ -62,7 +62,7 @@ function annotatableNodeAt(event: PointerEvent): string | null {
   const pressed = closestNodeElement(event.target as Element | null)?.dataset
     .id;
   const pressedType = nodes.find((node) => node.id === pressed)?.type;
-  if (pressed && pressedType && ANNOTATABLE.has(pressedType)) return pressed;
+  if (pressed && isAnnotatableNodeType(pressedType)) return pressed;
   if (pressed && !(pressedType && SEE_THROUGH.has(pressedType))) return null;
   // Look through only the see-through nodes; the first node left under the
   // point is what the press refers to, and it counts only if annotatable.
@@ -74,7 +74,7 @@ function annotatableNodeAt(event: PointerEvent): string | null {
     ),
   });
   const hitType = nodes.find((node) => node.id === hit)?.type;
-  return hit && hitType && ANNOTATABLE.has(hitType) ? hit : null;
+  return hit && isAnnotatableNodeType(hitType) ? hit : null;
 }
 
 const nodeElementOf = (nodeId: string) =>

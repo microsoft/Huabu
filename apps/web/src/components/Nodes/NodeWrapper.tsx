@@ -48,7 +48,8 @@ import { useConnectPortStore } from '@/store/connectPortStore.ts';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore.ts';
 import { useNodeCollapseStore } from '@/store/nodeCollapseStore.ts';
 
-import { getAccentTokens } from './design/accentTokens';
+import { getAccentTokens, isWhiteAccent } from './design/accentTokens';
+import { CardOutline } from './design/CardOutline';
 import { nodeAccentToken } from './design/nodeAccentPolicy';
 import {
   NODE_BORDER_WIDTH,
@@ -56,7 +57,7 @@ import {
   nodeBoundaryOverlays,
   nodeLayoutBorderInset,
 } from './design/nodeBoundary';
-import { nodeMetricsForSize } from './design/nodeDesign';
+import { canvasRadius, nodeMetricsForSize } from './design/nodeDesign';
 import { DuplicateFilesNotice } from './DuplicateFilesNotice';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
 import { CanvasFrameSurface } from './frame/FrameSurface.tsx';
@@ -79,6 +80,9 @@ import type { TakeoverState } from '@/config/nodeTakeover';
 import type { ComponentPropsWithoutRef } from 'react';
 
 interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
+  nativeRadius: number;
+  borderInset: number;
+  scaleRadius: boolean;
   frameAppearance?: {
     frameId: string;
     accent: string | null;
@@ -87,12 +91,25 @@ interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
 }
 
 const SurfaceRoot = forwardRef<HTMLDivElement, SurfaceRootProps>(
-  ({ frameAppearance, ...props }, ref) =>
-    frameAppearance ? (
-      <CanvasFrameSurface ref={ref} {...frameAppearance} {...props} />
-    ) : (
-      <div ref={ref} {...props} />
-    ),
+  (
+    { frameAppearance, nativeRadius, borderInset, scaleRadius, ...props },
+    ref,
+  ) => {
+    const radius = useStore((state) =>
+      scaleRadius
+        ? canvasRadius(nativeRadius, state.transform[2])
+        : nativeRadius,
+    );
+    if (frameAppearance)
+      return <CanvasFrameSurface ref={ref} {...frameAppearance} {...props} />;
+    const style = {
+      ...props.style,
+      borderRadius: radius,
+      '--node-shell-radius': `${radius}px`,
+      '--node-inner-radius': `${Math.max(0, radius - borderInset)}px`,
+    };
+    return <div ref={ref} {...props} style={style} />;
+  },
 );
 SurfaceRoot.displayName = 'SurfaceRoot';
 
@@ -698,13 +715,12 @@ export const NodeWrapper = memo(
     const accent = nodeAccentToken(type, data.style?.accent);
     const accentTokens =
       type !== 'frame' && accent ? getAccentTokens(accent) : null;
-    const shellRadius =
+    const nativeRadius =
       borderRadius ?? nodeMetricsForSize(nodeWidth, nodeHeight).radius;
     // Media and stored pages paint the border above the content; Sketch has
     // no layout border.
     const hasMediaBorderOverlay = nodeBoundaryOverlays(type, data);
     const borderInset = nodeLayoutBorderInset(type, data);
-    const innerRadius = Math.max(0, shellRadius - borderInset);
     // Accent controls colour only. Editing and dragging can elevate cards;
     // hover and selection are painted by the Canvas HUD without layout changes.
     const hasCardSurface =
@@ -719,10 +735,11 @@ export const NodeWrapper = memo(
     // rather than reserving layout space inside the shell.
     const cardBoundaryStyle = hasCardSurface
       ? {
-          ...nodeBoundaryForAccent(accent),
-          ...((type === 'image' || type === 'video') &&
-            !accent && { borderColor: 'transparent' }),
-          ...(hasMediaBorderOverlay && { borderWidth: 0 }),
+          borderColor:
+            hasMediaBorderOverlay && accent && isWhiteAccent(accent)
+              ? nodeBoundaryForAccent(accent).borderColor
+              : 'transparent',
+          borderWidth: borderInset,
         }
       : undefined;
 
@@ -799,6 +816,9 @@ export const NodeWrapper = memo(
 
         <SurfaceRoot
           ref={setNodeRoot}
+          nativeRadius={nativeRadius}
+          borderInset={borderInset}
+          scaleRadius={hasCardSurface && !frameSuppressed}
           data-node-surface={id}
           onKeyDown={handleCanvasFocusEscape}
           frameAppearance={
@@ -895,10 +915,6 @@ export const NodeWrapper = memo(
             ...(isDocumentReading && {
               backgroundColor: 'transparent',
             }),
-            ...(type !== 'frame' && {
-              borderRadius: shellRadius,
-              '--node-shell-radius': `${shellRadius}px`,
-            }),
           }}
           data-lod={renderMode}
           data-frame-suppressed={frameSuppressed || undefined}
@@ -921,7 +937,7 @@ export const NodeWrapper = memo(
               width={nodeWidth}
               height={nodeHeight}
               label={farLabel}
-              borderRadius={innerRadius}
+              borderRadius="var(--node-inner-radius)"
             />
           )}
 
@@ -956,18 +972,18 @@ export const NodeWrapper = memo(
 
               allowOverflow ? 'overflow-visible' : 'overflow-hidden',
             )}
-            style={
-              type === 'frame'
-                ? { borderRadius: 'inherit' }
-                : ({
-                    borderRadius: innerRadius,
-                    '--node-inner-radius': `${innerRadius}px`,
-                  } as React.CSSProperties)
-            }
+            style={{
+              borderRadius:
+                type === 'frame' ? 'inherit' : 'var(--node-inner-radius)',
+            }}
           >
             {children}
           </div>
 
+          {hasCardSurface &&
+            !hasMediaBorderOverlay &&
+            accent &&
+            isWhiteAccent(accent) && <CardOutline inset={borderInset} />}
           {/* Paint media borders above the content without shrinking its aspect-ratio box. */}
           {hasMediaBorderOverlay && (
             <div

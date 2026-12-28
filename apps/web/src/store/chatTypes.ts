@@ -57,10 +57,15 @@ export type ChatMessage =
       /** Whether this message belongs to the currently active server turn. */
       historyTurnActive?: boolean;
       role: 'user';
-      /** Runtime identity for routing an unaccepted queue item's retry. */
+      requestId?: string;
+      /** Start of local preparation, until the Agent accepts the turn. */
+      sendingSince?: number;
+      /** Receipt survived a disconnect; keep this bubble until Inbox or history takes over. */
+      receivedInboxCanvasId?: string;
+      /** Durable refusal awaiting reconciliation, retry or explicit removal. */
+      failedInboxCanvasId?: string;
+      /** Local queue identity while a turn moves into the transcript. */
       queuedTurnId?: string;
-      /** Runtime correlation with the server Inbox while a direct send is visible. */
-      inboxMessageId?: string;
       /**
        * Set on a message the page sent and has no turn for. `confirming`: no
        * answer arrived and the server is being asked whether it has it.

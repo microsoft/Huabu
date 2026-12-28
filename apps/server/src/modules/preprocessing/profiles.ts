@@ -143,7 +143,7 @@ export const profiles: Record<CanvasNodeType, NodePreprocessProfile> = {
   },
   frame: {
     nodeType: 'frame',
-    bodyOwnership: 'derived',
+    bodyOwnership: 'authored',
     capabilities: ['resolve_input', 'generate_label', 'build_patch'],
     watchFields: ['childLabels', 'labelSource'],
     capabilityTriggers: {

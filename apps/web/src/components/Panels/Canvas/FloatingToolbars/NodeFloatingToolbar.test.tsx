@@ -507,6 +507,31 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     expect(entry()).toBeNull();
   });
 
+  it('offers mouse Annotate for Web pages that can become live, not archives or missing pages', () => {
+    const entry = (src: string, content?: string) => {
+      const data = { type: 'web' as const, src, content };
+      render({ type: 'web', data });
+      return container.querySelector<HTMLButtonElement>(
+        '[aria-label="toolbar.tools.annotate"]',
+      );
+    };
+    expect(entry('board.html')).not.toBeNull();
+    expect(entry('data:text/html,<p>Hello</p>')).not.toBeNull();
+    expect(entry('data:text/html;base64,SGVsbG8=')).not.toBeNull();
+    expect(entry('data:text/html;charset=utf-16,%3C%00')).toBeNull();
+    expect(entry('data:text/html;charset=UTF-32LE,%3C%00%00%00')).toBeNull();
+    expect(entry('data:text/html;base64,//48AA==')).toBeNull();
+    expect(entry('data:text/html,%00%00%FE%FF%00%00%00%3C')).toBeNull();
+    expect(entry('data:text/html;base64,***')).toBeNull();
+    expect(entry('saved.MHTML')).toBeNull();
+    expect(entry('')).toBeNull();
+    expect(entry('https://example.org/article')).toBeNull();
+    expect(entry('https://example.org/article', 'Reader text')).not.toBeNull();
+
+    mocks.isNotMouse = true;
+    expect(entry('board.html')).toBeNull();
+  });
+
   it('uses a 32px button for non-mouse input', () => {
     mocks.isNotMouse = true;
     render();

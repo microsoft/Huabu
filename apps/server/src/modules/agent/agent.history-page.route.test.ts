@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(() => undefined),
   isActive: vi.fn(() => false),
   waitForTurnStart: vi.fn(),
+  activeAcceptance: vi.fn(),
+  tail: vi.fn(),
 }));
 
 vi.mock('../agent/agenetes/drivers.js', () => ({
@@ -27,6 +29,7 @@ vi.mock('../agent/agenetes/drivers.js', () => ({
     historyPage: mocks.historyPage,
     historyTurn: mocks.historyTurn,
     record: mocks.record,
+    tail: mocks.tail,
   },
 }));
 
@@ -35,6 +38,7 @@ vi.mock('../agent/agent-thread.service.js', () => ({
   agentThreadService: {
     isActive: mocks.isActive,
     waitForTurnStart: mocks.waitForTurnStart,
+    activeAcceptance: mocks.activeAcceptance,
   },
 }));
 
@@ -58,6 +62,34 @@ async function request(url: string) {
   await app.close();
   return response;
 }
+
+describe('GET /agent/stream/:threadId', () => {
+  it.each([true, false])(
+    'replays only a recorded acceptance before the event tail (accepted=%s)',
+    async (accepted) => {
+      mocks.isActive.mockReturnValue(true);
+      mocks.waitForTurnStart.mockResolvedValueOnce(true);
+      const identity = {
+        threadId: 'thread-a',
+        requestId: 'r',
+        turnStartSeq: 8,
+      };
+      mocks.activeAcceptance.mockReturnValueOnce(
+        accepted ? identity : undefined,
+      );
+      mocks.tail.mockReturnValueOnce([
+        { type: 'done', data: { message: 'Done' } },
+      ]);
+      const response = await request('/agent/stream/thread-a?canvasId=space');
+      expect(response.statusCode).toBe(200);
+      expect(mocks.activeAcceptance).toHaveBeenCalledWith('thread-a', 'space');
+      expect(response.body.match(/^event: .+$/gm)).toEqual(
+        accepted ? ['event: accepted', 'event: done'] : ['event: done'],
+      );
+      if (accepted) expect(response.body).toContain(JSON.stringify(identity));
+    },
+  );
+});
 
 describe('GET /agent/history/:threadId/page', () => {
   beforeEach(() => {

@@ -478,7 +478,11 @@ export function executeCanvasEdits(
     const editedIds = new Set(pendingEffects.contentEditedNodeIds);
     const provByNodeId = new Map<string, ReturnType<typeof coerceProvenance>>();
     currentNodes = currentNodes.map((node) => {
-      if (node.type !== 'note' || !editedIds.has(node.id)) return node;
+      if (
+        (node.type !== 'note' && node.type !== 'frame') ||
+        !editedIds.has(node.id)
+      )
+        return node;
       const data = (node.data ?? {}) as Record<string, unknown>;
       const newContent = typeof data.content === 'string' ? data.content : '';
       const prevData = (prevById.get(node.id)?.data ?? {}) as Record<
