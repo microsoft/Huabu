@@ -136,7 +136,7 @@ afterEach(() => {
 });
 
 describe('cleanup failure ownership', () => {
-  it('closes the failed transport immediately and awaits cleanup before resuming the same identity', async () => {
+  it.each(['exit', 'idle'])('joins %s cleanup', async (reason) => {
     const { daemon } = fixture();
     let finish = () => {};
     const stop = vi.fn(
@@ -151,8 +151,13 @@ describe('cleanup failure ownership', () => {
       .mockImplementation(() => {});
     const relayStop = vi.spyOn(Relay.prototype, 'stop');
     await spawn(daemon, 1, true);
-    agents[0].emit('exit', 17, null);
-    expect(close).toHaveBeenCalledOnce();
+    if (reason === 'idle') {
+      relays[0].emit('idle');
+      sessionSockets[0].emit('close');
+    } else {
+      agents[0].emit('exit', 17, null);
+      expect(close).toHaveBeenCalledOnce();
+    }
     expect(relayStop).toHaveBeenCalled();
     expect(tracked(daemon, 'agents').size).toBe(1);
     const recovery = invoke(daemon, 'handleSpawn', 2, {

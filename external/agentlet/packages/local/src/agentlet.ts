@@ -855,7 +855,11 @@ export class Agentlet {
     const retiring = params.sessionId
       ? this.agents.get(params.sessionId)
       : undefined;
-    if (retiring?.status === 'stopping' || retiring?.transportLost) {
+    if (
+      retiring?.status === 'stopping' ||
+      retiring?.status === 'suspending' ||
+      retiring?.transportLost
+    ) {
       const requestSocket = this.controlWs;
       try {
         await this.stopManagedAgent(retiring);
@@ -1358,7 +1362,10 @@ export class Agentlet {
   private stopManagedAgent(managed: ManagedAgent): Promise<StopResult> {
     const existing = this.stopOperations.get(managed.sessionId);
     if (existing) return existing;
-    const operation = this.performStopManagedAgent(managed).finally(() => {
+    const cleanup = managed.status === 'suspending'
+      ? this.performIdleSuspend(managed)
+      : this.performStopManagedAgent(managed);
+    const operation = cleanup.finally(() => {
       if (this.stopOperations.get(managed.sessionId) === operation) {
         this.stopOperations.delete(managed.sessionId);
       }
@@ -1386,7 +1393,8 @@ export class Agentlet {
     await this.stopAgentProcess(managed.agent);
 
     managed.ws?.close();
-    this.agents.delete(managed.sessionId);
+    if (this.agents.get(managed.sessionId) === managed)
+      this.agents.delete(managed.sessionId);
     return { stopped: true, disposition: 'stopped' };
   }
 
@@ -1425,6 +1433,10 @@ export class Agentlet {
 
     managed.idleSuspending = true;
     managed.status = 'suspending';
+    await this.stopManagedAgent(managed);
+  }
+
+  private async performIdleSuspend(managed: ManagedAgent): Promise<StopResult> {
     const sessionId = managed.sessionId;
 
     this.logger.info('idle_suspend_start', {
@@ -1461,9 +1473,10 @@ export class Agentlet {
       managed.ws.send(goodbye);
     }
     managed.ws?.close();
-    this.agents.delete(managed.sessionId);
+    if (this.agents.get(sessionId) === managed) this.agents.delete(sessionId);
 
     this.logger.info('idle_suspend_complete', { sessionId });
+    return { stopped: true, disposition: 'stopped' };
   }
 
   private sendDaemonResponse(
