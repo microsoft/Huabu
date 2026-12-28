@@ -274,11 +274,15 @@ export function subscribeConversationOwner(
         retryNotBefore = Math.max(retryNotBefore, deadline);
       }
       clearTimeout(timer);
+      const failedEntry =
+        useRemoteConversationOwnerStore.getState().entries[key];
       timer = setTimeout(() => {
         timer = undefined;
         if (
           reconnectRequired ||
-          useRemoteConversationOwnerStore.getState().entries[key]?.error
+          (failedEntry &&
+            useRemoteConversationOwnerStore.getState().entries[key] ===
+              failedEntry)
         )
           refresh();
       }, retryNotBefore - Date.now());

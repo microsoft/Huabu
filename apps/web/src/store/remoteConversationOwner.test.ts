@@ -482,6 +482,23 @@ it('does not reconnect a healthy stream after an intervening successful owner re
   expect(mocks.stream).toHaveBeenCalledOnce();
 });
 
+it('keeps healthy SSE when a refusal supersedes a pending owner retry', async () => {
+  observe();
+  receive(snapshot());
+  const original = signal;
+  for (const status of [503, 403]) {
+    mocks.getOwner.mockRejectedValueOnce(
+      new ApiError(status, {}, 'Unavailable'),
+    );
+    await expect(
+      refreshConversationOwner('child', 'node-agent', 'thread'),
+    ).rejects.toMatchObject({ status });
+  }
+  await vi.advanceTimersByTimeAsync(500);
+  expect(original.aborted).toBe(false);
+  expect(mocks.stream).toHaveBeenCalledOnce();
+});
+
 it('still reconnects a failed transport when an independent read clears its error', async () => {
   observe();
   receive(snapshot());
