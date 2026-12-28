@@ -192,6 +192,7 @@ export function rememberPreviewScrollPosition(
 
 export function captureMessageListScrollAnchor(
   container: HTMLElement,
+  granularity: 'message' | 'block' = 'block',
 ): PreviewScrollPosition['messageAnchor'] {
   const containerTop = container.getBoundingClientRect().top;
   const anchor = Array.from(
@@ -200,7 +201,7 @@ export function captureMessageListScrollAnchor(
   const messageId = anchor?.dataset.chatMessageId;
   if (!anchor || !messageId) return;
   const offsetTop = anchor.getBoundingClientRect().top - containerTop;
-  if (offsetTop < 0) {
+  if (granularity === 'block' && offsetTop < 0) {
     for (const element of anchor.querySelectorAll<HTMLElement>(
       '[data-cv-block]',
     )) {

@@ -300,6 +300,46 @@ describe('automatic viewport fill', () => {
 });
 
 describe('manual virtual chat', () => {
+  it('navigates to the current question while continuous output keeps restarting placement', () => {
+    render({ messages: [] });
+    const scroller = container.querySelector<HTMLElement>('[role="log"]');
+    if (!scroller) throw new Error('Missing scroller');
+    for (let i = 1; i <= 8; i++) {
+      render(
+        {
+          isLoading: true,
+          messages: [
+            messages[0],
+            {
+              id: 'assistant',
+              role: 'assistant',
+              segments: [{ kind: 'text', text: 'line\n'.repeat(i) }],
+            },
+          ],
+        },
+        40,
+      );
+      const answer = scroller.querySelector<HTMLElement>(
+        '[data-chat-message-id="assistant"]',
+      );
+      if (!answer) throw new Error('Missing answer');
+      answer.getBoundingClientRect = () =>
+        new DOMRect(0, -i * 20, 300, 500 + i * 20);
+      act(() => scroller.dispatchEvent(new Event('scroll')));
+    }
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    const up = container.querySelector<HTMLButtonElement>(
+      '[aria-label="chat.previousQuestion"]',
+    );
+    expect(up).not.toBeNull();
+    act(() => up?.click());
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+  });
+
   it('restores the visible block after earlier content in the same message grows', async () => {
     const { captureMessageListScrollAnchor, messageAnchorDelta } =
       await import('@/store/previewWorkspace/scrollMemory');

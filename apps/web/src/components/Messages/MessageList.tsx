@@ -372,9 +372,8 @@ function VirtualMessageList({
     reportLatestVisible();
     return () => onLatestVisibleChange?.(false);
   }, [reportLatestVisible, messages, isSeeking]);
-  const updateReadingAnchor = useCallback(
+  const updateReadingRow = useCallback(
     (next: NonNullable<typeof anchor.current>) => {
-      anchor.current = next;
       const id = next.messageId;
       const clipped = next.offsetTop < -1;
       setReadingRow((row) =>
@@ -382,6 +381,13 @@ function VirtualMessageList({
       );
     },
     [],
+  );
+  const updateReadingAnchor = useCallback(
+    (next: NonNullable<typeof anchor.current>) => {
+      anchor.current = next;
+      updateReadingRow(next);
+    },
+    [updateReadingRow],
   );
 
   const saveAnchor = useCallback(() => {
@@ -1382,6 +1388,17 @@ function VirtualMessageList({
           updateVisibleLoading();
           const distance = Math.abs(scroller.scrollTop - lastScrollTop.current);
           lastScrollTop.current = scroller.scrollTop;
+          // Streaming can restart placement indefinitely. Refresh navigation
+          // without replacing the scroll target or persisting a transient bookmark.
+          if (
+            isActive &&
+            positioning.current &&
+            bottomRequest.current &&
+            scroller.clientHeight
+          ) {
+            const row = captureMessageListScrollAnchor(scroller, 'message');
+            if (row) updateReadingRow(row);
+          }
           if (!ready.current || !isActive) return;
           if (
             allowHistoryLoad.current &&
