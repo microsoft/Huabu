@@ -446,20 +446,24 @@ export function PreviewTab({
                   )}
                 </span>
               )}
-              <span
-                data-testid="preview-tab-title"
-                className="preview-tab-title min-w-0 flex-1 truncate"
-              >
-                {title}
-              </span>
-              {spaceBadgeTitle && (
+              <span className="preview-tab-title flex min-w-0 flex-1 items-center">
                 <span
-                  data-testid="preview-tab-space"
-                  className="text-fg-subtle max-w-24 shrink truncate text-[11px] font-normal"
+                  data-testid="preview-tab-title"
+                  className="max-w-full min-w-0 shrink-0 grow truncate"
                 >
-                  {spaceBadgeTitle}
+                  {title}
                 </span>
-              )}
+                {spaceBadgeTitle && (
+                  <span className="min-w-0 overflow-hidden">
+                    <span
+                      data-testid="preview-tab-space"
+                      className="text-fg-subtle ml-1.5 block max-w-24 truncate text-[11px] font-normal"
+                    >
+                      {spaceBadgeTitle}
+                    </span>
+                  </span>
+                )}
+              </span>
               <span
                 ref={onTitleEditorHostChange}
                 data-preview-title-editor-tab-id={tab.id}
