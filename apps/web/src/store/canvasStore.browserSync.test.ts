@@ -33,6 +33,7 @@ import {
   type NestableNode,
 } from '@huabu/shared/canvas-engine';
 
+import { CanvasConflictError } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import {
   __resetHeightCommitSuspension,
@@ -269,6 +270,58 @@ afterEach(async () => {
   canvasHistoryManager.clear();
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+describe('ungrouping a Frame with an unsaved introduction', () => {
+  beforeEach(() => {
+    const nodes = state().nodes.map((n) =>
+      n.id === X ? { ...n, type: 'frame', data: { content: '' } } : n,
+    );
+    server.reset(nodes, [], 1);
+    state()._setStateRaw({ nodes });
+    state().updateNodeData(X, { content: 'Intro' });
+  });
+
+  it('saves before either executor decides to retain the Note', async () => {
+    const saved = Promise.withResolvers<void>();
+    api.putNodeContent.mockImplementationOnce(async () => {
+      await saved.promise;
+      saveOnServer(X, 'Intro');
+      return { nodeId: X, label: null, rev: 'saved' };
+    });
+    const ungroup = state().unframe(X);
+    await flush();
+    expect(node(X).type).toBe('frame');
+    expect(own).toHaveLength(0);
+    saved.resolve();
+    await ungroup;
+    expect(node(X).type).toBe('note');
+    await answer(0);
+    expect(server.state.nodes.find((n) => n.id === X)).toMatchObject({
+      type: 'note',
+      data: { content: 'Intro' },
+    });
+  });
+
+  it.each([
+    new TypeError('Failed to fetch'),
+    new CanvasConflictError({
+      code: 'NODE_CONTENT_CONFLICT',
+      message: 'stale',
+      currentRev: 'other',
+    }),
+  ])(
+    'keeps the Frame and does not submit ungroup after $message',
+    async (error) => {
+      api.putNodeContent.mockRejectedValueOnce(error);
+      await state().unframe(X);
+      expect(node(X)).toMatchObject({
+        type: 'frame',
+        data: { content: 'Intro' },
+      });
+      expect(own).toHaveLength(0);
+    },
+  );
 });
 
 describe('sending a local edit', () => {

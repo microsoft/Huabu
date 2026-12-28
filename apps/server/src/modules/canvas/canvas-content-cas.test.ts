@@ -237,6 +237,46 @@ describe('content saved after a load', () => {
 });
 
 describe('PUT /nodes/:nodeId/content — content CAS', () => {
+  it('updates the saved record on promotion so the Frame can be cleared', async () => {
+    seedCanvas('c1', 'node-topic', 'Topic');
+    const app = await buildApp();
+    try {
+      const saved = await putContent(app, 'c1', 'node-topic', {
+        nodeType: 'note',
+        label: 'Topic',
+        content: 'Intro',
+        expectRev: REV_EMPTY,
+      });
+      expect(saved.statusCode).toBe(200);
+      const promoted = await app.inject({
+        method: 'POST',
+        url: '/canvas/c1/execute',
+        payload: {
+          edits: editsPerCommand([
+            { type: 'CHANGE_NODE_TYPE', nodeId: 'node-topic', to: 'frame' },
+          ]),
+        },
+      });
+      expect(promoted.statusCode).toBe(200);
+      const store = getCanvasStore('c1');
+      expect(store.readNode('node-topic')).toMatchObject({
+        type: 'frame',
+        label: 'Topic',
+        labelSource: 'user',
+        content: 'Intro',
+      });
+      const cleared = await putContent(app, 'c1', 'node-topic', {
+        nodeType: 'frame',
+        content: '',
+        expectRev: saved.json().rev,
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(store.readNode('node-topic')?.content).toBe('');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects stale Frame edits and only clears the current body with its revision', async () => {
     seedCanvas('c1', 'f1', 'Topic', 'frame');
     const app = await buildApp();

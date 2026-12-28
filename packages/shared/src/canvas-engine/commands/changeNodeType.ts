@@ -155,6 +155,10 @@ const changeNodeType: CommandDefinition<Cmd> = {
       applied: true,
       nodes: nextNodes,
       edges: state.edges,
+      mutatedNodes:
+        cmd.to === 'frame'
+          ? nextNodes.filter((node) => node.id === cmd.nodeId)
+          : [],
     };
   },
 };
