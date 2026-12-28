@@ -1567,6 +1567,7 @@
     "queuePending": "Queued",
     "expandQueue": "Expand all",
     "collapseQueue": "Collapse all",
+    "expandQueuedMessage": "Expand message",
     "collapseQueuedMessage": "Collapse message",
     "sendRejected": "Failed to send: {{reason}}",
     "queuePaused": "Queue paused ({{count}})",

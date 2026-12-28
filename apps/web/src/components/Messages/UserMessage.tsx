@@ -25,6 +25,7 @@ import type {
 
 interface UserMessageProps {
   content: string;
+  layout?: 'transcript' | 'queue';
   isFirst?: boolean;
   quotedComments?: QuotedComment[];
   inputKind?: AgentInputKind;
@@ -54,6 +55,7 @@ interface UserMessageProps {
 
 export const UserMessage = memo(function UserMessage({
   content,
+  layout = 'transcript',
   isFirst = false,
   quotedComments,
   inputKind,
@@ -107,10 +109,16 @@ export const UserMessage = memo(function UserMessage({
           'flex max-w-[80%] min-w-0 flex-col items-end gap-1',
           !isFirst && 'mt-2',
           quotedComments?.length && 'w-full',
+          layout === 'queue' && 'w-full max-w-full items-stretch',
         )}
       >
         {quotedComments?.length ? (
-          <div className="flex w-full min-w-0 flex-col gap-2">
+          <div
+            className={cn(
+              'flex w-full min-w-0 flex-col gap-2',
+              layout === 'queue' && 'pr-16 pl-6',
+            )}
+          >
             {quotedComments.map((comment, index) => (
               <QuotedCommentCard key={index} comment={comment} />
             ))}
@@ -126,6 +134,7 @@ export const UserMessage = memo(function UserMessage({
               marked
                 ? 'bg-[color-mix(in_srgb,var(--info)_12%,var(--bg-default))] dark:bg-[color-mix(in_srgb,var(--info)_28%,var(--bg-default))]'
                 : 'bg-bg-default',
+              layout === 'queue' && 'py-1 pr-16 pl-6 text-xs',
             )}
           >
             <div className="leading-relaxed wrap-anywhere whitespace-pre-wrap">

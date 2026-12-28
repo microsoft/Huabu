@@ -5,7 +5,9 @@ import { ChevronDown, ChevronUp, CornerDownRight, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -13,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/Common/Button';
+import { cn } from '@/components/Common/cn';
 import { toast } from '@/components/Common/Toast';
 import { StatusMessage } from '@/components/Messages/StatusMessage';
 import { UserMessage } from '@/components/Messages/UserMessage';
@@ -100,27 +103,72 @@ export function ThreadChatInput({
     selectThreadQueuedTurns(state, threadId),
   );
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const queueRef = useRef<HTMLOListElement>(null);
+  const [overflowIds, setOverflowIds] = useState<string[]>([]);
   const visible = useChatStore(
     useShallow((state) =>
       visibleQueue(state.threadsById[threadId], session.ownerCanvasId),
     ),
   );
   const disabled = !!(props.disabled || props.submitDisabled);
+  useLayoutEffect(() => {
+    const previews = queueRef.current?.querySelectorAll<HTMLElement>(
+      '[data-queue-preview]',
+    );
+    if (!previews?.length) return;
+    const measure = () => {
+      const ids = Array.from(previews).flatMap((preview) =>
+        preview.scrollHeight > preview.clientHeight &&
+        preview.dataset.queuePreview
+          ? [preview.dataset.queuePreview]
+          : [],
+      );
+      setOverflowIds((previous) =>
+        previous.length === ids.length &&
+        previous.every((id, i) => id === ids[i])
+          ? previous
+          : ids,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    previews.forEach((preview) => observer.observe(preview));
+    return () => observer.disconnect();
+  }, [visible]);
   const queuedMessages = useMemo(() => {
-    return visible.map((message) => ({
-      ...message.attempt,
-      expanded: expandedIds.includes(message.id),
-      actions: queueActions(message.attempt, {
-        streaming: !!props.isStreaming,
-        stopping,
-        disabled,
-      }),
-      message,
-    }));
-  }, [visible, props.isStreaming, stopping, disabled, expandedIds]);
-  const previews = queuedMessages.filter(
-    (turn) => turn.message.placement === 'queue',
-  );
+    return visible.map((message) => {
+      const expandable =
+        message.placement === 'queue' &&
+        Boolean(
+          overflowIds.includes(message.id) ||
+          message.quotedComments?.length ||
+          message.attachments?.length ||
+          message.selectedNodeIds?.length ||
+          message.invokedSkills?.length ||
+          message.inkInterpretation,
+        );
+      return {
+        ...message.attempt,
+        expandable,
+        expanded: expandable && expandedIds.includes(message.id),
+        actions: queueActions(message.attempt, {
+          streaming: !!props.isStreaming,
+          stopping,
+          disabled,
+        }),
+        message,
+      };
+    });
+  }, [
+    visible,
+    props.isStreaming,
+    stopping,
+    disabled,
+    expandedIds,
+    overflowIds,
+  ]);
+  const previews = queuedMessages.filter((turn) => turn.expandable);
   const allExpanded = previews.every((turn) => turn.expanded);
   const paused = useChatStore((state) =>
     selectThreadQueuePaused(state, threadId),
@@ -203,7 +251,10 @@ export function ThreadChatInput({
               </Button>
             ) : null}
           </div>
-          <ol className="-mx-2 max-h-[min(30dvh,15rem)] space-y-1 overflow-y-auto overscroll-contain px-2">
+          <ol
+            ref={queueRef}
+            className="-mx-2 max-h-[min(30dvh,15rem)] space-y-1 overflow-y-auto overscroll-contain px-2"
+          >
             {queuedMessages.map((turn) => (
               <li key={turn.message.id} className="min-w-0">
                 {/* A steer being delivered reads as sending at once; it
@@ -222,36 +273,53 @@ export function ThreadChatInput({
                 <div className="group/queued-message relative min-w-0">
                   {turn.message.placement === 'queue' ? (
                     <>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="w-full min-w-0 justify-start px-0 pr-16 text-left"
-                        aria-expanded={turn.expanded}
-                        onClick={() =>
-                          setExpandedIds((ids) =>
-                            ids.includes(turn.message.id)
-                              ? ids.filter((id) => id !== turn.message.id)
-                              : [...ids, turn.message.id],
-                          )
-                        }
-                      >
-                        {turn.expanded ? (
-                          <ChevronUp aria-hidden />
-                        ) : (
-                          <ChevronDown aria-hidden />
+                      {turn.expandable ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          className="absolute top-0 left-0 z-10"
+                          aria-label={t(
+                            turn.expanded
+                              ? 'chat.collapseQueuedMessage'
+                              : 'chat.expandQueuedMessage',
+                          )}
+                          aria-expanded={turn.expanded}
+                          onClick={() =>
+                            setExpandedIds((ids) =>
+                              ids.includes(turn.message.id)
+                                ? ids.filter((id) => id !== turn.message.id)
+                                : [...ids, turn.message.id],
+                            )
+                          }
+                        >
+                          {turn.expanded ? (
+                            <ChevronUp aria-hidden />
+                          ) : (
+                            <ChevronDown aria-hidden />
+                          )}
+                        </Button>
+                      ) : null}
+                      {/* Keep the collapsed width measurable while expanded. */}
+                      <div
+                        className={cn(
+                          'py-1 pr-16 pl-6',
+                          turn.expanded && 'invisible absolute inset-x-0 top-0',
                         )}
-                        <span className="truncate">
-                          {turn.expanded
-                            ? t('chat.collapseQueuedMessage')
-                            : turn.message.content.trim() ||
-                              turn.message.quotedComments?.[0]?.comment ||
-                              turn.message.attachments?.[0]?.label ||
-                              turn.message.invokedSkills?.[0] ||
-                              t('chat.queuePending')}
-                        </span>
-                      </Button>
+                      >
+                        <div
+                          data-queue-preview={turn.message.id}
+                          className="line-clamp-2 wrap-anywhere whitespace-pre-wrap"
+                        >
+                          {turn.message.content.trim() ||
+                            turn.message.quotedComments?.[0]?.comment ||
+                            turn.message.attachments?.[0]?.label ||
+                            turn.message.invokedSkills?.[0] ||
+                            t('chat.queuePending')}
+                        </div>
+                      </div>
                       {turn.expanded ? (
-                        <UserMessage {...turn.message} isFirst />
+                        <UserMessage {...turn.message} isFirst layout="queue" />
                       ) : null}
                     </>
                   ) : (

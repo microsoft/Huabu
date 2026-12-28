@@ -1567,6 +1567,7 @@
     "queuePending": "排队中",
     "expandQueue": "全部展开",
     "collapseQueue": "全部收起",
+    "expandQueuedMessage": "展开消息",
     "collapseQueuedMessage": "收起消息",
     "sendRejected": "发送失败：{{reason}}",
     "queuePaused": "队列已暂停（{{count}}）",

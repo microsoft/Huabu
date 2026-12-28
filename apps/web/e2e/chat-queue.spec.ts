@@ -198,19 +198,41 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   expect(await queue.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(
     100,
   );
-  const preview = queue.locator('li button[aria-expanded]').first();
+  const short = queue.getByRole('listitem').last();
+  await expect(short.locator('[data-queue-preview]')).toHaveText(
+    'A second queued task',
+  );
+  await expect(short.locator('button[aria-expanded]')).toHaveCount(0);
+  await expect(queue.getByRole('button', { name: 'Expand all' })).toHaveCount(
+    0,
+  );
+  const preview = queue.locator('li button[aria-expanded]');
+  await expect(preview).toHaveAccessibleName('Expand message');
+  const left = await queue
+    .locator('[data-queue-preview]')
+    .first()
+    .evaluate((el) => el.getBoundingClientRect().left);
   await preview.click();
+  await expect(preview).toHaveAccessibleName('Collapse message');
   await expect(queue.locator('[data-chat-user-message]')).toHaveCount(1);
-  await preview.click();
-  await queue.getByRole('button', { name: 'Expand all' }).click();
-  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(2);
+  expect(
+    Math.abs(
+      (await queue
+        .locator('[data-chat-prompt-content]')
+        .evaluate((el) => el.getBoundingClientRect().left)) - left,
+    ),
+  ).toBeLessThanOrEqual(1);
   await expect(queue.getByRole('status')).toHaveText(['Queued']);
   await expect(queue.locator('[data-chat-prompt-content]').first()).toHaveText(
     longTask,
   );
   await expect(queue).not.toContainText('Queued messages are lost on reload.');
   const firstRow = queue.getByRole('listitem').first();
-  const removeOverlay = firstRow.locator('.group\\/queued-message > .absolute');
+  const removeOverlay = firstRow
+    .locator('.group\\/queued-message > .absolute')
+    .filter({
+      has: page.getByRole('button', { name: 'Remove from queue' }),
+    });
   const firstRemove = firstRow.getByRole('button', {
     name: 'Remove from queue',
   });
@@ -334,7 +356,24 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.screenshot({ path: testInfo.outputPath('queue-dark.png') });
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
+  await preview.click();
+  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(0);
+  await page.setViewportSize({ width: 380, height: 800 });
+  await input.fill('Check the next step. '.repeat(5));
+  await input.press('Enter');
+  await expect(queue.getByRole('listitem')).toHaveCount(3);
+  await queue.getByRole('button', { name: 'Expand all' }).click();
+  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(2);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(1);
+  await expect(queue.getByRole('button', { name: 'Collapse all' })).toHaveCount(
+    0,
+  );
+  await page.setViewportSize({ width: 380, height: 800 });
   await queue.getByRole('button', { name: 'Collapse all' }).click();
+  await queue.getByRole('listitem').last().hover();
+  await queue.getByRole('button', { name: 'Remove from queue' }).last().click();
+  await expect(queue.getByRole('listitem')).toHaveCount(2);
   await queue.getByRole('listitem').last().hover();
   await queue.getByRole('button', { name: 'Remove from queue' }).last().click();
   await expect(queue.getByRole('listitem')).toHaveCount(1);

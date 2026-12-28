@@ -153,9 +153,17 @@ describe('ThreadChatInput', () => {
       'li button[aria-expanded]',
     );
     expect(preview?.getAttribute('aria-expanded')).toBe('false');
-    expect(preview?.textContent).toContain('Full queued request');
+    expect(preview?.getAttribute('aria-label')).toBe(
+      'chat.expandQueuedMessage',
+    );
+    expect(
+      container.querySelector('[data-queue-preview]')?.textContent,
+    ).toContain('Full queued request');
     expect(container.querySelector('[data-chat-user-message]')).toBeNull();
     act(() => preview?.click());
+    expect(preview?.getAttribute('aria-label')).toBe(
+      'chat.collapseQueuedMessage',
+    );
     const message = container.querySelector('[data-chat-user-message]');
     expect(
       message?.querySelector('[data-chat-prompt-content]')?.textContent,
@@ -273,6 +281,7 @@ describe('ThreadChatInput', () => {
           session,
           inputKind: 'text',
           content: `Message ${id}`,
+          invokedSkills: ['review'],
           mode: 'operate',
           agentBinding: { kind: 'internal' },
           settings: { modelId: null, reasoningEffort: null },

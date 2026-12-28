@@ -1601,6 +1601,7 @@
     "queuePending": "В очереди",
     "expandQueue": "Развернуть все",
     "collapseQueue": "Свернуть все",
+    "expandQueuedMessage": "Развернуть сообщение",
     "collapseQueuedMessage": "Свернуть сообщение",
     "sendRejected": "Не удалось отправить: {{reason}}",
     "queuePaused": "Очередь приостановлена ({{count}})",
