@@ -51,11 +51,12 @@ export class ChatViewText extends PureComponent<Props, Snapshot> {
     let start = 0;
     // Preserve Markdown context across adjacent prose (lists, tables, links).
     const prose = (end: number) => {
-      if (end <= start) return;
+      const markdown = content.slice(start, end);
+      if (!/\S/.test(markdown)) return;
       const key = `${this.state.id}:${start}`;
       nodes.push(
         <div key={key} data-cv-block={key}>
-          <MilkdownMessageCard {...card} content={content.slice(start, end)} />
+          <MilkdownMessageCard {...card} content={markdown} />
         </div>,
       );
     };

@@ -857,6 +857,16 @@ describe('assistant activity presentation', () => {
     ).toBe('false');
   });
 
+  it('skips blank prose between fences without trimming real Markdown', () => {
+    const text = '```\na\n```\n\n```\nb\n```\n  More text  ';
+    render([{ kind: 'text', text }], { isStreaming: false });
+    expect(
+      [...container.querySelectorAll('[data-prose-index]')].map(
+        (element) => element.textContent,
+      ),
+    ).toEqual(['  More text  ']);
+  });
+
   it('preserves prose comment indices, copy, and Add as note after task_complete projection', () => {
     render(
       [

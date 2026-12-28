@@ -913,6 +913,45 @@ for (const scenario of [
   });
 }
 
+test('the final question clears the navigation button at maximum scroll', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 350 });
+  await page.route('**/api/agent/history/*/page?*', (route) =>
+    route.fulfill({
+      json: {
+        threadId: 'chat-performance-thread',
+        hasMore: false,
+        turns: [
+          {
+            id: 'last',
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'A long question across the panel\n'.repeat(40) +
+                  'The final line across the panel',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/playground/chat-performance?mode=history');
+  const bubble = scroll(page).locator('[data-chat-user-bubble]');
+  await expect(bubble).toBeVisible();
+  await go(page, 1);
+  const up = page.getByRole('button', { name: 'Go to previous question' });
+  await expect(up).toBeVisible();
+  const bottom = await bubble.evaluate(
+    (el) => el.getBoundingClientRect().bottom,
+  );
+  expect(bottom).toBeLessThanOrEqual(
+    await up.evaluate((el) => el.getBoundingClientRect().top),
+  );
+});
+
 test('cached history refresh preserves navigation without announcing unchanged output', async ({
   page,
 }) => {

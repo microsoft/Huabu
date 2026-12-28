@@ -1425,6 +1425,8 @@ function VirtualMessageList({
             <Loading variant="skeleton" layout="bare" />
           </div>
         ) : null}
+        {/* Keep the tail clear of the floating controls without changing scroll height as they toggle. */}
+        {ids.length > 0 ? <div aria-hidden="true" className="h-10" /> : null}
       </div>
       {!isHistoryLoading && !isLoading && ids.length === 0 ? (
         <div

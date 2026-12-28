@@ -14,6 +14,8 @@ The isolated frontend labs below were developed from `742bdf890cabcd353888cf3406
 
 Within a tall message the viewport bookmarks the ChatView block intersecting its top edge by segment index and source offset, falling back to the message offset when unavailable. Passive row resizes reconcile immediately rather than scheduling a later scroll write against a stale bookmark. The paged viewport remains the only scroll writer; the standalone lab controller is not mounted alongside it.
 
+Whitespace-only gaps between code fences do not mount a Milkdown card. Nonblank prose retains its original whitespace and source offsets. A nonempty conversation reserves 2.5rem at the end of the scrollable content for the floating navigation controls, independent of their visibility, so the final line remains readable at maximum scroll.
+
 ## Turn completion probe
 
 With the same fixture build and config as below, run `-g 'completion probe' --repeat-each=2`. The history fixture drives the chat store and `useChatHistory` against intercepted history responses. A wheel gesture leaves the tail before more output arrives. The cases stop without refreshing, refresh with stable IDs, replace IDs, replace IDs with additional trailing text, or compare stable and replaced IDs in an answer containing a tool and multiple code fences. A separate case prepends an older page.
