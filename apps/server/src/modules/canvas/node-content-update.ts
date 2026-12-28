@@ -92,8 +92,13 @@ export function resolveNodeContentUpdate(
       : acceptsBody
         ? (input.content ?? existing?.content ?? '')
         : '';
+  const versionedFrameClear =
+    effectiveType === 'frame' &&
+    input.nodeType === 'frame' &&
+    !!input.expectRev;
   const wouldClobber =
     acceptsBody &&
+    !versionedFrameClear &&
     effectiveType !== 'question' &&
     effectiveType !== 'data' &&
     input.content === '' &&

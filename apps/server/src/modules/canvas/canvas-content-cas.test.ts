@@ -237,6 +237,28 @@ describe('content saved after a load', () => {
 });
 
 describe('PUT /nodes/:nodeId/content — content CAS', () => {
+  it('rejects stale Frame edits and only clears the current body with its revision', async () => {
+    seedCanvas('c1', 'f1', 'Topic', 'frame');
+    const app = await buildApp();
+    try {
+      const save = (content: string, expectRev?: string) =>
+        putContent(app, 'c1', 'f1', { nodeType: 'frame', content, expectRev });
+      const first = await save('First', REV_EMPTY);
+      expect(first.statusCode).toBe(200);
+      const firstRev = first.json().rev;
+      const second = await save('Second', firstRev);
+      expect(second.statusCode).toBe(200);
+      expect((await save('Stale', firstRev)).statusCode).toBe(409);
+      expect((await save('', firstRev)).statusCode).toBe(409);
+      expect((await save('')).statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')?.content).toBe('Second');
+      expect((await save('', second.json().rev)).statusCode).toBe(200);
+      expect(getCanvasStore('c1').readNode('f1')?.content).toBe('');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('persists Frame Markdown across a rename', async () => {
     seedCanvas('c1', 'f1', 'Topic', 'frame');
     const app = await buildApp();
