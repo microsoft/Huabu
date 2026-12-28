@@ -16,6 +16,8 @@ Within a tall message the viewport bookmarks the ChatView block intersecting its
 
 Whitespace-only gaps between code fences do not mount a Milkdown card. Nonblank prose retains its original whitespace and source offsets. A nonempty conversation reserves 2.5rem at the end of the scrollable content for the floating navigation controls, independent of their visibility, so the final line remains readable at maximum scroll.
 
+For segments split around ordinary code fences, Canvas search uses the complete segment's Markdown hash and maps its visible projection across prose and code lines. Preview Find excludes code toolbar labels. Backtick fence info strings cannot contain backticks; inline spans stay in Markdown.
+
 ## Turn completion probe
 
 With the same fixture build and config as below, run `-g 'completion probe' --repeat-each=2`. The history fixture drives the chat store and `useChatHistory` against intercepted history responses. A wheel gesture leaves the tail before more output arrives. The cases stop without refreshing, refresh with stable IDs, replace IDs, replace IDs with additional trailing text, or compare stable and replaced IDs in an answer containing a tool and multiple code fences. A separate case prepends an older page.
@@ -159,6 +161,6 @@ A read-only review of the saved JSON on 2026-12-24 found 8–38 matched interval
 | [`scroll.ts`](../../apps/web/src/components/ChatView/scroll.ts)                 | Single scroll authority, source-line residuals and observed layout deltas             |
 | [`main.tsx`](../../apps/web/src/pages/playground/chatview/main.tsx)             | Streaming Playground, memoized strategies, Inspector and lab controls                 |
 | [`core.test.ts`](../../apps/web/src/components/ChatView/core.test.ts)           | Fragment/replay convergence, stable subscriptions, inert content and input validation |
-| [`chatview.spec.ts`](../../apps/web/e2e/chatview.spec.ts)                       | Ordered browser experiments, controls, measurements and JSON report                   |
+| [`chatview.lab.ts`](../../apps/web/e2e/chatview.lab.ts)                         | Ordered browser experiments, controls, measurements and JSON report                   |
 | [`chatview-paint.ts`](../../apps/web/e2e/chatview-paint.ts)                     | Composited PNG text-strip matching                                                    |
 | [`playwright.chatview.config.ts`](../../apps/web/playwright.chatview.config.ts) | Production preview without backend or real conversation access                        |

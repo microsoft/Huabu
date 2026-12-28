@@ -28,7 +28,10 @@ export interface DocumentPart extends ProjectedPart {
 type Listener = () => void;
 const EMPTY_IDS: readonly string[] = [];
 
-const openingFence = /^ {0,3}(`{3,}|~{3,})([^\n]*)\n?$/;
+function openingFence(line: string) {
+  const match = /^ {0,3}(`{3,}|~{3,})([^\n]*)\n?$/.exec(line);
+  return match?.[1].startsWith('`') && match[2].includes('`') ? null : match;
+}
 
 function closes(line: string, delimiter: string) {
   const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?\n?$/.exec(line);
@@ -70,7 +73,7 @@ export function blocksFor(
   while (index < lines.length) {
     const start = offset;
     const first = lines[index];
-    const fence = openingFence.exec(first);
+    const fence = openingFence(first);
     let raw = first;
     let text = first;
     let closed = true;
@@ -92,7 +95,7 @@ export function blocksFor(
       }
       if (text.endsWith('\n')) text = text.slice(0, -1);
     } else {
-      while (index < lines.length && !openingFence.test(lines[index])) {
+      while (index < lines.length && !openingFence(lines[index])) {
         const line = lines[index++];
         raw += line;
         offset += line.length;
@@ -147,7 +150,7 @@ export function projectBlocks(
     last.source.includes('\n')
   ) {
     const body = last.start + last.source.indexOf('\n') + 1;
-    const marker = openingFence.exec(text.slice(last.start, body))?.[1];
+    const marker = openingFence(text.slice(last.start, body))?.[1];
     if (!marker) throw new Error('Invalid open fence');
     // A closing delimiter may straddle the snapshot boundary.
     let cursor = old.lastIndexOf('\n') + 1;

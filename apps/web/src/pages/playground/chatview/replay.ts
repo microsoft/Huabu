@@ -37,15 +37,18 @@ export const lastPage = 4;
 export const permissionTick = 180;
 export const endTick = 600;
 const question = 'Compare two builds while the checks are running.';
+const requestId = 'synthetic-build-review';
 const local: ChatMessage = {
   role: 'user',
   id: 'local',
+  requestId,
   content: question,
   delivery: 'confirming',
 };
 const confirmed: ChatMessage = {
   role: 'user',
   id: 'run:0',
+  requestId,
   historyTurnId: 'run',
   content: question,
 };

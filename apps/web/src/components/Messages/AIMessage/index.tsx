@@ -325,23 +325,21 @@ export const AIMessage = memo(function AIMessage({
               key={idx}
               className="text-fg-default bg-surface ml-1 max-w-full min-w-0 rounded-2xl border border-none px-4 text-sm"
             >
-              <div className="min-w-0 leading-relaxed">
-                <ChatViewText
-                  content={seg.text}
-                  renderMermaid={
-                    renderMermaid &&
-                    !isStreaming &&
-                    !terminalStatus &&
-                    !isAwaitingPermission
-                  }
-                  threadId={threadId}
-                  messageId={messageId}
-                  segmentIndex={idx}
-                  enableComments={enableComments}
-                  sourceCanvasId={ownerCanvasId}
-                  canvasActionsDisabled={remote}
-                />
-              </div>
+              <ChatViewText
+                content={seg.text}
+                renderMermaid={
+                  renderMermaid &&
+                  !isStreaming &&
+                  !terminalStatus &&
+                  !isAwaitingPermission
+                }
+                threadId={threadId}
+                messageId={messageId}
+                segmentIndex={idx}
+                enableComments={enableComments}
+                sourceCanvasId={ownerCanvasId}
+                canvasActionsDisabled={remote}
+              />
             </div>
           );
         })}

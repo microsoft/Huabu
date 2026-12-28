@@ -6,6 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { blocksFor, ChatDocument, syntheticParts } from './core';
 
 describe('projected ChatView document', () => {
+  it('keeps inline backtick spans and following prose outside fences', () => {
+    const text =
+      '```a `value` here```\n\nFollowing prose\n~~~`example`\nbody\n~~~';
+    const blocks = blocksFor('part', { kind: 'text', text });
+    expect(blocks.map((block) => block.kind)).toEqual(['text', 'text', 'code']);
+    expect(blocks[1].text).toBe('Following prose');
+    expect(blocks[2].text).toBe('body');
+  });
+
   it('rejects invalid batches before publishing any partial document', () => {
     const doc = new ChatDocument();
     const [part] = syntheticParts('history-plain', 1);

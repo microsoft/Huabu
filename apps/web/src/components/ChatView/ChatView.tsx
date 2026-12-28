@@ -88,6 +88,7 @@ export const ContentBlock = memo(function ContentBlock({
     >
       <div
         className="text-fg-muted flex items-center justify-between text-xs"
+        data-search-exclude
         data-cv-line={block.id}
       >
         {block.language || labels.code}

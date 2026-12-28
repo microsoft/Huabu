@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 
 import { ContentBlock } from '@/components/ChatView/ChatView';
 import { projectBlocks } from '@/components/ChatView/core';
+import { findProjectedRange } from '@/hooks/searchDom';
+import { registerSearchSource } from '@/hooks/useSearchSource';
 
 import { MilkdownMessageCard } from './MilkdownMessageCard';
 
@@ -67,7 +69,24 @@ export class ChatViewText extends PureComponent<Props, Snapshot> {
       nodes.push(<Code key={block.id} block={block} />);
       start = block.start + block.source.length;
     }
+    const split = start > 0;
     prose(content.length);
-    return nodes;
+    // Unsplit segments already have a full-source registration in Milkdown.
+    return (
+      <div
+        className="min-w-0 leading-relaxed"
+        ref={(root) => {
+          if (!root || !split) return;
+          return registerSearchSource(
+            root,
+            content,
+            'markdown',
+            (text, from, to) => findProjectedRange(root, text, from, to),
+          );
+        }}
+      >
+        {nodes}
+      </div>
+    );
   }
 }

@@ -6,6 +6,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentApi } from '../../../api/agent';
+import { countMatches } from '../../../hooks/searchDom';
+import {
+  hashSearchSource,
+  resolveSourceRange,
+} from '../../../hooks/useSearchSource';
 import { useChatStore } from '../../../store/chatStore';
 import { AssistantDisclosure } from '../AssistantDisclosure';
 
@@ -863,6 +868,34 @@ describe('assistant activity presentation', () => {
         .querySelector('[data-prose-index]')
         ?.getAttribute('data-comments'),
     ).toBe('false');
+  });
+
+  it('locates repeated source matches across prose and code but not toolbar labels', async () => {
+    const text = 'needle\n\n```ts\nfirst line\nneedle\n```\n\nneedle';
+    render([{ kind: 'text', text }], { isStreaming: false });
+    const hash = await hashSearchSource(text);
+    await vi.waitFor(() =>
+      expect(
+        container.querySelector(`[data-search-source="${hash}"]`),
+      ).not.toBeNull(),
+    );
+    const segment = container.querySelector<HTMLElement>(
+      `[data-search-source="${hash}"]`,
+    );
+    if (!segment) throw new Error('Missing segment');
+    expect(countMatches(segment, 'settings.copyCode')).toBe(0);
+    expect(countMatches(segment, 'needle')).toBe(3);
+    const targets = segment.querySelectorAll('[data-prose-index], code');
+    for (const [index, match] of [...text.matchAll(/needle/g)].entries()) {
+      const { range } = resolveSourceRange(
+        container,
+        'needle',
+        { hash, offset: match.index },
+        () => [],
+      );
+      expect(range?.toString()).toBe('needle');
+      expect(targets[index].contains(range?.startContainer ?? null)).toBe(true);
+    }
   });
 
   it('skips blank prose between fences without trimming real Markdown', () => {
