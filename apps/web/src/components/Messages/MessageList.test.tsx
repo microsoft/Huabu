@@ -300,6 +300,39 @@ describe('automatic viewport fill', () => {
 });
 
 describe('manual virtual chat', () => {
+  it('preserves the bottom on viewport resize without following later row growth', () => {
+    const observers = mockResizeObserver();
+    let height = 500;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+      () => height,
+    );
+    render();
+    const scroller = container.querySelector<HTMLElement>('[role="log"]');
+    const row = container.querySelector<HTMLElement>(
+      '[data-chat-message-id="assistant"]',
+    );
+    if (!scroller || !row) throw new Error('Missing chat viewport');
+    let content = 1000;
+    let top = 500;
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => content },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, content - height);
+        },
+      },
+    });
+    row.getBoundingClientRect = () => new DOMRect(0, -top, 320, content);
+    height = 400;
+    act(() => observers.get(scroller)?.());
+    expect(top).toBe(600);
+    act(() => scroller.dispatchEvent(new Event('scroll')));
+    content += 200;
+    act(() => observers.get(row)?.());
+    expect(top).toBe(600);
+  });
+
   it('navigates to the current question while continuous output keeps restarting placement', () => {
     render({ messages: [] });
     const scroller = container.querySelector<HTMLElement>('[role="log"]');

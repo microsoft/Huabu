@@ -195,6 +195,19 @@ export function projectBlocks(
         cursor > body && text[cursor - 1] === '\n' ? code.slice(0, -1) : code,
     });
   }
+  // A later backtick can turn an unfinished opener back into prose.
+  const preceding = prefix.at(-1);
+  if (
+    last.kind === 'code' &&
+    start === last.start &&
+    preceding?.kind === 'text'
+  ) {
+    const newline = text.indexOf('\n', start);
+    if (!openingFence(text.slice(start, newline < 0 ? undefined : newline))) {
+      prefix.pop();
+      start = preceding.start;
+    }
+  }
   const suffix = text.slice(start);
   const rest = blocksFor(id, { kind: 'text', text: suffix }, start);
   if (rest[0]?.source === last.source && rest[0].start === last.start)

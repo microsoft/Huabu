@@ -6,6 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { blocksFor, ChatDocument, projectBlocks, syntheticParts } from './core';
 
 describe('projected ChatView document', () => {
+  it('rejoins prose when an appended backtick invalidates a tentative opener', () => {
+    const part = { kind: 'text' as const, text: 'Intro\n```inline' };
+    const next = { ...part, text: part.text + ' `value` here```\nAfter' };
+    expect(
+      projectBlocks('p', next, { part, blocks: blocksFor('p', part) }).blocks,
+    ).toEqual(blocksFor('p', next));
+  });
+
   it('deindents streamed code without changing source offsets or treating metadata as language', () => {
     const text =
       '   ```python title="sample"\n   def run():\n       pass\n  \n x\n   ```\nAfter';

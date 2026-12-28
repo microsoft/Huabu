@@ -440,53 +440,56 @@ function VirtualMessageList({
     return () => observer.disconnect();
   }, [ids, viewKey, updateReadingAnchor, scroller, isActive]);
 
-  const correctAnchor = useCallback(() => {
-    if (
-      !scroller ||
-      !active.current ||
-      !scroller.clientHeight ||
-      seeking.current ||
-      scrollbarDragging.current
-    )
-      return;
-    if (bottomRequest.current || following.current) {
-      anchorCorrectionUntil.current = performance.now() + 200;
-      scroller.scrollTop = scroller.scrollHeight;
-      atBottom.current = true;
-      return;
-    }
-    if (!anchor.current) return;
-    const saved = anchor.current;
-    const row = Array.from(
-      scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'),
-    ).find((element) => element.dataset.chatMessageId === saved.messageId);
-    if (row) {
+  const correctAnchor = useCallback(
+    (keepBottom = false) => {
       if (
-        placementRequest.current &&
-        !currentMessages.current.has(saved.messageId)
+        !scroller ||
+        !active.current ||
+        !scroller.clientHeight ||
+        seeking.current ||
+        scrollbarDragging.current
       )
         return;
-      if (
-        placementRequest.current &&
-        row.getBoundingClientRect().height <= -saved.offsetTop
-      )
-        return;
-      const delta = messageAnchorDelta(
-        row,
-        scroller.getBoundingClientRect().top,
-        saved,
-      );
-      if (Math.abs(delta) > 0.5) {
+      if (keepBottom || bottomRequest.current || following.current) {
         anchorCorrectionUntil.current = performance.now() + 200;
-        scroller.scrollTop += delta;
+        scroller.scrollTop = scroller.scrollHeight;
+        atBottom.current = true;
+        return;
       }
-    } else if (placementRequest.current) {
-      list.current?.scrollToIndex({
-        index: targetIndex.current,
-        align: 'start',
-      });
-    }
-  }, [scroller]);
+      if (!anchor.current) return;
+      const saved = anchor.current;
+      const row = Array.from(
+        scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'),
+      ).find((element) => element.dataset.chatMessageId === saved.messageId);
+      if (row) {
+        if (
+          placementRequest.current &&
+          !currentMessages.current.has(saved.messageId)
+        )
+          return;
+        if (
+          placementRequest.current &&
+          row.getBoundingClientRect().height <= -saved.offsetTop
+        )
+          return;
+        const delta = messageAnchorDelta(
+          row,
+          scroller.getBoundingClientRect().top,
+          saved,
+        );
+        if (Math.abs(delta) > 0.5) {
+          anchorCorrectionUntil.current = performance.now() + 200;
+          scroller.scrollTop += delta;
+        }
+      } else if (placementRequest.current) {
+        list.current?.scrollToIndex({
+          index: targetIndex.current,
+          align: 'start',
+        });
+      }
+    },
+    [scroller],
+  );
 
   const settlePosition = useCallback(() => {
     cancelAnimationFrame(pendingFrame.current);
@@ -799,6 +802,7 @@ function VirtualMessageList({
     const observer = new ResizeObserver((entries) => {
       updateVisibleLoading();
       let changed = false;
+      let keepBottom = false;
       entries.forEach(({ target }) => {
         if (!(target instanceof HTMLElement)) return;
         const id = target.dataset.chatMessageId;
@@ -821,13 +825,7 @@ function VirtualMessageList({
             viewportSize.current !== size
           ) {
             changed = true;
-            // Composer resizing is not a request to leave the latest message.
-            if (
-              atBottom.current &&
-              !seeking.current &&
-              !scrollbarDragging.current
-            )
-              bottomRequest.current = true;
+            keepBottom = atBottom.current;
           }
           viewportSize.current = size;
         }
@@ -848,7 +846,7 @@ function VirtualMessageList({
         return;
       // Passive reflow must not reserve the next two frames: a wheel input
       // can move the reader before a deferred correction runs.
-      correctAnchor();
+      correctAnchor(keepBottom);
     });
     const rows = scroller.querySelectorAll<HTMLElement>(
       '[data-chat-message-id]',
