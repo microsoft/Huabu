@@ -78,7 +78,10 @@ it('times out only the short owner query after ten seconds and permits a later r
   );
   vi.stubGlobal('fetch', fetchMock);
   const request = getAgentConversationOwner('canvas', 'thread');
-  const failure = expect(request).rejects.toMatchObject({ status: 408 });
+  const failure = expect(request).rejects.toMatchObject({
+    status: 408,
+    message: 'Unable to refresh the conversation: the status query timed out',
+  });
   await vi.advanceTimersByTimeAsync(9999);
   expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
@@ -120,7 +123,10 @@ it('times out a state stream without a first snapshot, but not a slow Agent afte
     receive,
     controller.signal,
   );
-  const failure = expect(first).rejects.toMatchObject({ status: 408 });
+  const failure = expect(first).rejects.toMatchObject({
+    status: 408,
+    message: 'Unable to refresh the conversation: the status query timed out',
+  });
   await vi.advanceTimersByTimeAsync(10_000);
   await failure;
   const second = streamAgentConversationOwner(
@@ -141,6 +147,44 @@ it('times out a state stream without a first snapshot, but not a slow Agent afte
   expect(controller.signal.aborted).toBe(false);
   controller.abort();
   await stopped;
+});
+
+it('does not let heartbeats extend the first-owner-snapshot deadline', async () => {
+  vi.useFakeTimers();
+  let write!: ReadableStreamDefaultController<Uint8Array>;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (_url, options: RequestInit) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              write = controller;
+              options.signal?.addEventListener(
+                'abort',
+                () => controller.error(options.signal?.reason),
+                { once: true },
+              );
+            },
+          }),
+        ),
+    ),
+  );
+  const receive = vi.fn();
+  const request = streamAgentConversationOwner(
+    'canvas',
+    'thread',
+    receive,
+    new AbortController().signal,
+  );
+  const failure = expect(request).rejects.toMatchObject({ status: 408 });
+  await vi.advanceTimersByTimeAsync(0);
+  write.enqueue(new TextEncoder().encode(': ok\n\n'));
+  await vi.advanceTimersByTimeAsync(9999);
+  write.enqueue(new TextEncoder().encode(': ping\n\n'));
+  expect(receive).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await failure;
 });
 
 describe('agent API host acceptance', () => {
