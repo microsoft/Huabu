@@ -41,6 +41,7 @@ import {
   conversationStamps,
   feedConversationMentions,
 } from './modules/agent/conversation/artifact-mentions.js';
+import { startConversationCompaction } from './modules/agent/conversation/compaction.js';
 import {
   findStaleConversations,
   removeStaleConversation,
@@ -341,6 +342,7 @@ app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 app.addHook('preClose', () => agentThreadService.inbox.close());
 // Files nothing uses any more go away on their own: once shortly after start,
 // then daily. The agent domain says what conversations still mention.
+startConversationCompaction(app);
 startArtifactSweep(app, {
   mentions: feedConversationMentions,
   stamps: conversationStamps,

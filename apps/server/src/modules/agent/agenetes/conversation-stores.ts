@@ -50,12 +50,14 @@ import {
 } from '../../storage/index.js';
 import { resolveCanvasAcpNamespace } from '../../workspace/paths.js';
 import { acquireWorkspaceOperationLease } from '../../workspace.js';
+import { joinConversationWriters } from '../conversation/writer-guard.js';
 import {
   appendRecentConversationTurn,
   preserveRecentConversationBeforeHistoryDelete,
 } from '../recent-conversation.js';
 
 import type {
+  CompactionPlan,
   EventLogRecord,
   EventLogStore,
   PersistedTurn,
@@ -77,9 +79,10 @@ interface Backing {
 }
 
 const fileTurns = new FileTurnStore();
+const fileEvents = new FileEventLogStore(fileTurns);
 const file: Backing = {
   threads: new FileThreadStore(),
-  events: new FileEventLogStore(),
+  events: fileEvents,
   turns: fileTurns,
 };
 const fileTurnOwners = new Map<string, { namespace: Namespace }>();
@@ -126,6 +129,7 @@ function backingFor(namespace: Namespace): Backing {
   // A directory to write into settles it: that is the Disk profile. Tier 1
   // and thread metadata remain files; Tier 2 is the Space-owned SQLite store.
   if (namespace.storage?.root) {
+    joinConversationWriters();
     registerFileTurnOwner(namespace);
     return file;
   }
@@ -345,6 +349,10 @@ export function readEventRecordsStrict(
 }
 
 export const conversationTurnStore = {
+  checkpoint: (namespace, threadId) =>
+    inNamespace(namespace, (current, backing) =>
+      backing === file ? fileTurns.checkpoint(current, threadId) : undefined,
+    ),
   get: (namespace, threadId, reference) =>
     inNamespace(namespace, (current, backing) =>
       backing.turns.get(current, threadId, reference),
@@ -378,3 +386,18 @@ export const conversationTurnStore = {
       backing.turns.delete(current, threadId),
     ),
 } satisfies TurnStore;
+
+export function compactIdleFile(
+  namespace: Namespace,
+  threadId: string,
+  plan: CompactionPlan,
+): boolean {
+  const current = resolveCanvasAcpNamespace(namespace);
+  if (
+    !current.storage?.root ||
+    current.storage.root !== namespace.storage?.root
+  )
+    return false;
+  registerFileTurnOwner(current);
+  return fileEvents.compact(current, threadId, plan);
+}

@@ -77,11 +77,18 @@ function feedRequest(request: unknown, scanner: MentionScanner): void {
 
 function feedTurn(turn: AgentTurn, scanner: MentionScanner): void {
   feedRequest(turn.request, scanner);
+  // A streamed done.message can join reply fragments across tools or steers.
+  // Retain those references even after the event file has been retired.
+  const fragments: string[] = [];
   for (const message of turn.transcript) {
-    if (message.type === 'text') scanner.feedText(message.data.content);
+    if (message.type === 'text') {
+      scanner.feedText(message.data.content);
+      fragments.push(message.data.content);
+    }
     // A kind this module does not know is kept whole rather than ignored.
     else if (!NOT_REPLY.has(message.type)) scanner.feedValue(message);
   }
+  if (fragments.length > 1) scanner.feedText(fragments.join(''));
 }
 
 /** The turns recorded as events and not folded yet: the one still running. */

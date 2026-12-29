@@ -60,7 +60,10 @@ async function lastActivity(
 ): Promise<number | undefined> {
   // Read strictly: a damaged log must not make a conversation look older.
   const records = await readEventRecordsStrict(namespace, threadId);
-  return records[records.length - 1]?.ts;
+  return (
+    records.at(-1)?.ts ??
+    (await conversationTurnStore.checkpoint(namespace, threadId))?.lastActivity
+  );
 }
 
 /**

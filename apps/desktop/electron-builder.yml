@@ -58,6 +58,8 @@ extraResources:
   # runtime fails in the installed app.
   - from: ../server/dist-bundle/workspace-prepare.worker.js
     to: server/workspace-prepare.worker.js
+  - from: ../server/dist-bundle/compaction.worker.js
+    to: server/compaction.worker.js
   # Worker threads that render Web node Markdown and parse page HTML off the
   # Server's event loop (`WorkerLane` in apps/server/src/modules/web/
   # worker-lane.ts); looked up beside server.js, like the worker above.

@@ -94,6 +94,7 @@ import {
 import { MAX_UPLOAD_BYTES } from '../../upload-limits.js';
 import { conversationEventLogStore } from '../agent/agenetes/conversation-stores.js';
 import { AgentNodeBindingError } from '../agent/agent-node-binding.js';
+import { retainExportHistory } from '../agent/conversation/writer-guard.js';
 import { readRecentCanvasConversation } from '../agent/recent-conversation.js';
 import { ARTIFACT_URL_REGEX } from '../artifact/utils.js';
 import {
@@ -1915,6 +1916,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       .header('Content-Type', 'application/zip');
 
     const archive = new ZipArchive({ zlib: { level: 6 } });
+    if (includeHistory) archive.once('close', retainExportHistory(canvasId));
     archive.on('warning', (err) => {
       request.log.warn({ err }, 'archiver warning during export');
     });
