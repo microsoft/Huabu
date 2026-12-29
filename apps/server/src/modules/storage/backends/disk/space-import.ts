@@ -80,8 +80,9 @@ export interface DiskSpaceImport {
  * record reader's self-heal as one titled after its own directory.
  */
 export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
+  const workspaceRoot = getWorkspacePath();
   const stagingDirectory = resolveDirectChildPath(
-    getWorkspacePath(),
+    workspaceRoot,
     `.import-${canvasId}`,
   );
 
@@ -144,10 +145,16 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
       });
 
       await mkdir(path.dirname(stagingDirectory), { recursive: true });
-      await rename(
-        stagingDirectory,
-        path.join(getWorkspacePath(), directoryName),
-      );
+      // The name was chosen free a moment ago; check again right before the
+      // move, because `rename` onto an existing empty directory replaces it.
+      if (getWorkspacePath() !== workspaceRoot) {
+        throw new Error('Workspace changed during Space import');
+      }
+      const target = resolveDirectChildPath(workspaceRoot, directoryName);
+      if (existsSync(target)) {
+        throw new Error(`Cannot import over existing path: ${directoryName}`);
+      }
+      await rename(stagingDirectory, target);
       registerCanvasDir(canvasId, directoryName, title);
       refreshCanvasDirIndex();
       return { title };

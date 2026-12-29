@@ -103,6 +103,54 @@ interface RawEdge {
 
 // ─── Position normalization ────────────────────────────────────────────────
 
+/** Longest label a `labelPattern` is matched against. */
+const MAX_LABEL_PATTERN_SUBJECT = 500;
+
+/**
+ * Why an agent-supplied `labelPattern` is refused, or null when it may run.
+ * The pattern is executed on the server thread, so shapes that can backtrack
+ * catastrophically are rejected up front: a quantified group that itself holds
+ * a quantifier or an alternation (`(a+)+`, `(a|a)*`), and backreferences.
+ */
+export function unsafeLabelPattern(pattern: string): string | null {
+  // One scan with a stack of open groups; each entry records whether that group
+  // already holds a quantifier or an alternation. No regular expression is used
+  // here, so the check itself cannot backtrack.
+  const groups: boolean[] = [];
+  let inClass = false;
+  const isQuantifier = (at: number): boolean => {
+    const c = pattern[at];
+    if (c === '+' || c === '*') return true;
+    if (c !== '{') return false;
+    const close = pattern.indexOf('}', at);
+    return close > at && /^\d*,?\d*$/.test(pattern.slice(at + 1, close));
+  };
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '\\') {
+      const next = pattern[i + 1] ?? '';
+      if (!inClass && ((next >= '1' && next <= '9') || next === 'k'))
+        return 'backreferences are not allowed';
+      i++;
+    } else if (inClass) {
+      if (c === ']') inClass = false;
+    } else if (c === '[') {
+      inClass = true;
+    } else if (c === '(') {
+      groups.push(false);
+    } else if (c === '|' || isQuantifier(i)) {
+      if (groups.length > 0) groups[groups.length - 1] = true;
+    } else if (c === ')') {
+      const repeated = groups.pop() ?? false;
+      if (repeated && isQuantifier(i + 1))
+        return 'nested quantifiers are not allowed';
+      // A group inside a group counts for the group around it: `((a+))+`.
+      if (repeated && groups.length > 0) groups[groups.length - 1] = true;
+    }
+  }
+  return null;
+}
+
 /**
  * Walk the parent chain to express the node's position in absolute
  * Space coordinates. Persisted positions are relative to the
@@ -537,6 +585,8 @@ export async function inspectNodes(
 
   // ── labelPattern ──
   if (args.labelPattern) {
+    const unsafe = unsafeLabelPattern(args.labelPattern);
+    if (unsafe) return { error: `Invalid labelPattern: ${unsafe}` };
     let re: RegExp;
     try {
       re = new RegExp(args.labelPattern);
@@ -546,7 +596,8 @@ export async function inspectNodes(
     const hits: string[] = [];
     for (const s of bundle.spatialNodes) {
       const label = memoLabel(s.id);
-      if (label && re.test(label)) hits.push(s.id);
+      if (label && re.test(label.slice(0, MAX_LABEL_PATTERN_SUBJECT)))
+        hits.push(s.id);
     }
     intersect(hits);
   }
