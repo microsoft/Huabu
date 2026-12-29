@@ -300,6 +300,128 @@ describe('automatic viewport fill', () => {
 });
 
 describe('manual virtual chat', () => {
+  it('preserves the bottom on viewport resize without following later row growth', () => {
+    const observers = mockResizeObserver();
+    let height = 500;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+      () => height,
+    );
+    render();
+    const scroller = container.querySelector<HTMLElement>('[role="log"]');
+    const row = container.querySelector<HTMLElement>(
+      '[data-chat-message-id="assistant"]',
+    );
+    if (!scroller || !row) throw new Error('Missing chat viewport');
+    let content = 1000;
+    let top = 500;
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => content },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, content - height);
+        },
+      },
+    });
+    row.getBoundingClientRect = () => new DOMRect(0, -top, 320, content);
+    height = 400;
+    act(() => observers.get(scroller)?.());
+    expect(top).toBe(600);
+    act(() => scroller.dispatchEvent(new Event('scroll')));
+    content += 200;
+    act(() => observers.get(row)?.());
+    expect(top).toBe(600);
+  });
+
+  it('navigates to the current question while continuous output keeps restarting placement', () => {
+    render({ messages: [] });
+    const scroller = container.querySelector<HTMLElement>('[role="log"]');
+    if (!scroller) throw new Error('Missing scroller');
+    for (let i = 1; i <= 8; i++) {
+      render(
+        {
+          isLoading: true,
+          messages: [
+            messages[0],
+            {
+              id: 'assistant',
+              role: 'assistant',
+              segments: [{ kind: 'text', text: 'line\n'.repeat(i) }],
+            },
+          ],
+        },
+        40,
+      );
+      const answer = scroller.querySelector<HTMLElement>(
+        '[data-chat-message-id="assistant"]',
+      );
+      if (!answer) throw new Error('Missing answer');
+      answer.getBoundingClientRect = () =>
+        new DOMRect(0, -i * 20, 300, 500 + i * 20);
+      act(() => scroller.dispatchEvent(new Event('scroll')));
+    }
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    const up = container.querySelector<HTMLButtonElement>(
+      '[aria-label="chat.previousQuestion"]',
+    );
+    expect(up).not.toBeNull();
+    act(() => up?.click());
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+  });
+
+  it('restores the visible block after earlier content in the same message grows', async () => {
+    const { captureMessageListScrollAnchor, messageAnchorDelta } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewport = document.createElement('div');
+    const row = document.createElement('div');
+    row.dataset.chatMessageId = 'answer';
+    row.getBoundingClientRect = () => new DOMRect(0, -350, 300, 900);
+    const code = document.createElement('section');
+    code.dataset.cvBlock = '0:128';
+    code.getBoundingClientRect = () => new DOMRect(0, -80, 300, 520);
+    row.append(code);
+    viewport.append(row);
+    const saved = captureMessageListScrollAnchor(viewport);
+    if (!saved) throw new Error('No reading bookmark');
+    code.getBoundingClientRect = () => new DOMRect(0, -20, 300, 520);
+    expect(messageAnchorDelta(row, 0, saved)).toBe(60);
+    code.remove();
+    expect(messageAnchorDelta(row, 0, saved)).toBe(0);
+  });
+
+  it('restores a matching block when widening makes the old row offset unreachable', async () => {
+    const { rememberMessageListScrollAnchor, forgetPreviewScrollPosition } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewKey = 'chat:canvas-1:wider';
+    rememberMessageListScrollAnchor(document.createElement('div'), viewKey, {
+      messageId: 'assistant',
+      offsetTop: -800,
+      source: { block: '0:128', offsetTop: -40 },
+    });
+    render({ viewKey }, 0);
+    const scroller = container.querySelector<HTMLElement>(
+      '[data-chat-thread-root]',
+    );
+    const row = container.querySelector<HTMLElement>(
+      '[data-chat-message-id="assistant"]',
+    );
+    if (!scroller || !row) throw new Error('Missing message viewport');
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, -scroller.scrollTop, 900, 400);
+    const code = document.createElement('section');
+    code.dataset.cvBlock = '0:128';
+    code.getBoundingClientRect = () =>
+      new DOMRect(0, 200 - scroller.scrollTop, 900, 180);
+    row.append(code);
+    act(() => vi.advanceTimersByTime(600));
+    expect(code.getBoundingClientRect().top).toBe(-40);
+    forgetPreviewScrollPosition(viewKey);
+  });
+
   it('reports the latest end only after hydration and placement, and clears it when hidden', () => {
     const onLatestVisibleChange = vi.fn();
     render({ onLatestVisibleChange, isHistoryReady: false });
@@ -402,13 +524,7 @@ describe('manual virtual chat', () => {
         .querySelector('[data-chat-thread-root]')
         ?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
     );
-    const config = virtual.props
-      .scrollSeekConfiguration as ScrollSeekConfiguration;
     const range = { startIndex: 1_000_000, endIndex: 1_000_000 };
-    expect(config.enter(200, range)).toBe(false);
-    act(() => {
-      expect(config.enter(1200, range)).toBe(true);
-    });
     const scroller = container.querySelector<HTMLElement>(
       '[data-chat-thread-root]',
     );
@@ -416,6 +532,12 @@ describe('manual virtual chat', () => {
       if (!scroller) throw new Error('Missing scroller');
       scroller.scrollTop = 1000;
       scroller.dispatchEvent(new Event('scroll'));
+    });
+    const config = virtual.props
+      .scrollSeekConfiguration as ScrollSeekConfiguration;
+    expect(config.enter(200, range)).toBe(false);
+    act(() => {
+      expect(config.enter(1200, range)).toBe(true);
     });
     act(() =>
       (virtual.props.rangeChanged as (next: typeof range) => void)(range),
@@ -440,7 +562,7 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-scroll-loading]')).toBeNull();
   });
 
-  it('uses row placeholders without whole-viewport loading for ordinary fast scrolling', () => {
+  it('keeps cached rows mounted at high velocity without a viewport jump', () => {
     render();
     act(() =>
       container
@@ -452,9 +574,9 @@ describe('manual virtual chat', () => {
     act(() => {
       expect(
         config.enter(1200, { startIndex: 1_000_000, endIndex: 1_000_001 }),
-      ).toBe(true);
+      ).toBe(false);
     });
-    expect(container.querySelector('[data-chat-scroll-loading]')).toBeNull();
+    expect(container.querySelector('[data-chat-loading-indicator]')).toBeNull();
   });
 
   it.each([-400, 600])(

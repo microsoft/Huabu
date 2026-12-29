@@ -6,8 +6,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentApi } from '../../../api/agent';
+import { countMatches, findProjectedRange } from '../../../hooks/searchDom';
+import {
+  hashSearchSource,
+  registerSearchSource,
+  resolveSourceRange,
+} from '../../../hooks/useSearchSource';
 import { useChatStore } from '../../../store/chatStore';
 import { AssistantDisclosure } from '../AssistantDisclosure';
+import { ChatViewText } from './ChatViewText';
 
 import { AIMessage } from './index';
 
@@ -147,6 +154,17 @@ afterEach(() => {
 });
 
 describe('assistant activity presentation', () => {
+  it('skips unchanged text during tool progress but renders appended text', () => {
+    const text = { kind: 'text' as const, text: 'Working on it' };
+    const renders = vi.spyOn(ChatViewText.prototype, 'render');
+    render([text, { ...tool('a'), status: 'in_progress' }]);
+    renders.mockClear();
+    render([{ ...text }, tool('a')]);
+    expect(renders).not.toHaveBeenCalled();
+    render([{ ...text, text: 'Working on it now' }, tool('a')]);
+    expect(container.textContent).toContain('Working on it now');
+  });
+
   it.each([
     [{ isStreaming: false }, true],
     [{ isStreaming: true }, false],
@@ -863,6 +881,82 @@ describe('assistant activity presentation', () => {
         .querySelector('[data-prose-index]')
         ?.getAttribute('data-comments'),
     ).toBe('false');
+  });
+
+  it('preserves code line boundaries and enables copying an unfinished fence after interruption', async () => {
+    const segments: AssistantSegment[] = [
+      { kind: 'text', text: '   ```ts\n   foo\n   bar' },
+    ];
+    render(segments);
+    expect(button('settings.copyCode').disabled).toBe(true);
+    expect(container.querySelector('code')?.textContent).toBe('foo\nbar');
+    expect(countMatches(container, 'foobar')).toBe(0);
+    render(segments, { endStatus: 'interrupted' });
+    expect(button('settings.copyCode').disabled).toBe(false);
+    render(segments, { isStreaming: false });
+    await act(async () => button('settings.copyCode').click());
+    expect(copy).toHaveBeenCalledWith('foo\nbar');
+  });
+
+  it('locates repeated source matches across prose, rendered Mermaid and code but not toolbar labels', async () => {
+    const diagram = '```mermaid title="Build"\ngraph TD\n```';
+    const text = `needle\n\n${diagram}\n\n   \`\`\`ts\n   first line\n   needle\n   \`\`\`\n\nneedle`;
+    render([{ kind: 'text', text }], { isStreaming: false });
+    const cards = container.querySelectorAll<HTMLElement>('[data-prose-index]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain(diagram);
+    const unregister = [...cards].map((card) => {
+      const markdown = card.textContent ?? '';
+      card.textContent = 'needle';
+      return registerSearchSource(
+        card,
+        markdown,
+        'markdown',
+        (model, start, end) => {
+          const offset = model.indexOf('needle');
+          return findProjectedRange(
+            card,
+            'needle',
+            start - offset,
+            end - offset,
+          );
+        },
+      );
+    });
+    const hash = await hashSearchSource(text);
+    await vi.waitFor(() =>
+      expect(
+        container.querySelector(`[data-search-source="${hash}"]`),
+      ).not.toBeNull(),
+    );
+    const segment = container.querySelector<HTMLElement>(
+      `[data-search-source="${hash}"]`,
+    );
+    if (!segment) throw new Error('Missing segment');
+    expect(countMatches(segment, 'settings.copyCode')).toBe(0);
+    expect(countMatches(segment, 'needle')).toBe(3);
+    const targets = segment.querySelectorAll('[data-prose-index], code');
+    for (const [index, match] of [...text.matchAll(/needle/g)].entries()) {
+      const { range } = resolveSourceRange(
+        container,
+        'needle',
+        { hash, offset: match.index },
+        () => [],
+      );
+      expect(range?.toString()).toBe('needle');
+      expect(targets[index].contains(range?.startContainer ?? null)).toBe(true);
+    }
+    unregister.forEach((dispose) => dispose());
+  });
+
+  it('skips blank prose between fences without trimming real Markdown', () => {
+    const text = '```\na\n```\n\n```\nb\n```\n  More text  ';
+    render([{ kind: 'text', text }], { isStreaming: false });
+    expect(
+      [...container.querySelectorAll('[data-prose-index]')].map(
+        (element) => element.textContent,
+      ),
+    ).toEqual(['  More text  ']);
   });
 
   it('preserves prose comment indices, copy, and Add as note after task_complete projection', () => {

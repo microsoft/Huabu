@@ -5,6 +5,8 @@ import { nodeViewCtx, remarkPluginsCtx } from '@milkdown/core';
 import { codeBlockSchema } from '@milkdown/preset-commonmark';
 import { $view } from '@milkdown/utils';
 
+import { isPlainTextFence } from '@/utils/isPlainTextFence';
+
 import type { MermaidCodeBlocks } from './mermaidCodeBlock';
 import type { Ctx } from '@milkdown/ctx';
 
@@ -98,12 +100,23 @@ export const readonlyCodeBlockView = (
         return mermaid.wrap(original, ...args);
       }
       const block = original(...args);
+      const markPlainText = (language: unknown) => {
+        if (block.dom instanceof HTMLElement) {
+          block.dom.classList.toggle(
+            'huabu-plain-text-fence',
+            isPlainTextFence(language),
+          );
+        }
+      };
+      markPlainText(node.attrs.language);
       const update = block.update?.bind(block);
       if (!update || singleFile) return block;
       block.update = (next, ...decorations) => {
         if (String(next.attrs.language).toLowerCase() === 'mermaid')
           return false;
-        return update(next, ...decorations);
+        if (!update(next, ...decorations)) return false;
+        markPlainText(next.attrs.language);
+        return true;
       };
       return block;
     };
