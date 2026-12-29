@@ -446,7 +446,7 @@ export function PreviewTab({
                   )}
                 </span>
               )}
-              <span className="preview-tab-title flex min-w-0 flex-1 items-center">
+              <span className="preview-tab-title flex min-w-0 flex-1 items-center leading-5">
                 <span
                   data-testid="preview-tab-title"
                   className="max-w-full min-w-0 shrink-0 grow truncate"
