@@ -67,6 +67,16 @@ const server = vi.hoisted(() => ({
   noPicker: false,
 }));
 const mocks = vi.hoisted(() => ({
+  maintenance: vi.fn(async (action?: { action: string }) => ({
+    revision: 'current',
+    mode: action?.action === 'delete' ? 'delete' : 'archive',
+    directory: null,
+    enabled: false,
+    time: '03:00',
+    zone: 'UTC',
+    running: false,
+    last: null,
+  })),
   canvasId: 'open-space',
   toast: vi.fn((_message: string, _options?: unknown) => 'toast-id'),
   /** `savedBeforeLeaving`: everything the page owes the Server, saved. */
@@ -138,6 +148,7 @@ vi.mock('../../../api/workspace', () => {
     };
   };
   return {
+    conversationMaintenance: mocks.maintenance,
     listWorkspaces: vi.fn(async () => {
       if (server.failList) throw new Error('List unavailable');
       return describe();
@@ -766,6 +777,26 @@ describe('folder Workspaces', () => {
     server.named = false;
     server.workspaces = [structuredClone(HOME), structuredClone(WORK)];
     server.current = 'home';
+  });
+
+  it('requires explicit confirmation before enabling cleanup without an archive', async () => {
+    server.nativePicker = true;
+    await mount();
+    await open();
+    expect(buttonNamed('settings.history.run')?.disabled).toBe(true);
+    const remove = settings()?.querySelectorAll('input[type=radio]')[1];
+    await click(remove);
+    expect(dialog()?.textContent).toContain('settings.history.confirm');
+    await click(buttonNamed('actions.cancel'));
+    expect(buttonNamed('settings.history.run')?.disabled).toBe(true);
+    await click(remove);
+    await click(buttonNamed('settings.history.accept'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'delete',
+      confirmed: true,
+      revision: 'current',
+    });
+    expect(buttonNamed('settings.history.run')?.disabled).toBe(false);
   });
 
   it('shows the current folder and the ones used before', async () => {

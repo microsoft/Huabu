@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ConversationMaintenance } from './ConversationMaintenance';
 import { useAgentletFolderPicker } from '../../../hooks/useAgentletFolderPicker';
 import { getElectronBridge } from '../../../hooks/useElectron';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
@@ -140,6 +141,9 @@ function FolderWorkspaces({
   // not one this person can see.
   const [serverHost] = useState(remoteServerHost);
   const canPick = useAgentletFolderPicker() && serverHost === null;
+  const maintenance = useWorkspaceStore(
+    (s) => s.mode === 'free' && s.capabilities?.nativePicker,
+  );
   // A picker that turned out not to work here leaves typing as the way.
   const [pickerFailed, setPickerFailed] = useState(false);
   const disabled = syncing || switcher.busy;
@@ -215,6 +219,9 @@ function FolderWorkspaces({
         </SettingSection>
       )}
       {/* Without a current folder to change there is no row to hold Change. */}
+      {maintenance && path && serverHost === null && (
+        <ConversationMaintenance key={path} />
+      )}
       {(!canPick || pickerFailed || !label) && (
         <SubmitField
           title={t('workspace.openOther')}

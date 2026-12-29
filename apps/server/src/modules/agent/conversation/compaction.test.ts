@@ -1,14 +1,30 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { linkSync, unlinkSync } from 'node:fs';
+import {
+  linkSync,
+  unlinkSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { FileEventLogStore } from '@agenetes/agenetes';
+import fastify from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { historyActionSchema } from '@huabu/shared';
+
+import { authorizeArchive, archiveEvents } from './archive.js';
 import { compactConversations } from './compaction.js';
+import { startMaintenance } from './maintenance.js';
 import {
   leaveConversationWriters,
   withSoleWriter,
@@ -30,15 +46,21 @@ import * as recent from '../recent-conversation.js';
 import { acquireAgentTurn } from '../turn-lease.js';
 
 let mounted: MountedTestStorage;
+let temp: string;
 const canvasId = 'canvas-maintenance';
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   leaveConversationWriters();
   await withSpaceDirHandlesReleased(canvasId, () => undefined);
   await mounted.close();
+  vi.unstubAllEnvs();
+  rmSync(temp, { recursive: true, force: true });
 });
 
 async function setup() {
+  temp = mkdtempSync(join(tmpdir(), 'huabu-maintenance-'));
+  vi.stubEnv('HUABU_DATA_DIR', temp);
   mounted = await mountTestWorkspace(
     { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
     'huabu-compaction-',
@@ -48,6 +70,173 @@ async function setup() {
     .create({ canvasId, title: 'Maintenance' });
   return canvasAcpNamespace(canvasId);
 }
+
+it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
+  const ns = await setup();
+  const target = {
+    ...authorizeArchive(temp, mounted.workspacePath),
+    workspace: 'workspace',
+  };
+  const policy = { mode: 'archive', target } as const;
+  if (!ns.storage?.root) throw new Error('Expected Disk storage');
+  const source = safeJoin(ns.storage.root, 'chat_v2', 'idle.events.jsonl');
+  await events.appendTurnStart(ns, 'idle', null);
+  const original = readFileSync(source);
+  const copy = archiveEvents(
+    { ...target, canvasId },
+    source,
+    'idle',
+    1,
+    () => {},
+  );
+  linkSync(
+    copy.dest,
+    safeJoin(
+      temp,
+      'HuabuArchives',
+      'workspace',
+      canvasId,
+      'idle',
+      '.a14c725d-6148-47bc-8849-f1a7ea26c983.partial',
+    ),
+  );
+  expect(
+    await compactConversations(new AbortController().signal, policy),
+  ).toMatchObject({ completed: 1, bytes: original.length, failed: 0 });
+  expect(readFileSync(copy.dest)).toEqual(original);
+  expect(existsSync(source)).toBe(false);
+  expect((await events.appendTurnStart(ns, 'idle', null)).seq).toBe(2);
+  expect(
+    (await compactConversations(new AbortController().signal, policy))
+      .completed,
+  ).toBe(1);
+  expect(
+    readdirSync(safeJoin(temp, 'HuabuArchives', 'workspace', canvasId, 'idle')),
+  ).toHaveLength(2);
+});
+
+it('never falls back to deletion for a changed target or conflicting archive', async () => {
+  const ns = await setup();
+  expect(() =>
+    authorizeArchive(mounted.workspacePath, mounted.workspacePath),
+  ).toThrow();
+  const target = {
+    ...authorizeArchive(temp, mounted.workspacePath),
+    workspace: 'workspace',
+  };
+  await events.appendTurnStart(ns, 'idle', null);
+  if (!ns.storage?.root) throw new Error('Expected Disk storage');
+  const source = safeJoin(ns.storage.root, 'chat_v2', 'idle.events.jsonl');
+  const copy = archiveEvents(
+    { ...target, canvasId },
+    source,
+    'idle',
+    1,
+    () => {},
+  );
+  writeFileSync(copy.dest, 'conflict');
+  for (const directoryId of [target.directoryId, 'changed']) {
+    const result = await compactConversations(new AbortController().signal, {
+      mode: 'archive',
+      target: { ...target, directoryId },
+    });
+    expect(result).toMatchObject({ completed: 0, failed: 1, bytes: 0 });
+    expect(await events.readRecords(ns, 'idle')).toHaveLength(1);
+    expect(readFileSync(copy.dest, 'utf8')).toBe('conflict');
+  }
+});
+
+it('defaults off, requires consent, runs manually without a schedule and skips missed minutes', async () => {
+  const ns = await setup();
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(new Date(2026, 1, 1, 3, 5));
+  let app = fastify();
+  let maintenance = startMaintenance(app);
+  const pick = async () => ({ ok: true, path: temp }) as const;
+  await app.ready();
+  try {
+    const initial = await maintenance(pick);
+    expect(initial).toMatchObject({
+      enabled: false,
+      mode: 'archive',
+      directory: null,
+      last: null,
+    });
+    const revision = initial.revision;
+    expect(
+      historyActionSchema.safeParse({ action: 'delete', revision }).success,
+    ).toBe(false);
+    expect(
+      historyActionSchema.safeParse({ action: 'pick', revision, path: temp })
+        .success,
+    ).toBe(false);
+    await expect(
+      maintenance(pick, { action: 'run', revision }),
+    ).rejects.toThrow();
+    const selected = await maintenance(pick, { action: 'pick', revision });
+    await events.appendTurnStart(ns, 'manual', null);
+    const run = await maintenance(pick, {
+      action: 'run',
+      revision: selected.revision,
+    });
+    expect(run).toMatchObject({ enabled: false, running: true });
+    await expect(
+      maintenance(pick, { action: 'run', revision: selected.revision }),
+    ).rejects.toThrow();
+    await vi.waitFor(
+      async () => expect((await maintenance(pick)).last?.completed).toBe(1),
+      { timeout: 5000 },
+    );
+    const latest = await maintenance(pick);
+    const scheduled = await maintenance(pick, {
+      action: 'schedule',
+      revision: latest.revision,
+      enabled: true,
+      time: '03:00',
+    });
+    await events.appendTurnStart(ns, 'daily', null);
+    await app.close();
+    app = fastify();
+    maintenance = startMaintenance(app);
+    await app.ready();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(await maintenance(pick)).toMatchObject({
+      enabled: true,
+      running: false,
+      revision: scheduled.revision,
+    });
+    expect(await events.readRecords(ns, 'daily')).toHaveLength(1);
+    vi.setSystemTime(new Date(2026, 1, 2, 3, 0));
+    await vi.advanceTimersByTimeAsync(15000);
+    await vi.waitFor(
+      async () =>
+        expect((await maintenance(pick)).revision).not.toBe(scheduled.revision),
+      { timeout: 5000 },
+    );
+    await vi.waitFor(
+      async () => expect(await events.readRecords(ns, 'daily')).toHaveLength(0),
+      { timeout: 5000 },
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+it('defers a repair exceeding the foreground transaction budget', async () => {
+  const ns = await setup();
+  await events.appendTurnStart(ns, 'large', null);
+  await events.append(ns, 'large', {
+    type: 'text_delta',
+    data: { content: 'x'.repeat(256 * 1024) },
+  });
+  const result = await compactConversations(new AbortController().signal, {
+    mode: 'delete',
+    confirmed: true,
+  });
+  expect(result).toMatchObject({ skipped: 1, failed: 0, completed: 0 });
+  expect(await events.readRecords(ns, 'large')).toHaveLength(2);
+  expect(await turns.count(ns, 'large')).toBe(0);
+});
 
 it('repairs only idle Disk conversations and preserves subsequent sequence numbers', async () => {
   const ns = await setup();
@@ -60,7 +249,7 @@ it('repairs only idle Disk conversations and preserves subsequent sequence numbe
   const release = acquireAgentTurn('active', ns);
   if (!release) throw new Error('Expected free thread');
   try {
-    await compactConversations(signal);
+    await compactConversations(signal, { mode: 'delete', confirmed: true });
     expect(await events.readRecords(ns, 'active')).toHaveLength(1);
     expect(await events.readRecords(ns, 'queued')).toHaveLength(1);
     expect(await events.readRecords(ns, 'idle')).toHaveLength(0);
@@ -79,7 +268,10 @@ it('retains the source when the recent conversation cannot be repaired', async (
   const repair = vi
     .spyOn(recent, 'preserveRecentConversationBeforeHistoryDelete')
     .mockRejectedValueOnce(new Error('Index unavailable'));
-  await compactConversations(new AbortController().signal);
+  await compactConversations(new AbortController().signal, {
+    mode: 'delete',
+    confirmed: true,
+  });
   expect(repair).toHaveBeenCalledOnce();
   expect(await events.readRecords(ns, 'pending')).toHaveLength(1);
   expect(await turns.count(ns, 'pending')).toBe(0);
@@ -132,7 +324,10 @@ it('allows foreground work during a large scan and abandons a changed snapshot',
   const check = vi
     .spyOn(InboxStore.prototype, 'hasExecutionState')
     .mockResolvedValue(false);
-  const run = compactConversations(new AbortController().signal);
+  const run = compactConversations(new AbortController().signal, {
+    mode: 'delete',
+    confirmed: true,
+  });
   await vi.waitFor(() => expect(check).toHaveBeenCalled(), { interval: 5 });
   await delay(20);
   const other = await events.appendTurnStart(ns, 'foreground', null);

@@ -30,6 +30,7 @@ export const routes = {
   // ── Workspace ─────────────────────────────────────────────────────
   workspace: '/workspace',
   workspacePickFolder: '/workspace/pick-folder',
+  conversationMaintenance: '/workspace/conversation-maintenance',
   workspaceValidatePath: '/workspace/validate-path',
   workspaces: '/workspaces',
   workspaceById: (workspaceId: string) => `/workspaces/${enc(workspaceId)}`,

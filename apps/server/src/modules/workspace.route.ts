@@ -6,11 +6,17 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { validatePathSchema, workspacePathSchema } from '@huabu/shared';
+import {
+  historyActionSchema,
+  validatePathSchema,
+  workspacePathSchema,
+} from '@huabu/shared';
 
+import { startMaintenance } from './agent/conversation/maintenance.js';
 import { getRequestWorkspaceChooser } from './identity/request.js';
 import { resetPreprocessDispatcher } from './preprocessing/index.js';
 import { isOwnerRequest } from './security/owner.js';
+import { isLoopbackRequest } from './security/peer.js';
 import {
   canWriteWorkspace,
   isRestrictedRequest,
@@ -38,6 +44,7 @@ import {
 import type {
   ApiErrorBody,
   ApiResult,
+  HistorySettings,
   PickFolderResult,
   ValidatePathRequest,
   ValidatePathResponse,
@@ -69,7 +76,11 @@ async function runCommand(
         resolve(1);
       });
     });
-    return { started, output: code === 0 ? stdout.trim() || null : null };
+    // Remove the dialog's line ending, not whitespace belonging to the folder.
+    return {
+      started,
+      output: code === 0 ? stdout.replace(/\r?\n$/, '') || null : null,
+    };
   } catch {
     return { started: false, output: null };
   }
@@ -92,7 +103,10 @@ function canShowNativePicker(): boolean {
  * person dismissed it, or that no picker could be started on this machine
  * (a Linux desktop with neither `zenity` nor `kdialog`).
  */
-async function pickFolderNative(): Promise<PickFolderResult> {
+async function pickFolderNative(archive = false): Promise<PickFolderResult> {
+  const title = archive
+    ? 'Select Huabu conversation archive folder'
+    : 'Select Huabu Home folder';
   const answer = (run: { started: boolean; output: string | null }) =>
     run.output
       ? ({ ok: true, path: run.output } as const)
@@ -101,8 +115,7 @@ async function pickFolderNative(): Promise<PickFolderResult> {
           reason: run.started ? 'cancelled' : 'no-picker',
         } as const);
   if (process.platform === 'darwin') {
-    const script =
-      'POSIX path of (choose folder with prompt "Select Huabu Home folder")';
+    const script = `POSIX path of (choose folder with prompt "${title}")`;
     return answer(await runCommand('osascript', ['-e', script]));
   }
   if (process.platform === 'win32') {
@@ -120,7 +133,7 @@ async function pickFolderNative(): Promise<PickFolderResult> {
       '$owner.Show();',
       '$owner.Activate();',
       '$f = New-Object System.Windows.Forms.FolderBrowserDialog;',
-      '$f.Description = "Select Huabu Home folder";',
+      `$f.Description = "${title}";`,
       '$result = $f.ShowDialog($owner);',
       '$owner.Dispose();',
       'if ($result -eq "OK") { Write-Output $f.SelectedPath }',
@@ -133,7 +146,7 @@ async function pickFolderNative(): Promise<PickFolderResult> {
   const zenity = await runCommand('zenity', [
     '--file-selection',
     '--directory',
-    '--title=Select Huabu Home folder',
+    `--title=${title}`,
   ]);
   // Dismissing zenity is an answer; only a missing zenity falls through.
   if (zenity.started) return answer(zenity);
@@ -141,7 +154,7 @@ async function pickFolderNative(): Promise<PickFolderResult> {
     '--getexistingdirectory',
     process.env.HOME ?? tmpdir(),
     '--title',
-    'Select Huabu Home folder',
+    title,
   ]);
   return answer(kdialog);
 }
@@ -238,6 +251,36 @@ async function buildWorkspaceState(
 }
 
 const workspaceRoutes: FastifyPluginAsync = async (app) => {
+  const maintenance = startMaintenance(app);
+  app.route<{ Reply: ApiResult<HistorySettings> }>({
+    method: ['GET', 'POST'],
+    url: '/conversation-maintenance',
+    async handler(request, reply) {
+      if (
+        !isLoopbackRequest(request) ||
+        !isOwnerRequest(request) ||
+        isManagedMode() ||
+        isRestrictedRequest(request) ||
+        !canShowNativePicker()
+      )
+        return sendError(reply, 403, 'Local Workspace required');
+      const parsed =
+        request.method === 'POST'
+          ? historyActionSchema.safeParse(request.body)
+          : null;
+      if (parsed && !parsed.success)
+        return sendError(reply, 400, 'Invalid maintenance action');
+      try {
+        return await maintenance(() => pickFolderNative(true), parsed?.data);
+      } catch {
+        return sendError(
+          reply,
+          409,
+          'Conversation maintenance unavailable. Check the folder and refresh settings.',
+        );
+      }
+    },
+  });
   // These routes pick folders on the Server and move the process-active
   // Workspace, so in Bubble mode only an administrator reaches them; a person
   // switches their own Workspace through `/api/workspaces`.

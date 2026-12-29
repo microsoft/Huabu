@@ -22,20 +22,22 @@ import {
 import { InboxStore } from '../inbox-store.js';
 import { preserveRecentConversationBeforeHistoryDelete } from '../recent-conversation.js';
 import { isConversationBusy } from '../turn-lease.js';
-import { withSoleWriter, leaveConversationWriters } from './writer-guard.js';
+import { withSoleWriter } from './writer-guard.js';
 
-import type { Inspection } from './compaction.worker.js';
-import type { CompactionPlan } from '@agenetes/agenetes';
-import type { FastifyInstance } from 'fastify';
+import type { ArchiveTarget } from './archive.js';
+import type { Inspection, Inspected } from './compaction.worker.js';
+import type { HistoryResult } from '@huabu/shared';
 
 const log = getLogger('conversation-compaction');
-const lane = new WorkerLane<Inspection, CompactionPlan>(
+const lane = new WorkerLane<Inspection, Inspected | null>(
   'compaction.worker',
   new URL('./compaction.worker.ts', import.meta.url),
   1,
 );
 const inbox = new InboxStore();
-const day = 86_400_000;
+type Policy =
+  | { mode: 'delete'; confirmed: true }
+  | { mode: 'archive'; target: Omit<ArchiveTarget, 'canvasId'> };
 
 function directory(root: string) {
   const dir = safeJoin(root, 'chat_v2');
@@ -49,6 +51,8 @@ async function compactSpace(
   canvasId: string,
   workspace: string,
   signal: AbortSignal,
+  policy: Policy,
+  result: HistoryResult,
 ) {
   const namespace = canvasAcpNamespace(canvasId);
   const root = namespace.storage?.root;
@@ -57,13 +61,16 @@ async function compactSpace(
   if (!dir) return;
   const database = safeJoin(dir, 'turns.sqlite');
   const entries = await readdir(dir, { withFileTypes: true });
-  if (!entries.some((entry) => entry.name === 'turns.sqlite' && entry.isFile()))
-    return;
+  const hasDatabase = entries.some(
+    (entry) => entry.name === 'turns.sqlite' && entry.isFile(),
+  );
   for (const entry of entries) {
     if (signal.aborted || workspace !== getWorkspaceKey()) return;
     const match = /^([a-zA-Z0-9_-]+)\.events\.jsonl$/.exec(entry.name);
     if (!entry.isFile() || !match?.[1]) continue;
     const threadId = match[1];
+    result.skipped++;
+    if (!hasDatabase) continue;
     const idle = () =>
       !signal.aborted &&
       workspace === getWorkspaceKey() &&
@@ -74,7 +81,8 @@ async function compactSpace(
       if (
         !idle() ||
         (await inbox.hasExecutionState(canvasId, threadId)) ||
-        !idle()
+        !idle() ||
+        !withSoleWriter(canvasId, () => true)
       )
         continue;
       const file = resolveDirectChildPath(dir, entry.name);
@@ -86,12 +94,26 @@ async function compactSpace(
         Atomics.notify(cancelled, 0);
       };
       signal.addEventListener('abort', cancel, { once: true });
-      const plan = await lane
-        .run({ file, database, threadId, cancelled }, 60_000)
+      const inspected = await lane
+        .run(
+          {
+            file,
+            database,
+            threadId,
+            cancelled,
+            stamp: initialStamp,
+            archive:
+              policy.mode === 'archive'
+                ? { ...policy.target, canvasId }
+                : undefined,
+          },
+          300_000,
+        )
         .finally(() => signal.removeEventListener('abort', cancel));
       if (
         !idle() ||
-        initialStamp !== plan.fileStamp ||
+        !inspected ||
+        initialStamp !== inspected.plan.fileStamp ||
         performance.eventLoopUtilization(sample).utilization > 0.8
       )
         continue;
@@ -107,12 +129,26 @@ async function compactSpace(
           threadId,
           conversationEventLogStore,
         );
-        if (idle())
+        const copy = inspected.archive;
+        if (
+          policy.mode === 'archive' &&
+          (!copy || compactionFileStamp(copy.dest) !== copy.stamp)
+        )
+          throw new Error('Archive changed');
+        if (
+          idle() &&
           withSoleWriter(canvasId, () =>
-            compactIdleFile(namespace, threadId, plan),
-          );
+            compactIdleFile(namespace, threadId, inspected.plan),
+          )
+        ) {
+          result.completed++;
+          result.skipped--;
+          result.bytes += inspected.bytes;
+        }
       });
     } catch (error) {
+      result.skipped--;
+      result.failed++;
       // Worker failures may include private JSON fragments; only report the category.
       if (!signal.aborted)
         log.warn(
@@ -125,19 +161,34 @@ async function compactSpace(
   }
 }
 
-export async function compactConversations(signal: AbortSignal) {
+export async function compactConversations(
+  signal: AbortSignal,
+  policy: Policy,
+) {
+  const result: HistoryResult = {
+    at: Date.now(),
+    mode: policy.mode,
+    completed: 0,
+    skipped: 0,
+    failed: 0,
+    bytes: 0,
+  };
   if (
+    (policy.mode !== 'archive' &&
+      (policy.mode !== 'delete' || policy.confirmed !== true)) ||
     !getWorkspaceDirectory() ||
     getStructuredStore().kind !== 'disk' ||
     signal.aborted
   )
-    return;
+    throw new Error('Maintenance unavailable');
   const workspace = getWorkspaceKey();
   for (const canvasId of await getStructuredStore().spaces().listIds()) {
-    if (signal.aborted || workspace !== getWorkspaceKey()) return;
+    if (signal.aborted || workspace !== getWorkspaceKey())
+      throw new Error('Workspace changed');
     try {
-      await compactSpace(canvasId, workspace, signal);
+      await compactSpace(canvasId, workspace, signal, policy, result);
     } catch (error) {
+      result.failed++;
       if (!signal.aborted)
         log.warn(
           { err: error },
@@ -145,33 +196,5 @@ export async function compactConversations(signal: AbortSignal) {
         );
     }
   }
-}
-
-export function startConversationCompaction(app: FastifyInstance) {
-  const stop = new AbortController();
-  let running: Promise<void> | undefined;
-  let first: NodeJS.Timeout | undefined;
-  let daily: NodeJS.Timeout | undefined;
-  function run() {
-    if (running || stop.signal.aborted) return;
-    running = compactConversations(stop.signal)
-      .catch((error: unknown) => {
-        if (!stop.signal.aborted)
-          log.warn({ err: error }, 'Conversation compaction failed');
-      })
-      .finally(() => {
-        running = undefined;
-      });
-  }
-  app.addHook('onReady', async () => {
-    first = setTimeout(run, 120_000).unref();
-    daily = setInterval(run, day).unref();
-  });
-  app.addHook('preClose', async () => {
-    clearTimeout(first);
-    clearInterval(daily);
-    stop.abort();
-    await running;
-  });
-  app.addHook('onClose', async () => leaveConversationWriters());
+  return result;
 }
