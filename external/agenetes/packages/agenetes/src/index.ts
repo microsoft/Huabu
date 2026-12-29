@@ -58,6 +58,11 @@ export type {
 export { createTranscriptFolder } from './fold.js';
 export type { TranscriptFolder } from './fold.js';
 export { materializeHistory } from './materialize-history.js';
+export {
+  fileStamp as compactionFileStamp,
+  prepareCompaction,
+  type CompactionPlan,
+} from './compaction.js';
 
 export {
   DEFAULT_AUTO_RECOVER_POLICY,

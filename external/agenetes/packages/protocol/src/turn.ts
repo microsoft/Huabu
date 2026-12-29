@@ -137,13 +137,15 @@ export const agentTurnMetaSchema = z.object({
 export type AgentTurnMeta = z.infer<typeof agentTurnMetaSchema>;
 
 /**
- * One completed turn: the durable submission the caller supplied plus the
+ * One checkpointed turn: the durable submission the caller supplied plus the
  * folded `transcript` the agent produced in response and optional run-level
  * `meta`. `request` keeps its historical outer field name; new submissions
  * may additionally persist canonical `rendered` inputs for recovery and
  * fork. It is `null` for a resume turn that carried no new input.
  */
 export const agentTurnSchema = z.object({
+  /** A recovered prefix is durable, but its outcome remains uncertain. */
+  isIncomplete: z.literal(true).optional(),
   request: agentSubmissionSchema.nullable(),
   transcript: z.array(foldedMessageSchema),
   meta: agentTurnMetaSchema.optional(),
@@ -152,11 +154,5 @@ export const agentTurnSchema = z.object({
 /** The `AgentTurn` record type, derived from the schema. */
 export type AgentTurn = z.infer<typeof agentTurnSchema>;
 
-/**
- * Read-time view of a turn. Persisted Tier-2 turns are plain
- * {@link AgentTurn}s; a query that materializes the uncovered Tier-1 tail
- * appends one projected turn marked `isIncomplete`.
- */
-export type ObservedAgentTurn = AgentTurn & {
-  readonly isIncomplete?: true;
-};
+/** Read-time projections and recovered checkpoints carry the same marker. */
+export type ObservedAgentTurn = AgentTurn;
