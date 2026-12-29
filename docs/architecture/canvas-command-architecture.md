@@ -379,6 +379,8 @@ Agent: emits `SET_NODE_PARENT` directly.
 
 Web only: user clicks "Group" → `GROUP_SELECTION_INTO_FRAME` intent → resolver reads selection, computes bounds → emits `CREATE_NODES` + `SET_NODE_PARENT` + `SET_NODE_SELECTION` batch.
 
+The resolver passes both the parent and position computed by `frameNodes` to `CREATE_NODES`. When the selected roots share a direct parent, the new Frame is its child and its position is relative to that parent. Otherwise the Frame is created at the canvas root. Grouping preserves canvas positions in free layout, and moving an ancestor carries the nested group with it.
+
 No shared `GROUP_SELECTION_INTO_FRAME` command exists because selection lookup is web-only.
 
 ---
