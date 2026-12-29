@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { linkSync, unlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -100,6 +101,22 @@ it('leaves maintenance to a later pass while a second server holds the workspace
     peer.close();
   }
   expect(withSoleWriter(canvasId, () => true)).toBe(true);
+});
+
+it('refuses retirement if the registered lock gains another link', async () => {
+  await setup();
+  expect(withSoleWriter(canvasId, () => true)).toBe(true);
+  const lock = safeJoin(mounted.workspacePath, '.conversation-writers.sqlite');
+  const alias = safeJoin(mounted.workspacePath, 'lock-alias');
+  linkSync(lock, alias);
+  const commit = vi.fn(() => true);
+  try {
+    expect(withSoleWriter(canvasId, commit)).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+  } finally {
+    unlinkSync(alias);
+  }
+  expect(withSoleWriter(canvasId, commit)).toBe(true);
 });
 
 it('allows foreground work during a large scan and abandons a changed snapshot', async () => {

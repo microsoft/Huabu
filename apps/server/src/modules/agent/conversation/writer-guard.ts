@@ -4,7 +4,7 @@
 import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { safeJoin } from '../../../utils/fs.js';
+import { resolveDirectChildPath } from '../../../utils/fs.js';
 import { getWorkspaceDirectory } from '../../workspace.js';
 
 // A shared SQLite read lock registers a Disk server for its workspace lifetime.
@@ -44,7 +44,7 @@ export function leaveConversationWriters() {
 export function joinConversationWriters() {
   const root = getWorkspaceDirectory();
   if (!root || memberships.has(root)) return;
-  const file = safeJoin(root, LOCK);
+  const file = resolveDirectChildPath(root, LOCK);
   const existing = lstatSync(file, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1))
     throw new Error('Invalid conversation writer lock');
@@ -53,7 +53,14 @@ export function joinConversationWriters() {
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete')
       throw new Error('Conversation guard requires rollback locking');
     db.exec('BEGIN; SELECT * FROM sqlite_schema');
-    const { ino, dev } = lstatSync(file);
+    const stat = lstatSync(file);
+    const { ino, dev } = stat;
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      (existing && (existing.ino !== ino || existing.dev !== dev))
+    )
+      throw new Error('Conversation writer lock changed during registration');
     memberships.set(root, { db, ino, dev });
   } catch (error) {
     db.close();
@@ -73,8 +80,14 @@ export function withSoleWriter(
   const membership = memberships.get(root);
   if (!membership) return false;
   const { db, ino, dev } = membership;
-  const stat = lstatSync(safeJoin(root, LOCK));
-  if (stat.ino !== ino || stat.dev !== dev || !stat.isFile()) return false;
+  const stat = lstatSync(resolveDirectChildPath(root, LOCK));
+  if (
+    stat.ino !== ino ||
+    stat.dev !== dev ||
+    !stat.isFile() ||
+    stat.nlink !== 1
+  )
+    return false;
   db.exec('ROLLBACK');
   try {
     try {
