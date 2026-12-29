@@ -22,7 +22,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { historyActionSchema } from '@huabu/shared';
 
-import { authorizeArchive, archiveEvents } from './archive.js';
+import { authorizeArchive, archiveEvents, directoryId } from './archive.js';
 import { compactConversations } from './compaction.js';
 import { startMaintenance } from './maintenance.js';
 import {
@@ -117,6 +117,8 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
 
 it('never falls back to deletion for a changed target or conflicting archive', async () => {
   const ns = await setup();
+  expect(() => directoryId('relative')).toThrow();
+  expect(() => directoryId(`${temp}/../other`)).toThrow();
   expect(() =>
     authorizeArchive(mounted.workspacePath, mounted.workspacePath),
   ).toThrow();

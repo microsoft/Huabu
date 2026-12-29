@@ -29,8 +29,13 @@ export interface ArchiveTarget {
 }
 
 export function directoryId(directory: string) {
-  const stat = lstatSync(directory, { bigint: true });
-  if (!stat.isDirectory() || realpathSync(directory) !== directory)
+  if (!path.isAbsolute(directory) || path.normalize(directory) !== directory)
+    throw new Error('Expected a canonical directory');
+  const parent = realpathSync(path.dirname(directory));
+  const child = resolveDirectChildPath(parent, path.basename(directory));
+  if (child !== directory) throw new Error('Directory parent changed');
+  const stat = lstatSync(child, { bigint: true });
+  if (!stat.isDirectory() || realpathSync(child) !== directory)
     throw new Error('Invalid archive directory');
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
 }
