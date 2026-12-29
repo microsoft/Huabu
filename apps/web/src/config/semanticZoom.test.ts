@@ -18,7 +18,7 @@ describe('three-layer node presentation', () => {
   const belowEnter = enter - 0.0001;
   const belowExit = exit - 0.0001;
 
-  describe.each(['note', 'pdf', 'web', 'office'])('%s labels', (nodeType) => {
+  describe.each(['pdf', 'web', 'office'])('%s labels', (nodeType) => {
     it.each([
       [80, 80],
       [400, 80],
@@ -224,22 +224,13 @@ describe('far-label inner screen-space fit', () => {
     },
   );
 
-  it.each([undefined, false, true])(
-    'lets CSS retain any label with one line and one glyph of width regardless of history (%s)',
-    (previous) => {
-      expect(resolveFarLabelLayout(11.9, 100, previous).labelRetained).toBe(
-        false,
-      );
-      for (const width of [12, 20.9, 21, 30, 35, 35.9])
-        expect(resolveFarLabelLayout(width, 100, previous).labelRetained).toBe(
-          true,
-        );
-      expect(resolveFarLabelLayout(50, 41, previous).labelRetained).toBe(true);
-      expect(resolveFarLabelLayout(100, 15.9, previous).labelRetained).toBe(
-        false,
-      );
-    },
-  );
+  it('retains a label with one line and one glyph of width', () => {
+    expect(resolveFarLabelLayout(11.9, 100).labelRetained).toBe(false);
+    for (const width of [12, 20.9, 21, 30, 35, 35.9])
+      expect(resolveFarLabelLayout(width, 100).labelRetained).toBe(true);
+    expect(resolveFarLabelLayout(50, 41).labelRetained).toBe(true);
+    expect(resolveFarLabelLayout(100, 15.9).labelRetained).toBe(false);
+  });
   it.each([0.1, 0.095])(
     'shrinks padding to retain 12px labels at zoom %s',
     (zoom) => {

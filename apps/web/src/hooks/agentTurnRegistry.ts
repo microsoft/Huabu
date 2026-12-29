@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
+import { replacedRequest } from '@/store/chatRecords';
 import {
   selectThreadQueuedTurns,
   selectThreadTurnPhase,
@@ -25,6 +26,7 @@ export type AgentTurnAcceptance = AgentTurnAccepted | { requestId: string };
  * `turnKey`.
  */
 export interface TurnAcceptanceSink {
+  receive?: () => void;
   requestId: string;
   afterTurnStartSeq: number;
   accept: (accepted: AgentTurnAcceptance) => void;
@@ -85,29 +87,81 @@ export async function reconcileAgentTurnAfterReconnect(
   const key = turnKey(canvasId, threadId);
   const sink = turnAcceptanceSinks.get(key);
   if (!sink || activeTurnRequests.has(key)) return;
-  const response = await agentApi.stopThread(
+  const response = await agentApi.messageStatus(
     threadId,
     canvasId,
     sink.requestId,
   );
   if (turnAcceptanceSinks.get(key) !== sink) return;
-  if (response.request?.id !== sink.requestId) {
+  if (
+    response.requestId !== sink.requestId ||
+    response.messageId !== sink.requestId ||
+    response.threadId !== threadId
+  ) {
     throw new Error(
       'Agent request reconciliation returned no matching request',
     );
   }
-  // An accepted request is an ordinary turn: the queue follows it unless that
-  // turn's own failure paused it. One the server never received pauses the
-  // queue as it is rejected below.
-  if (response.request.accepted) {
+  if (response.received === true) {
     turnAcceptanceSinks.delete(key);
-    sink.accept({ requestId: sink.requestId });
-  } else {
-    rejectAgentTurnAcceptance(canvasId, threadId);
+    if (response.acceptance?.requestId === sink.requestId)
+      sink.accept(response.acceptance);
+    else if (response.turnAccepted) sink.accept({ requestId: sink.requestId });
+    else sink.receive?.();
   }
 }
 
 export type TurnSessionKey = Pick<ChatSession, 'threadId' | 'ownerCanvasId'>;
+
+/** Only the live, scoped sink can supply a missing legacy request identity. */
+export function applyTurnAcceptance(
+  { ownerCanvasId, threadId }: TurnSessionKey,
+  accepted: AgentTurnAcceptance,
+  liveRequestId?: string,
+): boolean {
+  if ('threadId' in accepted && accepted.threadId !== threadId) return false;
+  const requestId = accepted.requestId ?? liveRequestId;
+  if (liveRequestId && liveRequestId !== requestId) return false;
+  const chat = useChatStore.getState();
+  const thread = chat.threadsById[threadId];
+  if (
+    !thread ||
+    (requestId && replacedRequest(thread, requestId)) ||
+    ('turnStartSeq' in accepted &&
+      accepted.turnStartSeq <
+        latestAcceptanceSeq(turnKey(ownerCanvasId, threadId))) ||
+    (thread.serverInboxCanvasId && thread.serverInboxCanvasId !== ownerCanvasId)
+  )
+    return false;
+  if (requestId && thread.serverInboxCanvasId === ownerCanvasId) {
+    for (const record of thread.records.values()) {
+      if (record.requestId !== requestId || record.placement === 'transcript')
+        continue;
+      chat.addMessage(threadId, { ...record, delivery: undefined });
+      return true;
+    }
+  }
+  let waiting = false;
+  for (const message of thread.messages) {
+    if (message.role !== 'user' || message.delivery !== 'confirming') continue;
+    waiting = true;
+    if (!requestId || message.requestId !== requestId) continue;
+    const owner = message.receivedInboxCanvasId ?? thread.serverInboxCanvasId;
+    if (owner === undefined ? !liveRequestId : owner !== ownerCanvasId)
+      return false;
+    chat.updateMessage(threadId, message.id, (current) => ({
+      ...current,
+      delivery: undefined,
+      deliveryError: undefined,
+      receivedInboxCanvasId: undefined,
+      failedInboxCanvasId: undefined,
+      sendingSince: undefined,
+    }));
+    return true;
+  }
+  // A history-first reconnect can already have a canonical user row.
+  return !waiting;
+}
 
 /**
  * A turn is running or being sent for this thread: the store phase says so, or

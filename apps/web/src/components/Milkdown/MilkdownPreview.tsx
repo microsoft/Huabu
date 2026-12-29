@@ -48,6 +48,7 @@ import {
   type GetTouchDragPayload,
 } from './TouchBlockDragHandle';
 
+import type { MermaidPresentationMode } from './mermaidCodeBlock';
 import type { MilkdownBlockDragEvent, MilkdownLinkActivation } from './types';
 import type { NoteImageSizes } from '@huabu/shared';
 
@@ -68,6 +69,10 @@ export interface MilkdownPreviewProps {
   noteImageSizes?: NoteImageSizes | null;
   /** Disable resources and navigation outside this document. */
   singleFile?: boolean;
+  renderMermaid?: boolean;
+  mermaidMode?: MermaidPresentationMode;
+  /** Omit editing plugins on display-only surfaces such as canvas Notes. */
+  previewMode?: boolean;
   onLoadError?: (error: Error) => void;
   /**
    * Show Crepe's block drag handle and call `onBlockDragStart` when the
@@ -82,8 +87,11 @@ export interface MilkdownPreviewProps {
 }
 
 export interface MilkdownPreviewSelection extends MilkdownTextSelection {
+  /** Original full document behind this selection, before normalization. */
+  sourceMarkdown: string;
   position: { x: number; y: number };
   selectionRect?: DOMRect;
+  surface?: HTMLElement;
 }
 
 /**
@@ -135,6 +143,9 @@ export function MilkdownPreview(
     canvasId,
     noteImageSizes,
     singleFile = false,
+    renderMermaid = true,
+    mermaidMode = 'interactive',
+    previewMode = false,
     onLoadError,
     enableBlockDrag = false,
     onBlockDragStart,
@@ -157,8 +168,13 @@ export function MilkdownPreview(
 
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<MilkdownInstance | null>(null);
+  const renderMermaidRef = useRef(renderMermaid);
+  renderMermaidRef.current = renderMermaid;
+  useEffect(() => {
+    instanceRef.current?.setMermaidEnabled(renderMermaid);
+  }, [renderMermaid]);
   useSearchSource(containerRef, markdown, 'markdown', instanceRef);
-  const lastSyncedRef = useRef<string>(normalizeMarkdown(markdown));
+  const lastSyncedRef = useRef(markdown);
   const pendingMarkdownRef = useRef<string | null>(null);
   const selectingWithMouseRef = useRef(false);
   // Keep the latest drag callback in a ref so the mount effect stays
@@ -195,7 +211,7 @@ export function MilkdownPreview(
     pendingMarkdownRef.current = null;
     if (pending === lastSyncedRef.current) return;
     lastSyncedRef.current = pending;
-    instance.setMarkdown(pending);
+    instance.setMarkdown(normalizeMarkdown(pending));
   }, []);
 
   useEffect(() => {
@@ -218,18 +234,20 @@ export function MilkdownPreview(
     void (async () => {
       const instance = await createMilkdown({
         root: mountRoot,
-        initialMarkdown: lastSyncedRef.current,
+        initialMarkdown: normalizeMarkdown(lastSyncedRef.current),
         // When block drag is requested we need the editor in editable
         // mode so Crepe shows the block handle and lets the user
         // initiate a native drag. Input mutations are still blocked by
         // the wrapper's capture handlers below.
         editable: editableRef.current,
         singleFile,
+        renderMermaid: renderMermaidRef.current,
+        mermaidMode,
         ariaLabel: ariaLabelRef.current,
         // Disable Crepe's edit-time chrome (Toolbar / LinkTooltip /
         // Table reorder handles) when the surface is drag-only. See
         // `MilkdownFactoryOptions.previewMode`.
-        previewMode: enableBlockDrag || singleFile,
+        previewMode: enableBlockDrag || singleFile || previewMode,
         toolbarMode: 'none',
         linkActivation,
         onLinkClick: hasLinkCallback
@@ -260,17 +278,13 @@ export function MilkdownPreview(
           imageSizesRef.current ?? undefined,
         );
       instance.setReadonly(!editableRef.current);
+      instance.setMermaidEnabled(renderMermaidRef.current);
       instanceRef.current = instance;
       setTouchInstance(instance);
       mountRoot.setAttribute(MILKDOWN_READY_ATTRIBUTE, '');
       unregister = registerMilkdownInstance(mountRoot, instance);
 
-      const pending = pendingMarkdownRef.current;
-      pendingMarkdownRef.current = null;
-      if (pending !== null && pending !== lastSyncedRef.current) {
-        lastSyncedRef.current = pending;
-        instance.setMarkdown(pending);
-      }
+      syncPendingMarkdown();
     })().catch((error: unknown) => {
       if (cancelled) return;
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -292,7 +306,15 @@ export function MilkdownPreview(
       if (instance) void instance.destroy();
     };
     // Re-mount when drag mode toggles (rare, expected).
-  }, [enableBlockDrag, linkActivation, hasLinkCallback, singleFile]);
+  }, [
+    enableBlockDrag,
+    linkActivation,
+    hasLinkCallback,
+    singleFile,
+    mermaidMode,
+    previewMode,
+    syncPendingMarkdown,
+  ]);
 
   useEffect(() => {
     instanceRef.current?.setReadonly(!nativeDragEditable);
@@ -359,8 +381,10 @@ export function MilkdownPreview(
       }
       onTextSelectionRef.current?.({
         ...snapshot,
+        sourceMarkdown: lastSyncedRef.current,
         position,
         selectionRect: rect,
+        surface: mountRoot,
       });
     };
     const schedule = () => {
@@ -416,11 +440,11 @@ export function MilkdownPreview(
 
   useEffect(() => {
     if (markdownEquals(markdown, lastSyncedRef.current)) {
+      lastSyncedRef.current = markdown;
       pendingMarkdownRef.current = null;
       return;
     }
-    const next = normalizeMarkdown(markdown);
-    pendingMarkdownRef.current = next;
+    pendingMarkdownRef.current = markdown;
     if (reportsTextSelection) {
       const container = containerRef.current;
       const editor = container?.querySelector('.ProseMirror');
@@ -475,6 +499,14 @@ export function MilkdownPreview(
       // Focused anchors keep native keyboard activation; the shared click
       // handler still validates and routes the resulting detail=0 click.
       if (e.key === 'Enter' && e.target instanceof HTMLAnchorElement) {
+        e.stopPropagation();
+        return;
+      }
+      if (
+        (e.key === 'Enter' || e.key === ' ') &&
+        e.target instanceof HTMLButtonElement &&
+        e.target.closest('[data-mermaid-controls]')
+      ) {
         e.stopPropagation();
         return;
       }

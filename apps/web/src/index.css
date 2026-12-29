@@ -85,6 +85,7 @@
   --bg-sidebar: #fbfaf7;
   --bg-sidebar-selected: #eae7e0;
   --bg-note-surface: var(--bg-surface);
+  --bg-markdown-table-header: var(--bg-hover);
 
   --bg-hover: #f2f2f2;
   --bg-inverse: #1f1f1f;
@@ -224,6 +225,7 @@
     var(--fg-default)
   );
   --bg-hover: oklch(0.25 0 0);
+  --bg-markdown-table-header: var(--accent-white-highlight-bg);
   --bg-inverse: oklch(0.87 0 0);
   --edge-default: oklch(1 0 0 / 10%);
 
@@ -301,6 +303,15 @@
   );
   --sketch-selected-opacity: 0.7;
   --sketch-reference-opacity: 0.45;
+}
+
+@keyframes upload-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
 }
 
 /* Extending Tailwind theme with utility classes.*/
@@ -728,9 +739,7 @@ body,
   color: var(--color-fg-subtle);
 }
 
-/* Binary semantic visibility; hysteresis belongs to the presentation policy.
-  Keep text crisp throughout the handoff without changing node geometry.
-  Question's independent whole-card takeover animation remains below. */
+/* Interaction switches immediately. Only paint follows the zoom handoff. */
 .semantic-lod-placeholder,
 .semantic-lod-content {
   opacity: 1;
@@ -775,10 +784,30 @@ body,
   pointer-events: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .semantic-lod-placeholder,
-  .semantic-lod-content {
-    transition: none;
+[data-frame-region-owner][aria-hidden='true'] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node-note
+    .semantic-lod-placeholder[data-lod='minimal']
+    [data-study-label] {
+    transition: opacity var(--zoom-fade) ease;
+  }
+
+  [data-frame-region-owner],
+  [data-frame-header],
+  .react-flow__node-note .semantic-lod-node > .semantic-lod-placeholder,
+  .react-flow__node-note .semantic-lod-node > .semantic-lod-content {
+    transition:
+      opacity var(--zoom-fade) ease,
+      visibility var(--zoom-fade);
+  }
+
+  @starting-style {
+    [data-frame-region-owner] {
+      opacity: 0;
+    }
   }
 }
 

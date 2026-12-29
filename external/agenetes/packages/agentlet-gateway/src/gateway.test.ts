@@ -565,7 +565,7 @@ describe('AgentletGateway', () => {
     );
   });
 
-  it('flushes disconnected outbound messages through server/replay', async () => {
+  it('rejects disconnected session sends without replaying them after recovery', async () => {
     const { gateway, url } = await startHarness();
     const first = await connect(url, {
       role: 'session',
@@ -579,35 +579,137 @@ describe('AgentletGateway', () => {
         gateway.getSession('machine-a', 'native-a')?.status === 'disconnected',
     );
 
-    gateway.getSession('machine-a', 'native-a')?.send({
-      jsonrpc: '2.0',
-      method: 'session/prompt',
-      id: 42,
-      params: {},
-    });
+    expect(() =>
+      gateway.getSession('machine-a', 'native-a')?.send({
+        jsonrpc: '2.0',
+        method: 'session/prompt',
+        id: 42,
+        params: {},
+      }),
+    ).toThrow('disconnected');
     const second = await connect(url, {
       role: 'session',
       queryId: 'native-a',
       token: 'token-a',
       hello: sessionHello('machine-a', 'native-a'),
     });
-    await waitUntil(() =>
+    expect(
       second.messages.some(
         (message) =>
           'method' in message && message.method === ServerMethods.REPLAY,
       ),
-    );
-
-    expect(
-      second.messages.find(
-        (message) =>
-          'method' in message && message.method === ServerMethods.REPLAY,
-      ),
-    ).toMatchObject({
-      params: {
-        messages: [{ id: 42, method: 'session/prompt' }],
-      },
+    ).toBe(false);
+    gateway.getSession('machine-a', 'native-a')?.send({
+      jsonrpc: '2.0',
+      method: 'session/prompt',
+      id: 43,
+      params: {},
     });
+    await waitUntil(() =>
+      second.messages.some((m) => 'id' in m && m.id === 43),
+    );
+  });
+
+  it.each([AgentMethods.EXITED, AgentMethods.SUSPENDED, AgentMethods.GOODBYE])(
+    'invalidates a session immediately on %s, including before client attachment',
+    async (method) => {
+      const { gateway, url } = await startHarness();
+      const client = await connect(url, {
+        role: 'session',
+        queryId: 'native-terminal',
+        token: 'token-a',
+        hello: sessionHello('machine-a', 'native-terminal'),
+      });
+      const connection = gateway.getSession('machine-a', 'native-terminal');
+      if (!connection) throw new Error('Missing test session');
+      client.socket.send(
+        JSON.stringify({ jsonrpc: '2.0', method, params: {} }),
+      );
+      await waitUntil(() => connection.status === 'disconnected');
+      expect(connection.sessionProfile).toBeUndefined();
+      expect(() =>
+        connection.send({ jsonrpc: '2.0', method: 'session/prompt', id: 2 }),
+      ).toThrow('disconnected');
+      const lateListener = vi.fn();
+      connection.onLifecycle(lateListener);
+      expect(lateListener).toHaveBeenCalledWith({
+        type: 'agent/disconnected',
+        reason: 'connection_closed',
+      });
+    },
+  );
+
+  it('preserves control-channel buffering across machine reconnection', async () => {
+    const { gateway, url } = await startHarness();
+    const first = await connect(url, {
+      role: 'agentlet',
+      queryId: 'machine-a',
+      token: 'token-a',
+      hello: agentletHello('machine-a'),
+    });
+    first.socket.close();
+    await waitUntil(
+      () => gateway.getAgentlet('machine-a')?.status === 'disconnected',
+    );
+    gateway.getAgentlet('machine-a')?.send({
+      jsonrpc: '2.0',
+      method: ServerMethods.LIST,
+      id: 42,
+    });
+    const second = await connect(url, {
+      role: 'agentlet',
+      queryId: 'machine-a',
+      token: 'token-a',
+      hello: agentletHello('machine-a'),
+    });
+    await waitUntil(() =>
+      second.messages.some(
+        (m) => 'method' in m && m.method === ServerMethods.REPLAY,
+      ),
+    );
+  });
+
+  it('buffers replacement-session updates for the new client, not the closed client', async () => {
+    const logger: AgentletGatewayLogger = { info: vi.fn(), warn: vi.fn() };
+    const { gateway, url } = await startHarness({
+      inboundPreAttachBufferLimit: 1,
+      logger,
+    });
+    const first = await connect(url, {
+      role: 'session',
+      queryId: 'native-replaced',
+      token: 'token-a',
+      hello: sessionHello('machine-a', 'native-replaced'),
+    });
+    const oldHandler = vi.fn();
+    gateway.getSession('machine-a', 'native-replaced')?.onMessage(oldHandler);
+    first.socket.close();
+    await waitUntil(
+      () =>
+        gateway.getSession('machine-a', 'native-replaced')?.status ===
+        'disconnected',
+    );
+    const second = await connect(url, {
+      role: 'session',
+      queryId: 'native-replaced',
+      token: 'token-a',
+      hello: sessionHello('machine-a', 'native-replaced'),
+    });
+    for (const sequence of [1, 2])
+      second.socket.send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sequence },
+        }),
+      );
+    await waitUntil(() => vi.mocked(logger.warn).mock.calls.length === 1);
+    const newHandler = vi.fn();
+    gateway.getSession('machine-a', 'native-replaced')?.onMessage(newHandler);
+    expect(newHandler).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { sequence: 2 } }),
+    );
+    expect(oldHandler).not.toHaveBeenCalled();
   });
 
   it('drains the bounded pre-attach buffer once in arrival order', async () => {

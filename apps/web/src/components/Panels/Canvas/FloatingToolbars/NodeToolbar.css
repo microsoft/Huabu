@@ -130,6 +130,22 @@
   min-height: var(--context-toolbar-height);
   flex-wrap: wrap;
 }
+[data-popover-dock] > .selection-context-toolbar,
+.selection-context-toolbar[data-popover-dock] {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+[data-popover-dock] .selection-formatting-toolbar {
+  flex-shrink: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+[data-popover-dock] .selection-formatting-toolbar::-webkit-scrollbar {
+  display: none;
+}
 @media (pointer: coarse) {
   .selection-context-toolbar {
     --context-control-width: 44px;

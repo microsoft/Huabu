@@ -89,7 +89,7 @@ export function requestNodeHydration(grant: Grant): () => void {
 /**
  * React hook wrapper around {@link requestNodeHydration}. Returns
  * `false` until this node receives a grant, then flips to `true` and
- * stays there for the lifetime of the component.
+ * stays there unless `releaseOnSkip` requests a fresh grant on re-entry.
  *
  * Pass `skip = true` to bypass the queue entirely — useful when the
  * node is e.g. a semantic-zoom placeholder (no heavy bit to mount
@@ -100,9 +100,13 @@ export function requestNodeHydration(grant: Grant): () => void {
  * const hydrated = useDeferredHydration(isMinimalLOD);
  * return hydrated ? <HeavyThing /> : <Placeholder />;
  */
-export function useDeferredHydration(skip = false): boolean {
+export function useDeferredHydration(
+  skip = false,
+  releaseOnSkip = false,
+): boolean {
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
+    if (skip && releaseOnSkip && hydrated) setHydrated(false);
     if (hydrated || skip) return;
     // `requestNodeHydration` runs `grant` on a future animation frame.
     // Without this guard, a frame fired between scheduling and effect
@@ -118,6 +122,6 @@ export function useDeferredHydration(skip = false): boolean {
       alive = false;
       cancel();
     };
-  }, [hydrated, skip]);
+  }, [hydrated, skip, releaseOnSkip]);
   return hydrated;
 }

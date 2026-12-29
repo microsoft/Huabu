@@ -148,8 +148,8 @@ export const NodeTakeoverLayer = memo(function NodeTakeoverLayer({
   return createPortal(
     <div
       data-takeover-node={nodeId}
-      aria-hidden={glideProgress === 0 || undefined}
-      inert={glideProgress === 0}
+      aria-hidden={glideProgress === 0 || forceCollapsed || undefined}
+      inert={glideProgress === 0 || forceCollapsed}
       style={{
         position: 'absolute',
         left: point.x,
@@ -177,7 +177,7 @@ export const NodeTakeoverLayer = memo(function NodeTakeoverLayer({
         onClickCapture={markDrag.onClickCapture}
         style={{
           transform: 'translate(-50%, -50%)',
-          pointerEvents: glideProgress > 0 ? 'auto' : 'none',
+          pointerEvents: glideProgress > 0 && !forceCollapsed ? 'auto' : 'none',
           display: 'flex',
           transformOrigin: 'center',
         }}

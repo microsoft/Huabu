@@ -44,6 +44,8 @@ vi.mock('./agent-thread.service.js', () => {
       resolveBinding: mocks.resolveBinding,
       beginPreparation: mocks.beginPreparation,
       invoke: mocks.invoke,
+      submit: (options: unknown) => mocks.invoke(options),
+      stopConversation: mocks.stopAndWait,
       stopAndWait: mocks.stopAndWait,
       resolveExternalTarget: mocks.resolveExternalTarget,
     },

@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { NODE_TYPOGRAPHY } from './nodeTypography';
+import { canvasReadability } from '../../../config/canvasReadability';
 
 export interface FarZoomDesign {
   labelFont: number;
@@ -32,6 +33,62 @@ export const FAR_ZOOM_DESIGN = {
   descriptionGap: 2,
   descriptionMinLines: 2,
 } as const satisfies FarZoomDesign;
+
+export const MIN_TITLE_FONT = canvasReadability.title;
+export const MIN_BODY_FONT = canvasReadability.body;
+export const MIN_META_FONT = canvasReadability.metadata;
+
+export const FAR_CARD_DESIGN = {
+  ...FAR_ZOOM_DESIGN,
+  labelFont: MIN_TITLE_FONT,
+  labelLine: MIN_TITLE_FONT + 4,
+  descriptionFont: MIN_BODY_FONT,
+  descriptionLine: MIN_BODY_FONT + 4,
+} as const;
+
+/** Keep ordinary cards in canvas units so cover and text measurements agree. */
+export function cardFonts(
+  zoom: number,
+  title: number,
+  body: number,
+  meta: number,
+) {
+  return {
+    title: Math.max(title, MIN_TITLE_FONT / zoom),
+    description: Math.max(body, MIN_BODY_FONT / zoom),
+    meta: Math.max(meta, MIN_META_FONT / zoom),
+  };
+}
+
+export function screenTitleFont(zoom: number) {
+  return Math.max(
+    canvasReadability.frameTitle,
+    NODE_TYPOGRAPHY.title.size * zoom,
+  );
+}
+
+export function previewDesign(
+  width: number,
+  height: number,
+  labelFont: number,
+) {
+  const line = labelFont + 4;
+  return {
+    ...FAR_ZOOM_DESIGN,
+    labelInset: Math.min(12, height * 0.12, Math.max(0, (height - line) / 2)),
+    labelInsetInline: Math.min(
+      16,
+      width * 0.12,
+      Math.max(0, (width - labelFont) / 2),
+    ),
+    labelFont,
+    labelLine: line,
+    labelWeight: NODE_TYPOGRAPHY.cardTitle.weight,
+    descriptionFont: MIN_BODY_FONT,
+    descriptionLine: line,
+    descriptionMinLines: 1,
+  };
+}
 
 export function farLabelContentBox(
   width: number,

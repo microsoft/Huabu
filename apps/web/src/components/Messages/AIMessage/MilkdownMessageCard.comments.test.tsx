@@ -46,6 +46,7 @@ vi.mock('@/hooks/useAcpProfiles', () => ({
 }));
 
 const selection: MilkdownPreviewSelection = {
+  sourceMarkdown: 'Before **selected** passage after',
   range: { from: 1, to: 8 },
   text: 'selected passage',
   markdown: '**selected** passage',

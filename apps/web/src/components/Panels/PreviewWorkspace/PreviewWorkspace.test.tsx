@@ -744,7 +744,8 @@ describe('tab strip', () => {
       const title = tab.querySelector('[data-testid="preview-tab-title"]');
       expect(title?.classList.contains('truncate')).toBe(true);
       expect(title?.classList.contains('min-w-0')).toBe(true);
-      expect(title?.classList.contains('flex-1')).toBe(true);
+      expect(title?.classList.contains('shrink-0')).toBe(true);
+      expect(title?.classList.contains('max-w-full')).toBe(true);
       const actionRail = tab.querySelector<HTMLElement>(
         '[data-testid="preview-tab-actions"]',
       );

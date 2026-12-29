@@ -187,6 +187,12 @@ Two things a page used to ask for are gone or moved. A returning Agent Node's co
 
 No route: nothing outside the server asks for preprocessing. `node-jobs.ts` calls the dispatcher for the nodes a committed write selected (§4). A job does not run for a node whose record is missing, so preprocessing never recreates a deleted node's record; and it runs as the caller whose write started it, so a cited artifact in a Space that caller may not read is not read (`assertArtifactSourceReadable`).
 
+### Reading a Web node's content
+
+`GET /api/web/reader` turns a Web node's stored Markdown into sanitized HTML through `modules/web/web-render.ts`; `GET /api/web/preview` only reads the node's metadata and renders nothing. The `marked` parser backtracks cubically on some inputs (4 KB of repeated `[a](` takes about a second, 12 KB about 30 s, and some nested lists exhaust the heap), so it never runs on the Server's event loop: a worker thread (`web-render.worker.ts`, a tsup entry beside `server.js` and an `extraResources` entry of the desktop build) renders one job at a time. A job over 5 s terminates the worker, which is replaced on the next job; a worker out of memory (256 MB heap limit) ends alone. Content over 1,000,000 characters is refused without parsing. The failure is remembered for five minutes per node and content hash (up to 500 entries), so repeated requests are answered at once and edited content is tried again; the reader answers 422 `Content could not be rendered`, or 503 when the worker's queue (32) is full, which is not remembered as a failure.
+
+Extraction of a page's HTML (linkedom, Readability and turndown in `loaders/web-html.ts`) runs the same way in `web-html.worker.ts`, with its own worker and a 30 s limit, because parsing a large or deeply nested page takes seconds. Page extraction admits at most eight pages at a time before a page is fetched or read (`modules/web/admission.ts`), so waiting nodes hold no HTML and a busy worker never fails an extraction. Both workers are `WorkerLane`s (`modules/web/worker-lane.ts`). When Readability finds no article, the fallback text is the body's visible text: `script`, `style`, `noscript` and `template` content is removed first, because a page that keeps its data in an inline script (the production page held a 1 MB JSON tree) would otherwise store that script as its body, and every reader request would then parse it.
+
 ---
 
 ## 6. Not yet done

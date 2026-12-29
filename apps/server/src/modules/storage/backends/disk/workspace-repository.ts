@@ -410,14 +410,23 @@ export class DiskWorkspaceRepository implements WorkspaceRepository {
 
   async list(
     workspaceIds?: readonly string[],
+    options?: Parameters<WorkspaceRepository['list']>[1],
   ): Promise<readonly WorkspaceHandle[]> {
     const allowed = workspaceIds && new Set(workspaceIds);
     if (allowed?.size === 0) return [];
     const handles: WorkspaceHandle[] = [];
     for (const entry of this.#read().sort(compareMostRecentlyOpened)) {
       if (allowed && !allowed.has(entry.workspaceId)) continue;
-      const handle = this.#hydrate(entry);
-      if (handle) handles.push(handle);
+      try {
+        const handle = this.#hydrate(entry);
+        if (handle) handles.push(handle);
+      } catch (error) {
+        if (!options) throw error;
+        options.onUnavailable(
+          error instanceof Error ? error : new Error(String(error)),
+          entry.workspaceId,
+        );
+      }
     }
     return handles;
   }

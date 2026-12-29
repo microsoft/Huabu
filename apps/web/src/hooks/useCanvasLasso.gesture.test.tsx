@@ -412,6 +412,18 @@ describe('lasso shared selection lifecycle', () => {
     ]);
   });
 
+  it('excludes covered children from both live and committed area selection', () => {
+    const session = createAreaSelectionSession(false, (id) => id === 'note');
+    const area = {
+      kind: 'rectangle' as const,
+      rect: { x: 0, y: 0, width: 80, height: 80 },
+    };
+    session.preview(area);
+    expect(selected()).toEqual(['ink']);
+    session.commit(area);
+    expect(mocks.select).toHaveBeenCalledExactlyOnceWith(['ink']);
+  });
+
   it('keeps rectangle Sketch selection at whole-node granularity through the same session', () => {
     useGesturePreviewStore.getState().clearSketchStrokeSelection();
     const session = createAreaSelectionSession();

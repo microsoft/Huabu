@@ -539,16 +539,13 @@ export interface AutoHeightHint {
   provisional?: boolean;
 }
 
-/** Note node: rich Markdown content authored on the canvas */
-export interface NoteNodeData extends BaseNodeData {
-  type: 'note';
+interface MarkdownContent {
   /**
    * Canonical Markdown string — the primary, human/AI-readable representation.
    * This is what gets stored in Obsidian vaults and other Markdown-based backends.
    * May be empty for brand-new nodes that have not been saved yet.
    */
   content: string;
-  style?: NodeStyle;
   /**
    * Block-level provenance for AI edits.
    * See `apps/web/src/utils/blockProvenance.ts`.
@@ -557,6 +554,11 @@ export interface NoteNodeData extends BaseNodeData {
    * ignores any value that does not parse as `MarkdownProvenance`.
    */
   provenance?: MarkdownProvenance;
+}
+
+/** Note node: rich Markdown content authored on the canvas */
+export interface NoteNodeData extends BaseNodeData, MarkdownContent {
+  type: 'note';
 }
 
 /** Text node: simple styled text (not ingested) */
@@ -706,7 +708,7 @@ export const FRAME_GRID_MAX_COUNT = 12;
 export const FRAME_GRID_DEFAULT_COUNT = 1;
 
 /** Frame node: container for grouping other nodes */
-export interface FrameNodeData extends BaseNodeData {
+export interface FrameNodeData extends BaseNodeData, Partial<MarkdownContent> {
   type: 'frame';
   /** Layout mode applied to direct children. Defaults to `'free'`. */
   layoutMode?: FrameLayoutMode;

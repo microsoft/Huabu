@@ -33,7 +33,6 @@ export interface WebPreviewResponse {
   url: string;
   /** Display label for the node (mirrors `NodeContent.label` on the server). */
   label?: string;
-  contentHtml?: string;
   summary?: string;
   image?: string;
   favicon?: string;

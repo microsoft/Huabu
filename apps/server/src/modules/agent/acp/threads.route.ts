@@ -2,10 +2,7 @@
 // Licensed under the MIT license.
 
 import { acpSessionRegistry } from '@agenetes/acp-driver';
-import {
-  getAgentProfileRegistry,
-  resolveConnectedAgentletId,
-} from '@agenetes/agentlet-host';
+import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
 
 import {
   acpPermissionDecisionQuerySchema,
@@ -29,6 +26,7 @@ import {
   rememberProfileConfigPreference,
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
+import { resolveThreadAgentletId } from './thread-agentlet.js';
 import { beginTurnSteer } from './turn-host-events.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
@@ -122,21 +120,6 @@ async function dispatchSessionControl(
   } finally {
     release?.();
   }
-}
-
-function resolveThreadAgentletId(
-  record: Awaited<ReturnType<typeof agenetes.record>> | undefined,
-): string | undefined {
-  const driverSpec = record?.spec.spec;
-  if (
-    driverSpec &&
-    typeof driverSpec === 'object' &&
-    typeof (driverSpec as { agentletId?: unknown }).agentletId === 'string'
-  ) {
-    const agentletId = (driverSpec as { agentletId: string }).agentletId;
-    return resolveConnectedAgentletId(agentletId) ?? agentletId;
-  }
-  return undefined;
 }
 
 /**

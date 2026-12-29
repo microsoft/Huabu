@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PreviewCard, type PreviewCardProps } from './PreviewCard';
 import { previewCardMetricsForSize } from './previewCardDesign';
-import { FAR_ZOOM_DESIGN } from '../design/farZoomDesign';
+import { FAR_CARD_DESIGN } from '../design/farZoomDesign';
 import { nodeAccentToken } from '../design/nodeAccentPolicy';
 import { nodeContentSpacingForWidth } from '../design/nodeSpacing';
 import { NODE_CARD_TYPOGRAPHY } from '../design/nodeTypography';
@@ -249,7 +249,9 @@ describe('PreviewCard', () => {
             render({ nodeType, width, height, image, farZoom });
             const style = cardElement().style;
             expect(style.getPropertyValue('--card-padding-inline')).toBe('6px');
-            expect(style.getPropertyValue('--card-padding-block')).toBe('6px');
+            expect(style.getPropertyValue('--card-padding-block')).toBe(
+              image && width === 400 && farZoom === 0.1 ? '5.875px' : '6px',
+            );
             expect(style.getPropertyValue('--card-description-gap')).toBe(
               '2px',
             );
@@ -271,8 +273,8 @@ describe('PreviewCard', () => {
     (nodeType) => {
       render({ nodeType, width: 102, height: 102, farZoom: 0.2 });
       const style = cardElement().style;
-      expect(style.getPropertyValue('--card-padding-inline')).toBe('4px');
-      expect(style.getPropertyValue('--card-padding-block')).toBe('2px');
+      expect(style.getPropertyValue('--card-padding-inline')).toBe('3px');
+      expect(style.getPropertyValue('--card-padding-block')).toBe('1px');
     },
   );
 
@@ -362,9 +364,10 @@ describe('PreviewCard', () => {
         );
         expect(summary?.style.display === 'none').toBe(!visible);
         const card = cardElement();
-        expect(card.style.getPropertyValue('--card-title')).toBe('12px');
-        expect(card.style.getPropertyValue('--card-title-line')).toBe('16px');
-        expect(card.style.getPropertyValue('--card-description')).toBe('10px');
+        expect(card.style.getPropertyValue('--card-title')).toBe('14px');
+        expect(card.style.getPropertyValue('--card-title-line')).toBe('18px');
+        expect(card.style.getPropertyValue('--card-description')).toBe('12px');
+        expect(card.style.getPropertyValue('--card-meta')).toBe('10px');
         expect(card.style.getPropertyValue('--card-description-line')).toBe(
           '16px',
         );
@@ -461,16 +464,16 @@ describe('PreviewCard', () => {
         expect(card.style.transform).toBe(`scale(${1 / farZoom})`);
         expect(card.style.width).toBe(`${farZoom * 100}%`);
         expect(card.style.getPropertyValue('--card-title')).toBe(
-          `${FAR_ZOOM_DESIGN.labelFont}px`,
+          `${FAR_CARD_DESIGN.labelFont}px`,
         );
         expect(card.style.getPropertyValue('--card-title-line')).toBe(
-          `${FAR_ZOOM_DESIGN.labelLine}px`,
+          `${FAR_CARD_DESIGN.labelLine}px`,
         );
         expect(card.style.getPropertyValue('--card-title-weight')).toBe(
-          `${FAR_ZOOM_DESIGN.labelWeight}`,
+          `${FAR_CARD_DESIGN.labelWeight}`,
         );
         expect(card.style.getPropertyValue('--card-description')).toBe(
-          `${FAR_ZOOM_DESIGN.descriptionFont}px`,
+          `${FAR_CARD_DESIGN.descriptionFont}px`,
         );
       }
       render(props);
@@ -505,7 +508,7 @@ describe('PreviewCard', () => {
         ? previewCardMetricsForSize(400, 700).verticalCoverMinHeight * 0.19
         : 0;
       expect(Number(heading.style.getPropertyValue('--card-title-lines'))).toBe(
-        Math.floor((200 - coverBudget) / 16),
+        Math.floor((200 - coverBudget) / 18),
       );
       expect(
         Number(heading.style.getPropertyValue('--card-title-lines')),

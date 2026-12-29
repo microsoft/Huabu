@@ -50,6 +50,7 @@ Connected-device browsing and the bundled ACP proxy are documented in [device-fi
 | Doc                                                                             | What it covers                                                                                           |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [agent-architecture.md](./architecture/agent-architecture.md)                   | Server-side agent runtime, tools, skills, SSE protocol.                                                  |
+| [agent-inbox.md](./architecture/agent-inbox.md)                                 | Persistent server Inbox, Stop/Steer, and Scheduled Message Automation.                                   |
 | [agent-context.md](./architecture/agent-context.md)                             | How canvas state gets shaped into `AgentChatContext` and reaches the model.                              |
 | [agent-reachback.md](./architecture/agent-reachback.md)                         | Huabu Reachback Tool (HRT) — how external agents read/write the Space out-of-band.                       |
 | [agent-profiles.md](./architecture/agent-profiles.md)                           | Generic persisted Profiles, agentlet-local harness discovery, Settings and retired Team data.            |
@@ -76,6 +77,7 @@ Connected-device browsing and the bundled ACP proxy are documented in [device-fi
 | [preview-workspace.md](./architecture/preview-workspace.md)                     | Right-side node and Chat tabs, groups, session isolation, focus requests, persistence, and validation.   |
 | [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, Space ownership hierarchy, shared metadata summaries, and retained scene projection.    |
 | [web-architecture.md](./architecture/web-architecture.md)                       | Frontend (`apps/web/src/`) layout, dependency rules, and conventions.                                    |
+| [chatview-beta.md](./architecture/chatview-beta.md)                             | Synthetic ChatView Beta panel build, host replay, reference and reading labs.                            |
 
 ---
 

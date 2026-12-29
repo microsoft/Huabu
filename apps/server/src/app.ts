@@ -34,6 +34,7 @@ import { agentProfileRecordStore } from './modules/agent/acp/profile-registry-st
 import { isCurrentReachback } from './modules/agent/acp/reachback-conversation.js';
 import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
+import { agentThreadService } from './modules/agent/agent-thread.service.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
 import {
@@ -44,6 +45,9 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from './modules/agent/conversation/stale-conversations.js';
+import inboxRoutes, {
+  inboxRoutes as createInboxRoutes,
+} from './modules/agent/inbox.route.js';
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
@@ -193,6 +197,7 @@ registerWorkspaceRequiredGuard(app);
 registerSpaceAccess(app);
 
 app.register(agentRoutes, { prefix: '/api/agent' });
+app.register(inboxRoutes, { prefix: '/api/agent' });
 app.register(agentChangeReviewConfigRoutes, {
   prefix: '/api/agent-change-review',
 });
@@ -222,6 +227,13 @@ app.register(skillsRoutes, { prefix: '/api/skills' });
 app.register(workspaceRoutes, { prefix: '/api/workspace' });
 app.register(workspacesRoutes, { prefix: '/api/workspaces' });
 app.register(rfsRoutes, { prefix: '/api/rfs' });
+app.register(createInboxRoutes('/:canvasId/agent/:threadId/inbox'), {
+  prefix: '/api/rfs',
+});
+app.register(
+  workspaceScopedRoutes(createInboxRoutes('/:canvasId/agent/:threadId/inbox')),
+  { prefix: '/api/rfs/w/:workspaceId' },
+);
 // An agent's reachback names the Workspace its run started in.
 app.register(workspaceScopedRoutes(rfsRoutes), {
   prefix: '/api/rfs/w/:workspaceId',
@@ -314,6 +326,8 @@ const agentletGateway = mountAgenetes(app, {
 });
 let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
+  agentThreadService.inbox.configure(identity.service, app.log);
+  await agentThreadService.inbox.start();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
@@ -324,6 +338,7 @@ app.addHook('onReady', async () => {
   });
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
+app.addHook('preClose', () => agentThreadService.inbox.close());
 // Files nothing uses any more go away on their own: once shortly after start,
 // then daily. The agent domain says what conversations still mention.
 startArtifactSweep(app, {

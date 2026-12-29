@@ -170,6 +170,11 @@ export async function buildAttachmentParts(
               type: 'text',
               text: `<attachment type="image" name="${escapeXmlAttr(label)}"${originAttr}>\nomitted from vision (${escapeXmlText(resolved.mimeType ?? 'unknown media type')} is not accepted by vision models, and cannot be converted server-side). You cannot see this image. \`read\` the node's sidecar for any description or label, and otherwise tell the user the image must be re-saved as PNG or JPEG to be visible.\n</attachment>`,
             });
+          } else {
+            parts.push({
+              type: 'text',
+              text: `<attachment type="image" name="${escapeXmlAttr(label)}"${originAttr} error="${resolved.reason}">Image unavailable. Tell the user you could not read this image.</attachment>`,
+            });
           }
         }
         // If the image also carries extracted text content (e.g. PDF capture with OCR text)
@@ -271,7 +276,7 @@ export async function buildAttachmentParts(
               /* invalid artifact reference; fall back to including the URL */
             }
           }
-          if (fileContent) {
+          if (fileContent !== null) {
             parts.push({
               type: 'text',
               text: `<attachment type="file" name="${escapeXmlAttr(label)}"${originAttr}>\n${escapeXmlText(fileContent)}\n</attachment>`,
@@ -279,7 +284,7 @@ export async function buildAttachmentParts(
           } else {
             parts.push({
               type: 'text',
-              text: `<attachment type="file" name="${escapeXmlAttr(label)}"${originAttr} url="${escapeXmlAttr(att.url)}" />`,
+              text: `<attachment type="file" name="${escapeXmlAttr(label)}"${originAttr} url="${escapeXmlAttr(att.url)}"${resolvedCanvasId && resolvedFilename ? ' error="read_failed"' : ''} />`,
             });
           }
         }

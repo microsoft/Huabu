@@ -49,6 +49,7 @@ import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
+import { usePreviewTextSize } from '@/hooks/usePreviewTextSize';
 import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import {
   coerceProvenance,
@@ -166,6 +167,7 @@ export const NotePreview = ({
   const [editor, setEditor] = useState<MilkdownInstance | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   usePreviewScrollMemory(containerRef, scrollViewKey);
+  const textSizeProps = usePreviewTextSize();
 
   // Edit-mode toggle: rich-text WYSIWYG (Milkdown) vs raw markdown
   // (textarea). Provenance overlays and the batch accept/reject chip
@@ -694,6 +696,7 @@ export const NotePreview = ({
 
       <div
         ref={containerRef}
+        {...textSizeProps}
         data-search-renderer
         className={`relative h-full w-full overflow-auto py-3 ${
           editMode === 'raw' ? 'px-3' : 'pr-3'

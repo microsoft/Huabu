@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import {
   getFrameAccentMarkerColor,
   getFrameHeaderMetrics,
+  mapHeaderMetrics,
+  placeOutsideHeading,
 } from './frameHeaderMetrics';
 import { shouldPreserveFrameAspectRatio } from './frameResizePolicy';
 
@@ -45,6 +47,59 @@ describe('shouldPreserveFrameAspectRatio', () => {
 });
 
 describe('getFrameHeaderMetrics', () => {
+  it('keeps the title anchor, moves around overlapping obstacles, and hides only when no gap fits', () => {
+    const metrics = mapHeaderMetrics(
+      getFrameHeaderMetrics(20, 1000, 24, 64),
+      0.3,
+      14,
+      true,
+    );
+    expect(
+      placeOutsideHeading(metrics, [{ left: 300, right: 500 }], 44, 0.3)?.left,
+    ).toBe(20);
+    const moved = placeOutsideHeading(
+      metrics,
+      [
+        { left: 0, right: 300 },
+        { left: 200, right: 450 },
+      ],
+      44,
+      0.3,
+    );
+    expect(moved?.left).toBeCloseTo(450 + 4 / 0.3);
+    expect(
+      placeOutsideHeading(metrics, [{ left: 120, right: 900 }], 44, 0.3),
+    ).toBeNull();
+  });
+
+  it.each([0.15, 0.235, 0.25, 0.45, 0.5, 0.9])(
+    'keeps the entire outer heading on one side of the edge at %s',
+    (zoom) => {
+      const original = getFrameHeaderMetrics(20, 1912, 24, 64);
+      const header = mapHeaderMetrics(original, zoom, 18, true);
+      expect(header.left).toBe(20);
+      if (zoom < 0.46) {
+        expect((header.top + header.height) * zoom).toBeCloseTo(-6);
+      } else {
+        expect(header.top * zoom).toBeGreaterThanOrEqual(4);
+        expect((64 - header.top - header.height) * zoom).toBeGreaterThanOrEqual(
+          4,
+        );
+      }
+    },
+  );
+
+  it.each([0.15, 0.25, 0.5, 0.9, 0.99, 1, 1.01, 2])(
+    'keeps the map title clear of the normal first row at %s',
+    (zoom) => {
+      const original = getFrameHeaderMetrics(20, 940, 24, 64);
+      const header = mapHeaderMetrics(original, zoom, 18);
+      expect(header.fontSize * zoom).toBeCloseTo(18);
+      const gap = (64 - header.top - header.height) * zoom;
+      expect(gap).toBeCloseTo(Math.max(2, (64 * zoom - 21.6) / 2));
+    },
+  );
+
   it('centers the title inside the responsive header region', () => {
     expect(getFrameHeaderMetrics(40, 1380, 52, 152)).toEqual({
       left: 40,

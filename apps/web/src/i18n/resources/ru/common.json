@@ -95,6 +95,7 @@
     "all": "Все беседы ({{count}})"
   },
   "unseenChanges": {
+    "openFrame": "Узлов с непросмотренными изменениями: {{count}} · Нажмите, чтобы приблизить фрейм",
     "create": "{{conversation}} · создано",
     "update": "{{conversation}} · изменено",
     "open": "Нажмите, чтобы открыть беседу",
@@ -814,6 +815,10 @@
     }
   },
   "editor": {
+    "mermaidPreview": "Показать диаграмму",
+    "mermaidSource": "Показать исходный код",
+    "mermaidDiagram": "Диаграмма Mermaid",
+    "mermaidError": "Диаграмма недоступна. Показан исходный код.",
     "readOnlyContent": "Содержимое только для чтения",
     "dragParagraphToCanvas": "Перетащить абзац на пустое место холста",
     "touchParagraphHint": "Коснитесь абзаца, затем перетащите его маркер на пустое место холста, чтобы скопировать абзац.",
@@ -1215,7 +1220,7 @@
     "propertiesRetryUnavailable": "Не удаётся повторить эту правку: изменились Пространство, права доступа или затронутые свойства.",
     "propertiesNumberError": "Введите корректное конечное число.",
     "propertiesBooleanError": "Не удаётся преобразовать значение во флажок. Сначала замените его на true, false, 1 или 0.",
-    "pdfNotes": "Заметки",
+    "notes": "Заметки",
     "addPdfNotes": "Добавить заметки",
     "openPdfNotes": "Открыть заметки",
     "pdfNotesReadOnly": "Это Пространство доступно только для чтения. Вы можете открывать существующие заметки, но не создавать новые.",
@@ -1511,6 +1516,7 @@
     "showEarlierTurns": "Показать предыдущие ходы ({{count}})",
     "loadingEarlierTurns": "Загрузка предыдущих ходов…",
     "backToBottom": "Прокрутить вниз",
+    "previousQuestion": "К предыдущему вопросу",
     "returnToReadingPosition": "Вернуться к месту чтения",
     "readingPositionUnavailable": "Предыдущее место чтения больше недоступно.",
     "newMessage": "Новое сообщение",
@@ -1558,6 +1564,7 @@
     "inputPlaceholder": "Спросите что угодно или введите @, чтобы сослаться на узел…",
     "operatePlaceholder": "Опишите изменение или введите @, чтобы сослаться на узел…",
     "attachmentFallbackImage": "Изображение",
+    "previewImage": "Просмотреть изображение: {{name}}",
     "attachmentFallbackPdf": "PDF",
     "attachmentFallbackFile": "Файл",
     "attachmentFallbackText": "текст",
@@ -1592,10 +1599,16 @@
     "steerNowHint": "Отправить сейчас, прервав текущий ход (Enter)",
     "queuedMessages": "Сообщения в очереди",
     "queuePending": "В очереди",
+    "expandQueue": "Развернуть все",
+    "collapseQueue": "Свернуть все",
+    "expandQueuedMessage": "Развернуть сообщение",
+    "collapseQueuedMessage": "Свернуть сообщение",
+    "sendRejected": "Не удалось отправить: {{reason}}",
     "queuePaused": "Очередь приостановлена ({{count}})",
     "resumeQueue": "Возобновить очередь",
     "removeFromQueue": "Удалить из очереди",
     "queueSending": "Отправка...",
+    "waitingForAI": "Ожидание ответа ИИ…",
     "sendNotDelivered": "Сообщение не отправлено. Проверьте подключение и отправьте его ещё раз.",
     "send": "Отправить",
     "aiContentDisclaimer": "Контент, созданный ИИ, может быть неточным.",
@@ -2044,6 +2057,7 @@
     "ingestionInProgress": "Идёт обработка содержимого",
     "convertToText": "Преобразовать в текст",
     "convertToNote": "Преобразовать в заметку",
+    "convertToFrame": "Преобразовать в группу",
     "dragBlockToCanvas": "Перетащить блок в Пространство"
   },
   "edgeToolbar": {

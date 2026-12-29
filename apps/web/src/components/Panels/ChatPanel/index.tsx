@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { Bookmark, ListIndentIncrease, PanelRightOpen } from 'lucide-react';
+import { Bookmark } from 'lucide-react';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
@@ -23,6 +23,7 @@ import { toast } from '@/components/Common/Toast';
 import { PermissionTray } from '@/components/Messages/AIMessage/PermissionCard';
 import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { readDisplayedInitialPreferences } from '@/hooks/acpSessionMetaCache';
+import { removeInboxTurn } from '@/hooks/serverInbox';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useAcpSessionMeta } from '@/hooks/useAcpSessionMeta';
 import { useAcpSlashCommands } from '@/hooks/useAcpSlashCommands';
@@ -33,6 +34,7 @@ import { useInternalSlashCommands } from '@/hooks/useInternalSlashCommands';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
+import { transcriptDelivery } from '@/store/chatDelivery';
 import {
   selectThreadBinding,
   selectThreadIsStopping,
@@ -83,6 +85,7 @@ import { bindingsEqual } from './agentMenu';
 import { AgentSelector, type AgentChoice } from './AgentSelector';
 import { BuiltinSessionSelectors } from './BuiltinSessionSelectors';
 import { ChangeReviewCard } from './ChangeReviewCard';
+import { ChatPanelView } from './ChatPanelView';
 import { PanelAlert } from './PanelAlert';
 import { parseSlashInvocations } from './parseSlashInvocations';
 import { saveChatAsQuestion } from './saveChatAsQuestion';
@@ -95,7 +98,6 @@ import {
 } from '../../../hooks/useAgentStream';
 import { useChatHistory } from '../../../hooks/useChatHistory';
 import { MessageList } from '../../Messages/MessageList';
-import { SidebarPanel } from '../SidebarPanel';
 
 import type { ChatMessage } from '@/store/chatTypes';
 import type { AgentMode, CanvasNodeId } from '@huabu/shared';
@@ -346,6 +348,11 @@ export const ChatPanel = ({
   );
   const historyPages = useChatStore(
     (state) => state.threadsById[threadId]?.historyPages,
+  );
+  const { steerRequestId, waitingForQueueHead } = useChatStore(
+    useShallow((state) =>
+      transcriptDelivery(state.threadsById[threadId], ownerCanvasId),
+    ),
   );
   const pendingPermission = useMemo(
     () => findPendingPermissionRequest(messages),
@@ -841,16 +848,6 @@ export const ChatPanel = ({
       ? 'wait'
       : undefined;
   const holdQueue = notReady !== undefined;
-  const sendingWhenReady = useChatStore((state) => {
-    const thread = state.threadsById[threadId];
-    const last = thread?.messages.at(-1);
-    return !!thread?.isPreparing && last?.role === 'user';
-  });
-  // A send whose delivery is still being confirmed reads as one in flight.
-  const confirmingDelivery = useChatStore((state) => {
-    const last = state.threadsById[threadId]?.messages.at(-1);
-    return last?.role === 'user' && last.delivery === 'confirming';
-  });
   useEffect(
     () =>
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
@@ -1113,7 +1110,7 @@ export const ChatPanel = ({
   return (
     <ChatSessionProvider value={session}>
       {hideDuplicateTitle && isEditingQuestionTitle && titleControl}
-      <SidebarPanel
+      <ChatPanelView
         title={panelTitle}
         hideHeader={hidePanelHeader}
         tabs={
@@ -1132,9 +1129,7 @@ export const ChatPanel = ({
         }
         isCollapsed={isCollapsed}
         onToggle={onToggle}
-        iconCollapsed={<PanelRightOpen size={16} />}
-        iconExpanded={<ListIndentIncrease size={16} />}
-        compactHeader
+        remote={remote}
         tools={
           activeConversationView ? null : (
             <PreviewHeaderButton
@@ -1153,9 +1148,7 @@ export const ChatPanel = ({
           )
         }
       >
-        <div
-          className={`flex h-full min-w-0 flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
-        >
+        <>
           {acpConnectionStatus === 'failed' && (
             <PanelAlert
               message={t('chat.agentSessionLoadFailed', { agent: agentAlias })}
@@ -1173,6 +1166,7 @@ export const ChatPanel = ({
             />
           )}
           <MessageList
+            steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
             messages={messages}
             historyPages={historyPages}
@@ -1186,7 +1180,7 @@ export const ChatPanel = ({
             onRetryHistory={historyWindow?.retryHistory}
             activationId={activationId}
             threadId={threadId}
-            isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+            isLoading={isLoading && !waitingForQueueHead}
             stopping={stopping}
             isHistoryLoading={
               !ownerUnavailable && !isHistoryLoaded && !historyError
@@ -1207,6 +1201,14 @@ export const ChatPanel = ({
             openPositionRequestNonce={openPositionRequest?.nonce}
             onOpenPositionHandled={onOpenPositionHandled}
             onRetry={handleRetry}
+            onRemoveFailed={(canvasId, id) => {
+              if (canvasId !== session.ownerCanvasId) return;
+              void removeInboxTurn(session, id).catch((error: unknown) =>
+                toast(error instanceof Error ? error.message : String(error), {
+                  tone: 'danger',
+                }),
+              );
+            }}
           />
 
           <div className="min-w-0 px-3 pb-2">
@@ -1249,6 +1251,7 @@ export const ChatPanel = ({
                   />
                   {showWorkingDirectoryOverride ? (
                     <WorkingDirectoryOverride
+                      ownerCanvasId={ownerCanvasId}
                       agentletId={selectedExternalDevice?.agentletId}
                       deviceName={selectedExternalDevice?.displayName}
                       profileWorkingDirPath={
@@ -1347,8 +1350,8 @@ export const ChatPanel = ({
               ) : null}
             </ThreadChatInput>
           </div>
-        </div>
-      </SidebarPanel>
+        </>
+      </ChatPanelView>
     </ChatSessionProvider>
   );
 };

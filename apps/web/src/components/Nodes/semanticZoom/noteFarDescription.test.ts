@@ -5,11 +5,72 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { stripMarkdown } from '@huabu/shared/canvas-engine';
 
-import { noteFarDescription } from './noteFarDescription';
+import { noteFarDescription, noteFarLabel } from './noteFarDescription';
 
 vi.mock('@huabu/shared/canvas-engine', { spy: true });
 
 describe('noteFarDescription', () => {
+  it('resolves nested image definitions in document order, including forward references', () => {
+    const label = noteFarLabel(
+      '![map][pic] ![plot][chart]\n\n> [pic]: map.png\n\n- [chart]: graph.png\n\n[pic]: later.png',
+      'Title',
+    );
+    expect(label.excerpt).toEqual([
+      { text: '', image: 'map.png', alt: 'map' },
+      { text: '', image: 'graph.png', alt: 'plot' },
+    ]);
+  });
+
+  it('keeps linked images in order and alt text out of prose', () => {
+    const label = noteFarLabel(
+      '**Before [![diagram](map.png)](https://example.com) after** [![][pic]](next) `end`\n\n[pic]: chart.webp',
+      'Title',
+    );
+    expect(label.description).toBe('Before after end');
+    expect(label.excerpt).toMatchObject([
+      { runs: [{ type: 'strong' }] },
+      { image: 'map.png', alt: 'diagram' },
+      { runs: [{ type: 'strong' }, { type: 'text' }] },
+      { image: 'chart.webp', alt: '' },
+      { text: 'end' },
+    ]);
+  });
+
+  it('promotes only the first Markdown H1 and preserves subsequent heading levels', () => {
+    const label = noteFarLabel(
+      '```\n# Example\n```\n\n# **Original** title\n\n## Section\n\nText\n\n### Detail\n\n# Appendix',
+      'File label',
+    );
+    expect(label.title).toBe('Original title');
+    expect(label.excerpt).toEqual([
+      { text: 'Section', heading: 2 },
+      { text: 'Text' },
+      { text: 'Detail', heading: 3 },
+      { text: 'Appendix', heading: 1 },
+    ]);
+    expect(label.description).toBe('Text');
+  });
+
+  it('uses a Setext H1 or falls back to the label without dropping H2', () => {
+    expect(noteFarLabel('Original\n===', 'File label').title).toBe('Original');
+    expect(noteFarLabel('Section\n---', 'File label')).toMatchObject({
+      title: 'File label',
+      excerpt: [{ text: 'Section', heading: 2 }],
+    });
+  });
+  it('keeps inline and reference images in order without treating code as media', () => {
+    const label = noteFarLabel(
+      'Intro ![map](map.png) after.\n\n![chart][ref]\n\n[ref]: chart.webp\n\n```\n![](code.png)\n```',
+      'Title',
+    );
+    expect(label.excerpt.map((row) => row.image ?? row.text)).toEqual([
+      'Intro',
+      'map.png',
+      'after.',
+      'chart.webp',
+    ]);
+    expect(label.description).toBe('Intro after.');
+  });
   it('does not reparse projected paragraphs when comparing them with the title', () => {
     vi.mocked(stripMarkdown).mockClear();
     const paragraphs = Array.from(

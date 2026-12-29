@@ -1,11 +1,17 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { useStore } from '@xyflow/react';
 import { forwardRef } from 'react';
 
 import { cn } from '@/components/Common/cn';
 
 import { FRAME_DESIGN_CONFIG, frameSurfaceStyle } from './frameDesign';
+import { useFrameRegionVisible } from './FrameZoomContext';
+import { useFrameBackground } from './useFrameBackground';
+import { isWhiteAccent } from '../design/accentTokens';
+import { CardOutline } from '../design/CardOutline';
+import { canvasRadius } from '../design/nodeDesign';
 
 import type { ComponentPropsWithoutRef } from 'react';
 
@@ -38,3 +44,39 @@ export const FrameSurface = forwardRef<HTMLDivElement, FrameSurfaceProps>(
 );
 
 FrameSurface.displayName = 'FrameSurface';
+
+// Keep zoom updates local to the shell, not the editable Frame or its children.
+export const CanvasFrameSurface = forwardRef<
+  HTMLDivElement,
+  FrameSurfaceProps & { frameId: string }
+>(
+  (
+    {
+      frameId,
+      borderRadius = FRAME_DESIGN_CONFIG.tiers[1].borderRadius,
+      ...props
+    },
+    ref,
+  ) => {
+    const overview = useFrameRegionVisible(frameId);
+    const backgroundColor = useFrameBackground(frameId, props.accent);
+    const radius = useStore((state) =>
+      canvasRadius(borderRadius, state.transform[2]),
+    );
+    return (
+      <FrameSurface
+        ref={ref}
+        {...props}
+        borderRadius={radius}
+        style={{ backgroundColor, ...props.style }}
+      >
+        {props.children}
+        {!overview &&
+          isWhiteAccent(
+            props.accent || FRAME_DESIGN_CONFIG.appearance.defaultAccent,
+          ) && <CardOutline />}
+      </FrameSurface>
+    );
+  },
+);
+CanvasFrameSurface.displayName = 'CanvasFrameSurface';

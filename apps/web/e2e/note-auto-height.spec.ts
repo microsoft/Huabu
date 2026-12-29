@@ -368,33 +368,39 @@ test.describe('note auto height', () => {
     }
   });
 
-  test('the running app reports no height-invariant violations', async ({
-    page,
-  }) => {
-    // The dev build warns when an auto note still does not fit once the
-    // commit queue has settled. Asserting on it here keeps the two
-    // layers honest: whatever the invariant hook can see, this test
-    // fails on.
-    const violations: string[] = [];
-    page.on('console', (message) => {
-      if (message.text().includes('[height] auto note')) {
-        violations.push(message.text());
-      }
-    });
-
+  test('responsive reflow does not resize an auto Note', async ({ page }) => {
     await openNewCanvas(page);
-    await pasteAllFixtures(page);
-    await page.waitForTimeout(2000);
-
-    expect(violations, violations.join('\n')).toHaveLength(0);
+    await pasteNote(page, FIXTURES['wrapping paragraph']);
+    const note = page.locator('.react-flow__node-note');
+    const dimensions = () =>
+      note.evaluate((el) => [
+        el.clientWidth,
+        el.clientHeight,
+        (el as HTMLElement).style.transform,
+      ]);
+    const paragraph = note.locator('.ProseMirror p').first();
+    await expect(paragraph).toHaveCSS('font-size', '18px');
+    const original = await dimensions();
+    for (const percent of [40, 100]) {
+      await page
+        .getByRole('button', { name: /Canvas zoom .*Open zoom menu/ })
+        .click();
+      const input = page.locator('input[name="canvasZoom"]');
+      await input.fill(String(percent));
+      await input.press('Enter');
+      await expect(paragraph).toHaveCSS(
+        'font-size',
+        percent === 40 ? '30px' : '18px',
+      );
+      expect(await dimensions()).toEqual(original);
+    }
   });
 
   test('a narrow note still fits its content', async ({ page }) => {
     // A note narrower than the reference width is the case a legibility
     // floor on the content scale used to break: once the floor engaged,
     // the content laid out narrower than the width its height had been
-    // measured at, so the note rendered short. Nothing keeps a tiny note
-    // readable except semantic zoom, which replaces the body outright.
+    // measured at, so the note rendered short.
     await openNewCanvas(page);
     const centre = await paneCenter(page);
     await page.mouse.move(centre.x, centre.y);

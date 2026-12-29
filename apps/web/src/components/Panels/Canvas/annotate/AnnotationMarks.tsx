@@ -298,6 +298,9 @@ export function NoteAnnotationMarks({
     // The document mounts and reflows after this effect; follow its size.
     const observer = new ResizeObserver(measure);
     observer.observe(host);
+    // Zoom can reflow text without resizing a min-height Note host.
+    const typography = new MutationObserver(measure);
+    typography.observe(host, { attributeFilter: ['style'] });
     // Milkdown inserts and edits the document without changing the host's
     // size, so follow its DOM too, apart from the marks drawn here.
     const mutations = new MutationObserver((records) => {
@@ -321,6 +324,7 @@ export function NoteAnnotationMarks({
     });
     return () => {
       observer.disconnect();
+      typography.disconnect();
       mutations.disconnect();
     };
   }, [hostRef, marks, revision]);

@@ -80,6 +80,7 @@ export async function awaitStableHeight(
 
 /** A reserved image box is stable without waiting for image bytes. */
 export function imagesReadyForMeasurement(root: HTMLElement): boolean {
+  if (root.querySelector('[data-mermaid-pending]')) return false;
   const images = root.querySelectorAll('img');
   for (const image of images) {
     if (

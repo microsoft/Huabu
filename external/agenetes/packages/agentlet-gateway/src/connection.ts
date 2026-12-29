@@ -87,6 +87,9 @@ export class LiveAgentletConnection implements AgentletConnection {
       this.ws.send(JSON.stringify(message));
       return;
     }
+    if (this.role === 'agent-session') {
+      throw new Error(`Agent session '${this.sessionId}' is disconnected`);
+    }
     if (this.outboundBuffer.length >= this.outboundBufferLimit) {
       throw new Error(
         `Outbound buffer full (${this.outboundBufferLimit} messages). Cannot buffer more messages for ${this.sessionId}.`,
@@ -108,6 +111,9 @@ export class LiveAgentletConnection implements AgentletConnection {
 
   onLifecycle(handler: (event: LifecycleEvent) => void): void {
     this.lifecycleHandlers.push(handler);
+    if (this.currentStatus === 'disconnected') {
+      handler({ type: 'agent/disconnected', reason: 'connection_closed' });
+    }
   }
 
   disconnect(reason?: string): void {
@@ -124,6 +130,7 @@ export class LiveAgentletConnection implements AgentletConnection {
   }
 
   handleIncomingMessage(message: JsonRpcMessage): void {
+    if (this.currentStatus === 'disconnected') return;
     if (
       'method' in message &&
       typeof message.method === 'string' &&
@@ -160,6 +167,13 @@ export class LiveAgentletConnection implements AgentletConnection {
     if (this.currentStatus === 'disconnected') return;
     this.currentStatus = 'disconnected';
     this.ws = null;
+    if (this.role === 'agent-session') {
+      this.outboundBuffer.length = 0;
+      this.inboundPreAttachBuffer.length = 0;
+      this.currentSessionProfile = undefined;
+      this.messageHandlers.length = 0;
+      this.firstMessageHandlerAttached = false;
+    }
     this.onDisconnection?.(this, reason);
     for (const handler of this.lifecycleHandlers) {
       handler({ type: 'agent/disconnected', reason });
@@ -258,6 +272,17 @@ export class LiveAgentletConnection implements AgentletConnection {
         break;
       default:
         return false;
+    }
+
+    if (
+      this.role === 'agent-session' &&
+      (event.type === 'agent/exited' ||
+        event.type === 'agent/suspended' ||
+        event.type === 'agent/goodbye')
+    ) {
+      const ws = this.ws;
+      this.handleWsClose(event.type);
+      ws?.close(1000, event.type);
     }
 
     for (const handler of this.lifecycleHandlers) {

@@ -8,20 +8,41 @@ import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelect
 import { desktopSpaceStorage } from '@/utils/desktopStorage';
 import { isMobileViewport } from '@/utils/spaceRoute';
 
+export type FilesScope =
+  | { canvasId: string; workspaceId?: never }
+  | { canvasId?: never; workspaceId: string };
+
+type FilesLocation = FilesScope & {
+  agentletId: string;
+  path: string;
+  /** Explicit conversation owner, independent of the browsing history scope. */
+  ownerCanvasId?: string;
+};
+
+export function resolveFilesScope(
+  primaryCanvasId: string | null,
+  preview: {
+    mode: 'canvas' | 'studio';
+    canvasId: string;
+    studioWorkspaceId: string;
+  },
+): FilesScope {
+  const canvasId =
+    preview.mode === 'studio' ? preview.canvasId : primaryCanvasId;
+  return canvasId
+    ? { canvasId }
+    : { workspaceId: preview.studioWorkspaceId || 'default' };
+}
+
 interface PanelState {
   leftMode: 'layers' | 'topics' | 'files';
-  filesLocation: { canvasId: string; agentletId: string; path: string } | null;
+  filesLocation: FilesLocation | null;
   /**
-   * Last directory browsed per Space and device; see {@link filesPathKey}.
-   * Entries are kept oldest first, so the order also records which device a
-   * Space browsed last.
+   * Last directory per Space (or global Studio Workspace) and device.
+   * Entries are oldest first, recording the last device in each scope.
    */
   filesLastPaths: Record<string, string>;
-  openFiles: (location: {
-    canvasId: string;
-    agentletId: string;
-    path: string;
-  }) => void;
+  openFiles: (location: FilesLocation) => void;
   setLeftMode: (mode: 'layers' | 'topics' | 'files') => void;
   /**
    * Collapse state for the left (layer) side panel.
@@ -100,15 +121,15 @@ interface PanelState {
 
 const MAX_REMEMBERED_FILE_PATHS = 100;
 
-export const filesPathKey = (canvasId: string, agentletId: string) =>
-  `${canvasId}\n${agentletId}`;
+export const filesPathKey = (scope: FilesScope, agentletId: string) =>
+  `${scope.canvasId ?? `studio:${scope.workspaceId}`}\n${agentletId}`;
 
-/** The device a Space browsed most recently, if it browsed any. */
+/** The device browsed most recently within this scope. */
 export function lastFilesDevice(
-  canvasId: string,
+  scope: FilesScope,
   filesLastPaths: Record<string, string>,
 ): string | undefined {
-  const prefix = filesPathKey(canvasId, '');
+  const prefix = filesPathKey(scope, '');
   return Object.keys(filesLastPaths)
     .filter((key) => key.startsWith(prefix))
     .pop()
@@ -123,10 +144,7 @@ export const usePanelStore = create<PanelState>()(
       filesLastPaths: {},
       openFiles: (filesLocation) =>
         set((s) => {
-          const key = filesPathKey(
-            filesLocation.canvasId,
-            filesLocation.agentletId,
-          );
+          const key = filesPathKey(filesLocation, filesLocation.agentletId);
           // Re-insert so the oldest remembered directory is evicted first.
           const { [key]: _previous, ...others } = s.filesLastPaths;
           const entries = [

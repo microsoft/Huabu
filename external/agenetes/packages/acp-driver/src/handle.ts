@@ -99,6 +99,49 @@ import type {
  */
 export type InStreamEvent = Exclude<AgentStreamEvent, { type: 'meta' | 'end' }>;
 
+// Even a `details` string can contain the entire request. Emit only known
+// reasons, never the provider's free-form suffix, into logs and history.
+const promptFailureReasons = [
+  'Model quota exceeded',
+  'Quota exceeded',
+  'Rate limit exceeded',
+  'Rate limit reached',
+  'Too many requests',
+  'Model unavailable',
+  'Model not found',
+  'Context length exceeded',
+  'Request timed out',
+  'Authentication required',
+  'Permission denied',
+  'Service unavailable',
+];
+
+function promptFailureMessage(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  if (
+    !(error instanceof RequestError) ||
+    !Number.isSafeInteger(error.code) ||
+    !/^internal error$/i.test(error.message)
+  )
+    return error.message;
+
+  const { data } = error;
+  if (!data || typeof data !== 'object') return error.message;
+  for (const field of ['details', 'message', 'reason']) {
+    const value = Object.getOwnPropertyDescriptor(data, field)?.value;
+    if (typeof value !== 'string' || value.length > 512) continue;
+    const summary = value
+      .split(/[:.!?\r\n]/, 1)[0]
+      ?.trim()
+      .toLowerCase();
+    const reason = promptFailureReasons.find(
+      (text) => text.toLowerCase() === summary,
+    );
+    if (reason) return `${error.message} (${error.code}): ${reason}`;
+  }
+  return error.message;
+}
+
 /**
  * Driver-local result after canonical inputs, history, and portable
  * preamble policy have been lowered into one ACP prompt call.
@@ -466,8 +509,18 @@ export class AcpAgentHandle<
       (turn) => turn.meta?.stopReason !== NOT_STARTED_STOP_REASON,
     );
     const sourceState = recoveryInput?.state;
+    const liveEntry = acpSessionRegistry.get(
+      this.resolveAgentletId(),
+      this.sessionThreadId,
+      this.spec.namespace,
+    );
+    // The client can disconnect while openSession resolves launch policy.
+    const hasCommittedSession =
+      liveEntry?.profileId === this.spec.spec.binding.profileId &&
+      liveEntry.persistedToDisk;
 
     if (
+      !hasCommittedSession &&
       turns.length > 0 &&
       (forkInput !== undefined ||
         sourceState?.driverState.sessionId === undefined)
@@ -479,6 +532,7 @@ export class AcpAgentHandle<
       return await this.openSession(sourceState, logger);
     } catch (error) {
       if (
+        hasCommittedSession ||
         !(error instanceof AcpServiceError) ||
         error.code !== 'session_resume_unavailable' ||
         turns.length === 0
@@ -831,10 +885,7 @@ export class AcpAgentHandle<
     yield* trailingHostEvents;
     // Yield terminal event — error wins over done.
     if (promptError) {
-      const msg =
-        promptError instanceof Error
-          ? promptError.message
-          : String(promptError);
+      const msg = promptFailureMessage(promptError);
       logger.warn(
         { sessionId: entry.sessionId, err: msg },
         '[acp] session/prompt failed',

@@ -54,8 +54,8 @@ import {
   interactiveViewResourceParamsSchema,
   rfsAgentCreateHeadersSchema,
   rfsAgentCreateRequestSchema,
-  rfsAgentHeadersSchema,
   rfsAgentPromptRequestSchema,
+  rfsAgentPromptHeadersSchema,
   rfsAgentProfilesHeadersSchema,
   rfsAgentProfilesQuerySchema,
   rfsExecuteHeadersSchema,
@@ -1930,15 +1930,18 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
       };
       let invocation;
       try {
-        invocation = await agentThreadService.invoke({
-          threadId: created.threadId,
-          canvasId,
-          content: initialPrompt,
-          mode: 'operate',
-          envelope,
-          fixedTarget: target,
-          logger: request.log,
-        });
+        invocation = await agentThreadService.submit(
+          {
+            threadId: created.threadId,
+            canvasId,
+            content: initialPrompt,
+            mode: 'operate',
+            envelope,
+            fixedTarget: target,
+            logger: request.log,
+          },
+          'rfs',
+        );
       } catch (error) {
         if (error instanceof AgentThreadBusyError) {
           return reply.code(409).send(rfsError(error.message, 'thread_busy'));
@@ -1983,7 +1986,9 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
     '/:canvasId/agent/:threadId/prompt',
     async (request, reply) => {
       const { canvasId, threadId } = request.params;
-      const parsedHeaders = rfsAgentHeadersSchema.safeParse(request.headers);
+      const parsedHeaders = rfsAgentPromptHeadersSchema.safeParse(
+        request.headers,
+      );
       if (!parsedHeaders.success) {
         return reply
           .code(400)
@@ -2075,22 +2080,30 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         });
       let invocation;
       try {
-        invocation = await agentThreadService.invoke({
-          threadId,
-          canvasId,
-          content: prompt,
-          mode: 'operate',
-          envelope,
-          fixedTarget,
-          agentTarget: target,
-          logger: request.log,
-        });
+        invocation = await agentThreadService.submit(
+          {
+            threadId,
+            canvasId,
+            content: prompt,
+            mode: 'operate',
+            envelope,
+            fixedTarget,
+            agentTarget: target,
+            logger: request.log,
+          },
+          'rfs',
+          parsedHeaders.data['x-huabu-no-wait']
+            ? { content: prompt, noWait: true }
+            : undefined,
+        );
       } catch (error) {
         if (error instanceof AgentThreadBusyError) {
           return reply.code(409).send(rfsError(error.message, 'thread_busy'));
         }
         throw error;
       }
+      if (parsedHeaders.data['x-huabu-no-wait'] && invocation.inboxReceipt)
+        return reply.code(202).send(invocation.inboxReceipt);
       await streamAgent(reply, request, {
         canvasId,
         prompt,
@@ -2157,6 +2170,10 @@ async function streamAgent(
       raw.write(`event: created\ndata: ${JSON.stringify(created)}\n\n`);
     }
     if (eventMode === 'all') {
+      if (invocation.inboxReceipt)
+        raw.write(
+          `event: ${AGENT_HOST_SSE_EVENTS.Received}\ndata: ${JSON.stringify(invocation.inboxReceipt)}\n\n`,
+        );
       raw.write(
         `event: ${AGENT_SSE_EVENTS.Meta}\ndata: ${JSON.stringify({
           threadId,

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act } from 'react';
+import { act, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
@@ -9,6 +9,8 @@ import { createStore } from 'zustand/vanilla';
 import { FRAME_ZOOM_THRESHOLDS } from './frameZoom';
 import {
   FrameZoomController,
+  FrameZoomContext,
+  useFrameHitTargets,
   FrameZoomProvider,
   useFrameRegionVisible,
   useFrameSuppressed,
@@ -51,10 +53,18 @@ it('isolates canvases, updates only changed booleans, clears on navigation and u
   mock.flow = flow;
   let renders = 0;
   function Readout({ name }: { name: string }) {
+    const targets = useFrameHitTargets(nodes, useContext(FrameZoomContext));
     const visible = useFrameRegionVisible('frame');
     const suppressed = useFrameSuppressed('child');
     if (name === 'active') renders++;
-    return <div data-name={name}>{`${visible}/${suppressed}`}</div>;
+    return (
+      <div data-name={name}>
+        {`${visible}/${suppressed}`}
+        {targets.map((node) => (
+          <div key={node.id} data-id={node.id} {...node.domAttributes} />
+        ))}
+      </div>
+    );
   }
   const container = document.createElement('div');
   const root = createRoot(container);
@@ -81,6 +91,10 @@ it('isolates canvases, updates only changed booleans, clears on navigation and u
     expect(value('active')).toBe('false/false');
     act(() => flow.setState({ transform: [0, 0, activeZoom] }));
     expect(value('active')).toBe('true/true');
+    expect(container.querySelectorAll('[inert]')).toHaveLength(1);
+    expect(container.querySelector('[inert]')?.getAttribute('data-id')).toBe(
+      'child',
+    );
     expect(value('isolated')).toBe('false/false');
     const count = renders;
     act(() => flow.setState({ transform: [500, 100, activeZoom] }));
@@ -89,6 +103,7 @@ it('isolates canvases, updates only changed booleans, clears on navigation and u
     expect(value('active')).toBe('true/true');
     render('two');
     expect(value('active')).toBe('false/false');
+    expect(container.querySelector('[inert]')).toBeNull();
     expect(unsubscribed).toHaveBeenCalledTimes(1);
     act(() => flow.setState({ transform: [0, 0, activeZoom] }));
     act(() => flow.setState({ nodes: [] }));

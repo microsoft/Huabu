@@ -31,8 +31,8 @@ const canonicalUrl = canonicalOrigin
   ? `${canonicalOrigin}${basePath}`
   : basePath;
 const socialPreviewUrl = canonicalOrigin
-  ? `${canonicalOrigin}${basePath}huabu-social-preview-v10.png`
-  : `${basePath}huabu-social-preview-v10.png`;
+  ? `${canonicalOrigin}${basePath}huabu-social-preview-v11.png`
+  : `${basePath}huabu-social-preview-v11.png`;
 
 for (const placeholder of [
   '__HUABU_CANONICAL_URL__',

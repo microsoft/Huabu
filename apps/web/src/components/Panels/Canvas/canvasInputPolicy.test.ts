@@ -9,6 +9,7 @@ import {
   canManipulateCanvasWithPointer,
   canPlaceNodeWithPointer,
   closestNodeElement,
+  frameDoubleClickTarget,
   getAvailableCanvasTools,
   isEmptyCanvasPlacementTarget,
   isEmptyPaneTarget,
@@ -22,6 +23,21 @@ import {
 } from './canvasInputPolicy';
 
 describe('canvas input policy', () => {
+  it('fits the visible region instead of a hidden child and releases it at normal zoom', () => {
+    const node = document.createElement('div');
+    node.className = 'react-flow__node react-flow__node-note';
+    node.dataset.id = 'child';
+    const surface = node.appendChild(document.createElement('div'));
+    const regions = new Map([['child', 'outer']]);
+    expect(frameDoubleClickTarget(surface, regions)).toBe('outer');
+    regions.clear();
+    expect(frameDoubleClickTarget(surface, regions)).toBeUndefined();
+    node.className = 'react-flow__node react-flow__node-frame';
+    expect(frameDoubleClickTarget(surface, regions)).toBe('child');
+    const title = surface.appendChild(document.createElement('input'));
+    expect(frameDoubleClickTarget(title, regions)).toBeUndefined();
+  });
+
   it.each(['select', 'pan', 'lasso'] as const)(
     'projects saved %s without hidden Pan or automatic touch Lasso',
     (mouseToolPreference) => {

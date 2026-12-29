@@ -108,6 +108,15 @@ describe('reliable canvas node bounds', () => {
     expect(fitBounds).not.toHaveBeenCalled();
   });
 
+  it('animates a single Frame fit using its absolute position', async () => {
+    const { instance, fitBounds } = createInstance();
+    await fitNodesOnCanvas(instance, ['first'], 0.1, 5, 300);
+    expect(fitBounds).toHaveBeenCalledWith(
+      { x: 1000, y: 500, width: 200, height: 120 },
+      { padding: 0.1, duration: 300, interpolate: 'linear' },
+    );
+  });
+
   it.each([
     { size: 1, zoom: 5 },
     { size: 1000000, zoom: 0.01 },

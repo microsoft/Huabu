@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAppNavigate } from '@/utils/appNavigation';
 
 import CanvasPage from './CanvasPage';
+import { MainLayout } from './MainLayout';
 import useCanvasStore from '../../store/canvasStore';
 import { usePanelStore } from '../../store/panelStore';
 import { createEmptyWorkspace } from '../../store/previewWorkspace/model';
@@ -77,7 +78,7 @@ vi.mock(
 );
 vi.mock('./CenterArea.tsx', () => ({ CenterArea: () => null }));
 vi.mock('./MainLayout.tsx', () => ({
-  MainLayout: ({ children }: { children: React.ReactNode }) => children,
+  MainLayout: vi.fn(({ children }: { children: React.ReactNode }) => children),
 }));
 vi.mock('../../hooks/useGlobalSearchHotkey', () => ({
   useGlobalSearchHotkey: () => undefined,
@@ -193,6 +194,7 @@ async function renderAt(
   const router = createMemoryRouter(
     [
       { path: '/canvas/:canvasId', element: <CanvasPage /> },
+      { path: '/studio', element: <CanvasPage /> },
       { path: '/studio/:canvasId', element: <CanvasPage /> },
       { path: '/spaces', element: <div>Home</div> },
     ],
@@ -233,6 +235,7 @@ beforeEach(() => {
   mocks.spaceTitlesError = null;
   mocks.spaceSummaries = {};
   mocks.dismissMoveSuccessToasts.mockClear();
+  vi.mocked(MainLayout).mockClear();
   usePanelStore.setState({
     isStudio: false,
     isPreviewFullscreen: false,
@@ -256,6 +259,103 @@ afterEach(() => {
     canvasId: '',
     workspace: createEmptyWorkspace(),
     readIntentByTab: {},
+  });
+});
+
+describe('CanvasPage Studio-to-Canvas navigation', () => {
+  beforeEach(() => localStorage.clear());
+
+  it.each(['canvas-2', null])(
+    'keeps the route Space when the active tab belongs to %s',
+    async (activeCanvasId) => {
+      const { router } = await renderAt(`/studio/${CANVAS_ID}`, null);
+      if (activeCanvasId) {
+        act(() => {
+          usePreviewWorkspaceStore.getState().openPreviewTarget({
+            kind: 'node',
+            canvasId: activeCanvasId,
+            nodeId: 'other-node',
+          });
+        });
+      }
+
+      await act(async () => {
+        vi.mocked(MainLayout).mock.lastCall?.[0].onSwitchSpaceView?.('canvas');
+      });
+
+      expect(router.state.location.pathname).toBe(`/canvas/${CANVAS_ID}`);
+    },
+  );
+
+  it('uses the active tab Space on global Studio instead of the retained primary Space', async () => {
+    const { router } = await renderAt('/studio', null);
+    act(() => {
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: 'canvas-2',
+        nodeId: 'other-node',
+      });
+    });
+
+    await act(async () => {
+      vi.mocked(MainLayout).mock.lastCall?.[0].onSwitchSpaceView?.('canvas');
+    });
+
+    expect(router.state.location.pathname).toBe('/canvas/canvas-2');
+  });
+
+  it.each([
+    {
+      canvasId: CANVAS_ID,
+      canvasWorkspaceId: 'ws-1',
+      expectedPath: `/canvas/${CANVAS_ID}`,
+    },
+    {
+      canvasId: 'stale-canvas',
+      canvasWorkspaceId: 'ws-other',
+      expectedPath: '/spaces',
+    },
+    {
+      canvasId: '',
+      canvasWorkspaceId: null,
+      expectedPath: '/spaces',
+    },
+  ])(
+    'falls back to $expectedPath on global Studio with retained Space $canvasId in $canvasWorkspaceId',
+    async ({ canvasId, canvasWorkspaceId, expectedPath }) => {
+      mocks.workspaceId = 'ws-1';
+      const { router } = await renderAt('/studio', null);
+      act(() => {
+        useCanvasStore.getState()._setStateRaw({
+          canvasId,
+          canvasWorkspaceId,
+        });
+      });
+
+      await act(async () => {
+        vi.mocked(MainLayout).mock.lastCall?.[0].onSwitchSpaceView?.('canvas');
+      });
+
+      expect(router.state.location.pathname).toBe(expectedPath);
+    },
+  );
+
+  it('falls back to the Workspace-scoped primary Space for an unowned file tab on global Studio', async () => {
+    mocks.workspaceId = 'ws-1';
+    const { router } = await renderAt('/studio', null);
+    act(() => {
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'file',
+        agentletId: 'device-1',
+        path: '/notes/example.md',
+      });
+    });
+
+    await act(async () => {
+      vi.mocked(MainLayout).mock.lastCall?.[0].onSwitchSpaceView?.('canvas');
+    });
+
+    expect(router.state.location.pathname).toBe(`/canvas/${CANVAS_ID}`);
   });
 });
 

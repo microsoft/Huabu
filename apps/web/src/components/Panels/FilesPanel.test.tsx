@@ -10,10 +10,13 @@ import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { FilesPanel } from './FilesPanel';
 
 import type * as DeviceFilesApi from '@/api/device-files';
+import type * as WorkspaceApi from '@/api/workspace';
 import type { AddNodeInput } from '@/handler/canvasCommand/uiIntent';
 import type * as PreviewActions from '@/store/previewWorkspace/actions';
 import type * as NodeDownloadModule from '@/utils/io/nodeDownload';
@@ -28,8 +31,16 @@ const mocks = vi.hoisted(() => ({
   add: vi.fn(),
   copy: vi.fn(),
   open: vi.fn(),
+  pickFolder: vi.fn(),
   t: (key: string, options?: Record<string, unknown>) =>
     options?.limitMiB !== undefined ? `${key}:${options.limitMiB}` : key,
+}));
+vi.mock('@/api/workspace', async (original) => ({
+  ...(await original<typeof WorkspaceApi>()),
+  pickFolder: mocks.pickFolder,
+}));
+vi.mock('@/store/canvasSyncSubscription', () => ({
+  subscribeCanvasSync: () => () => {},
 }));
 vi.mock('@/api/device-files', async (original) => ({
   ...(await original<typeof DeviceFilesApi>()),
@@ -93,6 +104,12 @@ const file = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.copy.mockResolvedValue(undefined);
+  usePanelStore.setState(usePanelStore.getInitialState());
+  usePreviewWorkspaceStore.setState(usePreviewWorkspaceStore.getInitialState());
+  useWorkspaceStore.setState({
+    workspaceId: 'work',
+    capabilities: { nativePicker: true, canChangeWorkspace: true },
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mocks.add.mockImplementation((input: AddNodeInput) => {
     useCanvasStore.setState((state) => ({
@@ -122,6 +139,7 @@ beforeEach(() => {
   useAcpProfilesStore.setState({
     error: null,
     refresh: vi.fn().mockResolvedValue(undefined),
+    folderPickerAgentletId: null,
     connectedDevices: [
       {
         agentletId: 'device',
@@ -138,6 +156,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  useSpaceDocumentStore.getState().resetAll();
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -173,11 +192,14 @@ it('loads directories lazily, deduplicates mutation-overlapping pages and create
   });
   // A file opens in Preview on click; nothing lands on the canvas for it.
   await click('file.txt');
-  expect(mocks.preview).toHaveBeenCalledWith({
-    agentletId: 'device',
-    path: '/root/file.txt',
-    deviceName: 'Remote',
-  });
+  expect(mocks.preview).toHaveBeenCalledWith(
+    {
+      agentletId: 'device',
+      path: '/root/file.txt',
+      deviceName: 'Remote',
+    },
+    { canvasId: 'canvas-files' },
+  );
   expect(mocks.add).not.toHaveBeenCalled();
   await openMenu('file.txt');
   const addItem = [
@@ -690,22 +712,35 @@ it('starts browsing without a typed path: the remembered directory, else the dev
   expect(usePanelStore.getState().filesLocation?.path).toBe('/projects');
 });
 
-it('falls back to the device root when the remembered directory can no longer be listed', async () => {
-  usePanelStore.setState({
-    filesLocation: null,
-    filesLastPaths: { 'canvas-files\ndevice': '/gone' },
-  });
-  mocks.list
-    .mockRejectedValueOnce(new Error('ENOENT'))
-    .mockResolvedValueOnce(page([file]));
-  await act(async () => root.render(<FilesPanel />));
-  expect(mocks.list.mock.calls.map((call) => call[1].path)).toEqual([
-    '/gone',
-    '/',
-  ]);
-  expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(host.textContent).toContain('file.txt');
-});
+it.each([false, true])(
+  'falls back to the device root when the remembered directory cannot be listed (global Studio: %s)',
+  async (globalStudio) => {
+    if (globalStudio) {
+      usePreviewWorkspaceStore.setState({
+        mode: 'studio',
+        canvasId: '',
+        studioWorkspaceId: 'work',
+      });
+    }
+    usePanelStore.setState({
+      filesLocation: null,
+      filesLastPaths: {
+        [globalStudio ? 'studio:work\ndevice' : 'canvas-files\ndevice']:
+          '/gone',
+      },
+    });
+    mocks.list
+      .mockRejectedValueOnce(new Error('ENOENT'))
+      .mockResolvedValueOnce(page([file]));
+    await act(async () => root.render(<FilesPanel />));
+    expect(mocks.list.mock.calls.map((call) => call[1].path)).toEqual([
+      '/gone',
+      '/',
+    ]);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('file.txt');
+  },
+);
 
 it('highlights the file open in Preview', async () => {
   mocks.list.mockResolvedValueOnce(page([file]));
@@ -829,7 +864,9 @@ it('previews a file on click or keyboard activation without touching the Space',
   await act(async () =>
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })),
   );
-  expect(mocks.preview).toHaveBeenLastCalledWith(reference);
+  expect(mocks.preview).toHaveBeenLastCalledWith(reference, {
+    canvasId: 'canvas-files',
+  });
   // Enter and Space arrive as a click with no pointer detail.
   await act(async () =>
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })),
@@ -862,6 +899,11 @@ it('disables explicit creation and dragging in read-only Spaces and displays ope
   });
   await act(async () => root.render(<FilesPanel />));
   expect(host.querySelector('[draggable="true"]')).toBeNull();
+  const drag = new Event('dragstart', { bubbles: true, cancelable: true });
+  await act(async () =>
+    rowFor(file.name).querySelector('button')?.dispatchEvent(drag),
+  );
+  expect(drag.defaultPrevented).toBe(true);
   // Looking at a file needs no write access.
   await click(file.name);
   expect(mocks.preview).toHaveBeenCalledOnce();
@@ -910,73 +952,362 @@ it('moves focus between rows with the arrow, Home and End keys', async () => {
   expect(document.activeElement?.textContent).toBe('folder');
 });
 
-it('downloads files from the entry menu even in read-only Spaces without importing into the Space, and surfaces download failures', async () => {
-  useCanvasStore.setState({
-    canvasAccess: { canvasId: 'canvas-files', write: false, manage: false },
-  });
-  const dotfile = {
-    name: '.gitignore',
-    path: '/root/.gitignore',
-    kind: 'file' as const,
-  };
-  const folder = {
-    name: 'folder',
-    path: '/root/folder',
-    kind: 'directory' as const,
-  };
-  mocks.list.mockResolvedValueOnce(page([folder, file, dotfile]));
-  mocks.loadBytes.mockResolvedValueOnce({
-    bytes: new TextEncoder().encode('node_modules/\n'),
-    size: 14,
-    contentVersion: 'a'.repeat(64),
-    path: '/root/.gitignore',
-  });
+it.each(['', 'retained-space'])(
+  'browses, previews and downloads on global Studio without inheriting a primary Space (%s)',
+  async (primary) => {
+    useCanvasStore.setState({ canvasId: primary });
+    usePreviewWorkspaceStore.setState({
+      mode: 'studio',
+      canvasId: '',
+      studioWorkspaceId: 'work',
+    });
+    usePanelStore.setState({
+      isStudio: true,
+      filesLocation: null,
+      filesLastPaths: {
+        'canvas-files\ndevice': '/wrong-space',
+        'studio:work\ndevice': '/root',
+      },
+    });
+    mocks.list.mockResolvedValue(page([file]));
+    mocks.loadBytes.mockResolvedValue({
+      bytes: new TextEncoder().encode('file'),
+      size: 4,
+      contentVersion: 'a'.repeat(64),
+      path: file.path,
+    });
+    await act(async () => root.render(<FilesPanel />));
+    expect(mocks.list).toHaveBeenCalledWith(
+      'device',
+      { path: '/root', showHidden: false },
+      expect.any(AbortSignal),
+    );
+    expect(usePanelStore.getState().filesLocation).toEqual({
+      workspaceId: 'work',
+      agentletId: 'device',
+      path: '/root',
+    });
+    await click(file.name);
+    expect(mocks.preview).toHaveBeenCalledWith(
+      { agentletId: 'device', path: file.path, deviceName: 'Remote' },
+      { canvasId: null },
+    );
+    expect(host.querySelector('[draggable="true"]')).toBeNull();
+    await openMenu(file.name);
+    const items = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ];
+    for (const label of ['files.openPreview', 'files.addToSpace']) {
+      const item = items.find((element) => element.textContent === label);
+      expect(item?.disabled).toBe(true);
+      await act(async () => item?.click());
+    }
+    const download = items.find(
+      (element) => element.textContent === 'files.download',
+    );
+    expect(download?.disabled).toBe(false);
+    await act(async () => download?.click());
+    expect(mocks.loadBytes).toHaveBeenCalledWith(
+      'device',
+      file.path,
+      expect.any(Object),
+    );
+    expect(mocks.triggerDownload).toHaveBeenCalledOnce();
+    expect(mocks.add).not.toHaveBeenCalled();
+    expect(mocks.open).not.toHaveBeenCalled();
+  },
+);
 
+it('navigates global Studio with device switching, typed paths, parent folders and the native folder picker', async () => {
+  useCanvasStore.setState({ canvasId: '' });
+  usePreviewWorkspaceStore.setState({
+    mode: 'studio',
+    canvasId: '',
+    studioWorkspaceId: 'work',
+  });
+  usePanelStore.setState({
+    isStudio: true,
+    filesLocation: null,
+    filesLastPaths: {},
+  });
+  const localDevice = {
+    agentletId: 'local',
+    displayName: 'Local',
+    connectedAt: '',
+    version: '1',
+    profileCount: 0,
+    platform: 'win32',
+  };
+  useAcpProfilesStore.setState({
+    folderPickerAgentletId: 'local',
+    connectedDevices: [
+      ...useAcpProfilesStore.getState().connectedDevices,
+      localDevice,
+    ],
+  });
+  mocks.list.mockImplementation(
+    async (_id: string, { path }: { path: string }) => ({
+      path,
+      parentPath: '/',
+      entries: [],
+    }),
+  );
+  mocks.pickFolder.mockResolvedValue({ ok: true, path: 'C:\\picked' });
   await act(async () => root.render(<FilesPanel />));
+  expect(mocks.list.mock.calls[0]?.[0]).toBe('local');
+  expect(mocks.list.mock.calls[0]?.[1].path).toBe('C:\\');
 
-  // Folders never offer Download.
-  await openMenu('folder');
+  await click('Local');
+  const remote = document.querySelector<HTMLButtonElement>(
+    '[role="menuitemradio"]',
+  );
+  await act(async () => remote?.click());
+  expect(usePanelStore.getState().filesLocation?.agentletId).toBe('device');
+  await openLocationMenu();
+  const enterPath = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ].find((element) => element.textContent === 'files.enterPath');
+  await act(async () => enterPath?.click());
+  const input = host.querySelector<HTMLInputElement>(
+    'input[aria-label="files.path"]',
+  );
+  if (!input) throw new Error('Missing path input');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    setter?.call(input, '/typed/path');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () =>
+    input
+      .closest('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+  );
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/typed/path');
+  await openLocationMenu();
+  const up = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ].find((element) => element.textContent === 'files.openParent');
+  await act(async () => up?.click());
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/');
+
+  await click('Remote');
+  const local = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+  ].find((element) => element.textContent === 'Local');
+  await act(async () => local?.click());
+  expect(usePanelStore.getState().filesLocation?.path).toBe('C:\\');
+  await click('settings.pickFolder');
+  expect(usePanelStore.getState().filesLocation?.path).toBe('C:\\picked');
+  expect(usePanelStore.getState().filesLastPaths['studio:work\nlocal']).toBe(
+    'C:\\picked',
+  );
+});
+
+it('restores isolated paths across global Studio, Space-bound Studio, Canvas and Workspace switches', async () => {
+  usePanelStore.setState({
+    filesLocation: null,
+    filesLastPaths: {
+      'studio:work\ndevice': '/global',
+      'studio:other\ndevice': '/other',
+      'canvas-files\ndevice': '/space',
+    },
+  });
+  mocks.list.mockImplementation(
+    async (_id: string, { path }: { path: string }) => ({
+      path,
+      parentPath: '/',
+      entries: [],
+    }),
+  );
+  await act(async () => root.render(<FilesPanel />));
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/space');
+
+  await act(async () =>
+    usePreviewWorkspaceStore.setState({
+      mode: 'studio',
+      canvasId: '',
+      studioWorkspaceId: 'work',
+    }),
+  );
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/global');
+  await act(async () =>
+    usePreviewWorkspaceStore.setState({ canvasId: 'canvas-files' }),
+  );
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/space');
+  await act(async () => usePreviewWorkspaceStore.setState({ mode: 'canvas' }));
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/space');
+  await act(async () =>
+    usePreviewWorkspaceStore.setState({
+      mode: 'studio',
+      canvasId: '',
+      studioWorkspaceId: 'other',
+    }),
+  );
+  expect(usePanelStore.getState().filesLocation?.path).toBe('/other');
+});
+
+it('binds Agent-initiated global browsing to the pooled owner and its live permissions, not the primary Space', async () => {
+  usePreviewWorkspaceStore.setState({
+    mode: 'studio',
+    canvasId: '',
+    studioWorkspaceId: 'work',
+  });
+  usePanelStore.setState({ isStudio: true });
+  useSpaceDocumentStore.setState({
+    documents: {
+      owner: {
+        canvasId: 'owner',
+        title: 'Owner',
+        nodes: [],
+        edges: [],
+        version: 1,
+        basis: null,
+        contentPosition: null,
+        access: { write: true, manage: true },
+        isLoading: false,
+        notFound: false,
+      },
+    },
+  });
+  usePanelStore.getState().openFiles({
+    workspaceId: 'work',
+    ownerCanvasId: 'owner',
+    agentletId: 'device',
+    path: '/root',
+  });
+  mocks.list.mockResolvedValue(page([file]));
+  await act(async () => root.render(<FilesPanel />));
+  await click(file.name);
+  expect(mocks.preview).toHaveBeenCalledWith(expect.any(Object), {
+    canvasId: 'owner',
+  });
+  expect(host.querySelector('[draggable="true"]')).toBeNull();
+  await openMenu(file.name);
+  let items = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ];
   expect(
-    [...document.querySelectorAll('[role="menuitem"]')].some(
-      (item) => item.textContent === 'files.download',
-    ),
+    items.find((item) => item.textContent === 'files.addToSpace')?.disabled,
   ).toBe(false);
   await act(async () =>
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-    ),
+    items.find((item) => item.textContent === 'files.openPreview')?.click(),
   );
-
-  // Read-only Space still allows downloading a file (including dotfiles) without creating nodes.
-  await openMenu('.gitignore');
-  const downloadDotfile = [
-    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === 'files.download');
-  expect(downloadDotfile?.disabled).toBe(false);
-  await act(async () => downloadDotfile?.click());
-  await vi.waitFor(() => expect(mocks.triggerDownload).toHaveBeenCalledOnce());
-  expect(mocks.loadBytes).toHaveBeenCalledWith(
-    'device',
-    '/root/.gitignore',
-    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  expect(mocks.open).toHaveBeenCalledWith(
+    'owner',
+    expect.any(Object),
+    file.name,
   );
-  expect(mocks.triggerDownload.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
-  expect(mocks.triggerDownload.mock.calls[0]?.[1]).toBe('.gitignore');
-  expect(mocks.add).not.toHaveBeenCalled();
-
-  // Oversized download surfaces localized alert without touching the Space.
-  mocks.loadBytes.mockRejectedValueOnce(
-    new DevicePdfLoadError('too_large', 'Too large'),
+  await act(async () =>
+    useSpaceDocumentStore.setState((state) => ({
+      documents: {
+        ...state.documents,
+        owner: {
+          ...state.documents.owner,
+          access: { write: false, manage: false },
+        },
+      },
+    })),
   );
   await openMenu(file.name);
-  const downloadFile = [
+  items = [
     ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-  ].find((item) => item.textContent === 'files.download');
-  await act(async () => downloadFile?.click());
-  await vi.waitFor(() =>
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      'files.downloadTooLarge:32',
-    ),
-  );
+  ];
+  expect(
+    items.find((item) => item.textContent === 'files.addToSpace')?.disabled,
+  ).toBe(true);
+  expect(
+    items.find((item) => item.textContent === 'files.openPreview')?.disabled,
+  ).toBe(false);
   expect(mocks.add).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'downloads files in read-only Spaces or global Studio without importing and surfaces failures (global: %s)',
+  async (globalStudio) => {
+    if (globalStudio) {
+      usePreviewWorkspaceStore.setState({
+        mode: 'studio',
+        canvasId: '',
+        studioWorkspaceId: 'work',
+      });
+      usePanelStore.getState().openFiles({
+        workspaceId: 'work',
+        agentletId: 'device',
+        path: '/root',
+      });
+    }
+    useCanvasStore.setState({
+      canvasAccess: { canvasId: 'canvas-files', write: false, manage: false },
+    });
+    const dotfile = {
+      name: '.gitignore',
+      path: '/root/.gitignore',
+      kind: 'file' as const,
+    };
+    const folder = {
+      name: 'folder',
+      path: '/root/folder',
+      kind: 'directory' as const,
+    };
+    mocks.list.mockResolvedValueOnce(page([folder, file, dotfile]));
+    mocks.loadBytes.mockResolvedValueOnce({
+      bytes: new TextEncoder().encode('node_modules/\n'),
+      size: 14,
+      contentVersion: 'a'.repeat(64),
+      path: '/root/.gitignore',
+    });
+
+    await act(async () => root.render(<FilesPanel />));
+
+    // Folders never offer Download.
+    await openMenu('folder');
+    expect(
+      [...document.querySelectorAll('[role="menuitem"]')].some(
+        (item) => item.textContent === 'files.download',
+      ),
+    ).toBe(false);
+    await act(async () =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      ),
+    );
+
+    // Read-only Space still allows downloading a file (including dotfiles) without creating nodes.
+    await openMenu('.gitignore');
+    const downloadDotfile = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ].find((item) => item.textContent === 'files.download');
+    expect(downloadDotfile?.disabled).toBe(false);
+    await act(async () => downloadDotfile?.click());
+    await vi.waitFor(() =>
+      expect(mocks.triggerDownload).toHaveBeenCalledOnce(),
+    );
+    expect(mocks.loadBytes).toHaveBeenCalledWith(
+      'device',
+      '/root/.gitignore',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(mocks.triggerDownload.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
+    expect(mocks.triggerDownload.mock.calls[0]?.[1]).toBe('.gitignore');
+    expect(mocks.add).not.toHaveBeenCalled();
+
+    // Oversized download surfaces localized alert without touching the Space.
+    mocks.loadBytes.mockRejectedValueOnce(
+      new DevicePdfLoadError('too_large', 'Too large'),
+    );
+    await openMenu(file.name);
+    const downloadFile = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ].find((item) => item.textContent === 'files.download');
+    await act(async () => downloadFile?.click());
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+        'files.downloadTooLarge:32',
+      ),
+    );
+    expect(mocks.add).not.toHaveBeenCalled();
+  },
+);

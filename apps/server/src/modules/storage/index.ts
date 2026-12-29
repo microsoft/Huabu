@@ -72,6 +72,7 @@ export {
 } from './backends/blob/artifact-image-sizes.js';
 export {
   activateWorkspace,
+  agentExecutionDatabase,
   openWorkspace,
   overlappingWorkspaceDirectories,
   adoptWorkspaceDirectory,

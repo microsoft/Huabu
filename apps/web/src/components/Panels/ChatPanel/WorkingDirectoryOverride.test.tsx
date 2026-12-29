@@ -17,6 +17,7 @@ import { i18n } from '@/i18n';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { WorkingDirectoryOverride } from './WorkingDirectoryOverride';
@@ -36,9 +37,18 @@ let container: HTMLDivElement;
 let root: Root;
 
 async function render(
-  props: React.ComponentProps<typeof WorkingDirectoryOverride>,
+  props: Omit<
+    React.ComponentProps<typeof WorkingDirectoryOverride>,
+    'ownerCanvasId'
+  > & {
+    ownerCanvasId?: string;
+  },
 ) {
-  await act(async () => root.render(<WorkingDirectoryOverride {...props} />));
+  await act(async () =>
+    root.render(
+      <WorkingDirectoryOverride ownerCanvasId="canvas-files" {...props} />,
+    ),
+  );
 }
 
 async function openPopover() {
@@ -79,11 +89,15 @@ async function changePath(value: string) {
 }
 
 beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   await i18n.changeLanguage('en');
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   picker.pick.mockReset();
+  usePanelStore.setState(usePanelStore.getInitialState());
+  usePreviewWorkspaceStore.setState(usePreviewWorkspaceStore.getInitialState());
+  useCanvasStore.setState({ canvasId: 'canvas-files' });
   useAcpProfilesStore.setState({
     connectedDevices: [],
     folderPickerAgentletId: null,
@@ -93,37 +107,76 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('WorkingDirectoryOverride', () => {
   const defaultProps = {
+    ownerCanvasId: 'canvas-files',
     profileWorkingDirPath: '/profiles/default',
     editable: true,
     saving: false,
   };
-  it('browses the exact effective device/path without changing the execution directory', async () => {
-    useCanvasStore.setState({ canvasId: 'canvas-files' });
-    const onSave = vi.fn();
-    await render({
-      ...defaultProps,
-      agentletId: 'frozen-device',
-      effectiveWorkingDirPath: '/frozen/path',
-      editable: false,
-      onSave,
-    });
-    await openPopover();
-    await clickAction('Browse files');
-    expect(usePanelStore.getState()).toMatchObject({
-      leftMode: 'files',
-      isLeftCollapsed: false,
-      filesLocation: {
-        canvasId: 'canvas-files',
+  it.each([
+    { mode: 'canvas' as const, primary: 'canvas-files', route: 'canvas-files' },
+    { mode: 'studio' as const, primary: '', route: '' },
+    { mode: 'studio' as const, primary: 'retained-space', route: '' },
+    { mode: 'studio' as const, primary: 'route-space', route: 'route-space' },
+  ])(
+    'browses the frozen device/path and conversation owner independently of the primary Space (%j)',
+    async ({ mode, primary, route }) => {
+      useCanvasStore.setState({ canvasId: primary });
+      usePreviewWorkspaceStore.setState({
+        mode,
+        canvasId: route,
+        studioWorkspaceId: 'work',
+      });
+      const onSave = vi.fn();
+      await render({
+        ...defaultProps,
+        ownerCanvasId: 'conversation-space',
         agentletId: 'frozen-device',
-        path: '/frozen/path',
-      },
-    });
-    expect(onSave).not.toHaveBeenCalled();
-  });
+        effectiveWorkingDirPath: '/frozen/path',
+        editable: false,
+        onSave,
+      });
+      await openPopover();
+      await clickAction('Browse files');
+      expect(usePanelStore.getState()).toMatchObject({
+        leftMode: 'files',
+        isLeftCollapsed: false,
+        filesLocation: {
+          ...(route ? { canvasId: route } : { workspaceId: 'work' }),
+          ownerCanvasId: 'conversation-space',
+          agentletId: 'frozen-device',
+          path: '/frozen/path',
+        },
+      });
+      expect(document.body.querySelector('textarea')).toBeNull();
+      expect(onSave).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { agentletId: undefined, effectiveWorkingDirPath: '/known' },
+    { agentletId: 'known-device', effectiveWorkingDirPath: null },
+  ])(
+    'disables browsing rather than guessing an unknown execution identity (%j)',
+    async (execution) => {
+      await render({
+        ...defaultProps,
+        ...execution,
+        editable: false,
+        onSave: vi.fn(),
+      });
+      await openPopover();
+      const browse = [...document.body.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Browse files',
+      );
+      expect(browse?.disabled).toBe(true);
+      expect(usePanelStore.getState().filesLocation).toBeNull();
+    },
+  );
 
   it('offers picking only while editing on the confirmed device and saves only on Done', async () => {
     useWorkspaceStore.setState({

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { readAgentSources } from '../../canvas-engine/agentSources.js';
 import {
   classifySpaceInstructionFrame,
   getQuestionNodeStatus,
@@ -40,6 +41,40 @@ export interface TopicClusterableEdge {
   target: string;
 }
 
+/** Computed navigation relationships, never persisted as Canvas edges. */
+export type TopicNavigationRelation =
+  | { kind: 'affinity'; source: string; target: string }
+  | { kind: 'attachment'; source: string; target: string };
+
+/** Recent Agent participation supplies references, not Topic affinities or ownership. */
+export function getAgentSourceAttachmentRelations(
+  nodes: readonly TopicClusterableNode[],
+): TopicNavigationRelation[] {
+  const agentByThread = new Map<string, string>();
+  for (const node of nodes) {
+    if (
+      node.type === 'question' &&
+      typeof node.data.threadId === 'string' &&
+      node.data.threadId.length > 0
+    ) {
+      agentByThread.set(node.data.threadId, node.id);
+    }
+  }
+  const relations: TopicNavigationRelation[] = [];
+  for (const node of nodes) {
+    if (node.type === 'question' || node.type === 'frame') continue;
+    const agents = new Set<string>();
+    for (const source of readAgentSources(node.data)) {
+      const agentId = agentByThread.get(source.threadId);
+      if (agentId) agents.add(agentId);
+    }
+    for (const source of agents) {
+      relations.push({ kind: 'attachment', source, target: node.id });
+    }
+  }
+  return relations;
+}
+
 export interface TopicCluster {
   /** Stable cluster identifier derived from the anchor node (`topic:<anchorNodeId>`). */
   id: string;
@@ -67,6 +102,8 @@ export type TopicWorkingItem =
     };
 
 export interface TopicClusteringResult {
+  /** Directed Agent -> content references, independent of Topic membership. */
+  attachmentsByAgent: ReadonlyMap<string, readonly string[]>;
   /** Working and instruction topic clusters containing related nodes. */
   clusters: TopicCluster[];
   /**
@@ -90,8 +127,12 @@ export interface TopicClusteringResult {
 }
 
 export interface ComputeTopicClustersOptions {
+  /** Affinities are symmetric; attachment source must be an Agent. */
+  virtualRelations?: readonly TopicNavigationRelation[];
   /** Include freehand `sketch` nodes in topic clustering. Defaults to `false`. */
   includeSketches?: boolean;
+  /** Expose Sketch attachments without including Sketches in Topic membership. */
+  includeSketchAttachments?: boolean;
   /**
    * Optional per-node sort-priority floor overrides (for example, latching an
    * unread Agent's status while its Preview tab remains open so marking it
@@ -165,11 +206,12 @@ function lookupActivityOverride(
 }
 
 /**
- * Baseline connection-based topic clustering (Milestone 1).
+ * Connection-based navigation topic clustering.
  *
  * Groups visible Space nodes into connected topic clusters using:
  * - Explicit canvas edges (remapping PDF companion `noteNodeId` endpoints to their PDF node)
  * - Parent Frame membership (`parentId`)
+ * - Optional computed affinities (attachment references remain independent)
  *
  * Prompt and Skill instruction Frames (`classifySpaceInstructionFrame`) keep their own
  * child notes grouped together (`isInstruction: true`), while scoping edges between an
@@ -198,10 +240,18 @@ export function computeTopicClusters(
 
   const candidateNodes: TopicClusterableNode[] = [];
   const candidateById = new Map<string, TopicClusterableNode>();
+  const attachmentCandidateById = new Map<string, TopicClusterableNode>();
   const orderIndexById = new Map<string, number>();
 
   for (const node of nodes) {
     if (ownedPdfNoteToPdf.has(node.id)) continue;
+    if (
+      includeSketches ||
+      options?.includeSketchAttachments ||
+      node.type !== 'sketch'
+    ) {
+      attachmentCandidateById.set(node.id, node);
+    }
     if (!includeSketches && node.type === 'sketch') continue;
     orderIndexById.set(node.id, candidateNodes.length);
     candidateNodes.push(node);
@@ -217,6 +267,7 @@ export function computeTopicClusters(
       standaloneAgentIds: [],
       standaloneAgentsAttentionStatus: 'idle',
       unclusteredNodeIds: [],
+      attachmentsByAgent: new Map(),
     };
   }
 
@@ -247,7 +298,7 @@ export function computeTopicClusters(
         found = currentId;
         break;
       }
-      currentId = candidateById.get(currentId)?.parentId;
+      currentId = attachmentCandidateById.get(currentId)?.parentId;
     }
     for (const id of visited) {
       if (!instructionOwnerById.has(id)) {
@@ -256,7 +307,7 @@ export function computeTopicClusters(
     }
     return found;
   };
-  for (const node of candidateNodes) {
+  for (const node of attachmentCandidateById.values()) {
     resolveInstructionOwner(node.id);
   }
 
@@ -306,13 +357,39 @@ export function computeTopicClusters(
     }
   }
 
-  // 2. Connect nodes linked by non-scoping edges.
+  const attachmentsByAgent = new Map<string, Set<string>>();
+  const addAttachment = (agentId: string, contentId: string) => {
+    if (
+      attachmentCandidateById.get(agentId)?.type !== 'question' ||
+      attachmentCandidateById.get(contentId)?.type === 'question' ||
+      attachmentCandidateById.get(contentId)?.type === 'frame'
+    ) {
+      return;
+    }
+    let attachments = attachmentsByAgent.get(agentId);
+    if (!attachments) {
+      attachments = new Set();
+      attachmentsByAgent.set(agentId, attachments);
+    }
+    attachments.add(contentId);
+  };
+
+  // 2. Connect nodes linked by non-scoping edges or computed affinities.
   const seenUndirectedEdges = new Set<string>();
-  for (const edge of edges) {
+  const relations: Array<{
+    source: string;
+    target: string;
+    kind: 'edge' | TopicNavigationRelation['kind'];
+  }> = [
+    ...edges.map((edge) => ({ ...edge, kind: 'edge' as const })),
+    ...(options?.virtualRelations ?? []),
+  ];
+  for (const edge of relations) {
     const s = ownedPdfNoteToPdf.get(edge.source) ?? edge.source;
     const t = ownedPdfNoteToPdf.get(edge.target) ?? edge.target;
     if (s === t) continue;
-    if (!candidateById.has(s) || !candidateById.has(t)) continue;
+    if (!attachmentCandidateById.has(s) || !attachmentCandidateById.has(t))
+      continue;
 
     // Ignore scoping edges touching Prompt/Skill Frames or crossing an
     // instruction Frame boundary.
@@ -320,13 +397,25 @@ export function computeTopicClusters(
     const ownerT = instructionOwnerById.get(t) ?? null;
     if (ownerS !== ownerT) continue;
 
+    if (edge.kind === 'attachment') {
+      addAttachment(s, t);
+      continue;
+    }
+    if (edge.kind === 'edge') {
+      addAttachment(s, t);
+      addAttachment(t, s);
+    }
+    if (!candidateById.has(s) || !candidateById.has(t)) continue;
+
     const pairKey = s < t ? `${s}\0${t}` : `${t}\0${s}`;
     if (seenUndirectedEdges.has(pairKey)) continue;
     seenUndirectedEdges.add(pairKey);
 
     union(s, t);
-    degree.set(s, (degree.get(s) ?? 0) + 1);
-    degree.set(t, (degree.get(t) ?? 0) + 1);
+    if (edge.kind === 'edge') {
+      degree.set(s, (degree.get(s) ?? 0) + 1);
+      degree.set(t, (degree.get(t) ?? 0) + 1);
+    }
   }
 
   // Group candidate nodes by connected component.
@@ -614,6 +703,12 @@ export function computeTopicClusters(
   );
 
   return {
+    attachmentsByAgent: new Map(
+      Array.from(attachmentsByAgent, ([id, attachments]) => [
+        id,
+        Array.from(attachments),
+      ]),
+    ),
     clusters: [
       ...workingClusters.map((entry) => entry.cluster),
       ...orderedInstructionClusters,

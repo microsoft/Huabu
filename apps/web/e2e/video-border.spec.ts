@@ -215,14 +215,12 @@ for (const theme of ['light', 'dark'] as const) {
         expect(bounds.clipRadius).toBe(bounds.shellRadius);
         expect(bounds.borderRadius).toBe(bounds.shellRadius);
         expect(parseFloat(bounds.playerRadius)).toBeCloseTo(
-          12 * (active ? zoom : 1),
+          Math.max(12, 8 / zoom) * (active ? zoom : 1),
           2,
         );
         expect(bounds.borderColor).toBe(bounds.shellBorderColor);
-        expect(bounds.borderColor).not.toBe('rgba(0, 0, 0, 0)');
-        // Chromium's hit test covers a whole CSS pixel, which can intersect a
-        // corner arc of a couple of pixels at far zoom. Check actual corner paint
-        // there instead.
+        expect(bounds.borderColor).toBe('rgba(0, 0, 0, 0)');
+        // Check actual corner paint at far zoom.
         if (zoom >= 0.5) expect(bounds.cornerInContent).toBe(false);
         else if (state === 'unselected') {
           const screenshot = await page.screenshot();
@@ -247,10 +245,7 @@ for (const theme of ['light', 'dark'] as const) {
               y: bounds.shell.y,
             },
           );
-          // With a corner radius near two pixels, the corner pixel is partly the
-          // antialiased 1px border: up to about 40 levels from the background,
-          // renderer-dependent. An unclipped yellow source pixel would differ
-          // by some 245 levels in blue, which is what this guards against.
+          // An unclipped yellow source pixel would differ by about 245 levels in blue.
           for (let channel = 0; channel < 3; channel++)
             expect(
               Math.abs(

@@ -138,8 +138,10 @@ function processPoints(
  */
 export function SketchOverlay({
   rfInstance,
+  getSuppressedNodes,
 }: {
   rfInstance: ReactFlowInstance | null;
+  getSuppressedNodes: () => ReadonlySet<string>;
 }) {
   const addNode = useCanvasStore((s) => s.addNode);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
@@ -719,7 +721,12 @@ export function SketchOverlay({
       // that stroke, leaving the rest of the (possibly multi-stroke)
       // sketch node intact. If every stroke in a node ends up erased,
       // buildEraseCommands returns a DELETE_NODES command instead.
-      const hits = findSketchStrokeHits(flow.x, flow.y, eraserFlowRadius);
+      const hits = findSketchStrokeHits(
+        flow.x,
+        flow.y,
+        eraserFlowRadius,
+        getSuppressedNodes(),
+      );
       if (hits.length === 0) return;
 
       let changed = false;
@@ -746,7 +753,7 @@ export function SketchOverlay({
           );
       }
     },
-    [rfInstance, eraserFlowRadius],
+    [rfInstance, eraserFlowRadius, getSuppressedNodes],
   );
 
   const commitEraseHits = useCallback(() => {
@@ -756,7 +763,9 @@ export function SketchOverlay({
     if (hitsByNode.size === 0) return;
 
     const commands: CanvasCommand[] = [];
+    const suppressed = getSuppressedNodes();
     for (const [nodeId, strokeIds] of hitsByNode) {
+      if (suppressed.has(nodeId)) continue;
       commands.push(...buildEraseCommands(nodeId as CanvasNodeId, strokeIds));
     }
     if (commands.length === 0) return;
@@ -765,7 +774,7 @@ export function SketchOverlay({
     const store = useCanvasStore.getState();
     if (hasGeometry) store.beginGesture('SET_NODE_GEOMETRY');
     store.executeCommands(commands, 'ui');
-  }, []);
+  }, [getSuppressedNodes]);
 
   const handleEraserPointerDown = useCallback(
     (e: SketchPointer) => {

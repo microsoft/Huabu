@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { getAccentTokens } from '../design/accentTokens';
+import { getAccentTokens, isWhiteAccent } from '../design/accentTokens';
 import { NODE_BORDER_WIDTH } from '../design/nodeBoundary';
 import { NODE_CONTENT_SPACING } from '../design/nodeSpacing';
 
@@ -22,10 +22,11 @@ export const NOTE_TRUNCATION_FADE = `linear-gradient(to top, ${NOTE_SURFACE_BACK
 
 /** Keep the shell and its inherited truncation fade on the same opaque tint. */
 export function noteSurfaceStyle(accent: string | null): CSSProperties {
+  const tokens = accent ? getAccentTokens(accent) : null;
   return {
-    '--note-surface-background': accent
-      ? getAccentTokens(accent).softBg
-      : 'var(--bg-note-surface)',
+    '--note-surface-background': tokens?.softBg ?? 'var(--bg-note-surface)',
+    '--note-table-header-background':
+      accent && !isWhiteAccent(accent) ? tokens?.bg : undefined,
     backgroundColor: NOTE_SURFACE_BACKGROUND,
   } as CSSProperties;
 }

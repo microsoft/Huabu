@@ -55,7 +55,7 @@ for (const [size, radius] of [
     const noteBorderColor = await noteShell.evaluate(
       (element) => getComputedStyle(element).borderTopColor,
     );
-    expect(noteBorderColor).toBe('rgb(90, 149, 144)');
+    expect(noteBorderColor).toBe('rgba(0, 0, 0, 0)');
     for (const type of cardTypes) {
       const shell = page.locator(
         `.react-flow__node-${type} .semantic-lod-node`,
@@ -74,6 +74,7 @@ for (const [size, radius] of [
           reading ? 'reading' : 'overview',
         );
       await expect(shell).toHaveCSS('border-top-color', noteBorderColor);
+      await expect(shell.locator('[data-card-outline]')).toHaveCount(0);
       const inset = type === 'image' || type === 'video' ? 0 : 1;
       const content = shell.locator(':scope > .semantic-lod-content');
       await expect(content).toHaveCSS(

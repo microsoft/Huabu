@@ -61,6 +61,7 @@ import {
 } from '../agent/agent-node-binding.js';
 import { agentThreadResolver } from '../agent/agent-thread-resolver.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
+import { InboxStore } from '../agent/inbox-store.js';
 import { acquireAgentTurn } from '../agent/turn-lease.js';
 import {
   createSpace,
@@ -769,6 +770,20 @@ async function moveCanvasSelectionUnlocked(
                 continue;
               }
               throw new SpaceMoveError('MOVE_AGENT_RUNNING');
+            }
+            if (
+              (await new InboxStore().hasExecutionState(
+                sourceCanvasId,
+                threadId,
+              )) ||
+              (await new InboxStore().hasExecutionState(
+                destinationCanvasId,
+                threadId,
+              ))
+            ) {
+              if (agentNode)
+                runningAgentNodes.push(toAffectedNode(agentNode, members));
+              else throw new SpaceMoveError('MOVE_AGENT_RUNNING');
             }
           }
           if (runningAgentNodes.length > 0) {

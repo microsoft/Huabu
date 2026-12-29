@@ -510,3 +510,25 @@ it('opens a node-free file when no Space is available', () => {
   ).toEqual({ kind: 'file', ...reference });
   expect(useCanvasStore.getState().nodes).toHaveLength(1);
 });
+
+it('does not infer an owner for explicitly unscoped files even with an active Space tab and retained primary', () => {
+  usePreviewWorkspaceStore.getState().openPreviewTarget({
+    kind: 'chat',
+    canvasId: 'other-space',
+    threadId: 'other-thread',
+  });
+
+  const globalTab = openPreviewFile(reference, { canvasId: null });
+  expect(
+    usePreviewWorkspaceStore.getState().workspace.tabs[globalTab].target,
+  ).toEqual({ kind: 'file', ...reference });
+  usePreviewWorkspaceStore.getState().promoteTab(globalTab);
+
+  const ownedTab = openPreviewFile(reference, {
+    canvasId: 'conversation-space',
+  });
+  expect(
+    usePreviewWorkspaceStore.getState().workspace.tabs[ownedTab].target,
+  ).toEqual({ kind: 'file', ...reference, canvasId: 'conversation-space' });
+  expect(ownedTab).not.toBe(globalTab);
+});

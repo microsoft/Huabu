@@ -82,7 +82,7 @@ function durableContext(
   };
 }
 
-function sessionEntry() {
+function sessionEntry(isClosed = false) {
   const prompt = vi.fn(
     async (
       ..._args: unknown[]
@@ -92,7 +92,7 @@ function sessionEntry() {
   );
   return {
     entry: {
-      client: { prompt },
+      client: { prompt, isClosed, shutdown: vi.fn() },
       sessionId: 'fresh_session',
       profileId: 'profile_1',
       namespace: spec.namespace,
@@ -267,6 +267,54 @@ describe('ACP durable history recovery', () => {
       { type: 'error', data: { error: 'ACP connection closed' } },
     ]);
   });
+
+  it.each([
+    {
+      data: { details: 'Model quota exceeded', token: 'private-token' },
+      expected: 'Internal error (-32603): Model quota exceeded',
+    },
+    {
+      data: { details: 'Internal error', message: 'Model unavailable' },
+      expected: 'Internal error (-32603): Model unavailable',
+    },
+    {
+      data: { reason: 'Rate limit exceeded: /private/path?key=private-token' },
+      expected: 'Internal error (-32603): Rate limit exceeded',
+    },
+    {
+      data: {
+        details: 'Authorization: Bearer private-token',
+        message: { nested: 'private request' },
+        reason: 'at prompt (/private/path:123)',
+      },
+      expected: 'Internal error',
+    },
+    { data: { details: 'Internal error' }, expected: 'Internal error' },
+    { data: { details: 'x'.repeat(4096) }, expected: 'Internal error' },
+  ])(
+    'reports only safe prompt details in the event and warning ($#)',
+    async ({ data, expected }) => {
+      const { entry, prompt } = sessionEntry();
+      sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+      prompt.mockRejectedValueOnce(RequestError.internalError(data));
+      const handle = new AcpAgentHandle(spec, {
+        recovery: {
+          authorizeHistoryLoad: async () => ({
+            allowed: true,
+            estimatedSize: 0,
+          }),
+        },
+      });
+      const events = await Array.fromAsync(
+        handle.run(submission, { overlay: emptyAcpOverlay(), logger }),
+      );
+      expect(events).toEqual([{ type: 'error', data: { error: expected } }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { sessionId: entry.sessionId, err: expected },
+        '[acp] session/prompt failed',
+      );
+    },
+  );
 
   it('lets host events still in flight land before the terminal event', async () => {
     const { entry } = sessionEntry();
@@ -476,6 +524,7 @@ describe('ACP durable history recovery', () => {
         },
       },
     });
+
     expect(sessionMocks.ensureAcpSession.mock.calls[1]?.[0]).toMatchObject({
       profileExecutionRevision: 7,
       priorState: {
@@ -508,6 +557,40 @@ describe('ACP durable history recovery', () => {
       }),
       { type: 'text', text: 'current request' },
     ]);
+  });
+
+  it.each([true, false])('guards history (closed: %s)', async (closed) => {
+    const { entry, prompt } = sessionEntry(closed);
+    entry.persistedToDisk = true;
+    acpSessionRegistry.set('machine-a', spec.threadId, entry);
+    const failure = new AcpServiceError(
+      'session_resume_unavailable',
+      'native session is gone',
+    );
+    sessionMocks.ensureAcpSession.mockRejectedValueOnce(failure);
+    const authorizeHistoryLoad = vi.fn(async () => ({
+      allowed: true,
+      estimatedSize: 0,
+    }));
+    const handle = new AcpAgentHandle(
+      spec,
+      durableContext(authorizeHistoryLoad),
+      {
+        getIdleTimeoutSecs: () => {
+          Object.defineProperty(entry.client, 'isClosed', { value: true });
+          return 600;
+        },
+      },
+    );
+    await expect(
+      handle.run(submission, { overlay: emptyAcpOverlay(), logger }).next(),
+    ).rejects.toBe(failure);
+    expect(sessionMocks.ensureAcpSession).toHaveBeenCalledOnce();
+    expect(authorizeHistoryLoad).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(
+      acpSessionRegistry.get('machine-a', spec.threadId, spec.namespace),
+    ).toBe(entry);
   });
 
   it('omits historical image bodies from the text replay', async () => {

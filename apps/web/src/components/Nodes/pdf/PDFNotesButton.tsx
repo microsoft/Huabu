@@ -26,7 +26,7 @@ export function PDFNotesButton({
 }) {
   const { t } = useTranslation();
   const previewSpace = useOptionalPreviewSpace();
-  const label = t('node.pdfNotes');
+  const label = t('node.notes');
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     try {

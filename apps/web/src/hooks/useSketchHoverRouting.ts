@@ -50,9 +50,12 @@ const HOVER_HIT_PX_TOUCH = 16;
 export function useSketchHoverRouting(
   wrapperRef: React.RefObject<HTMLDivElement | null>,
   rfInstanceRef: React.RefObject<ReactFlowInstance | null>,
-  options: { enabled?: boolean } = {},
+  options: {
+    enabled?: boolean;
+    getSuppressedNodes?: () => ReadonlySet<string>;
+  } = {},
 ) {
-  const { enabled = true } = options;
+  const { enabled = true, getSuppressedNodes } = options;
 
   useEffect(() => {
     if (!enabled) return;
@@ -106,7 +109,12 @@ export function useSketchHoverRouting(
       const px =
         pointerType === 'touch' ? HOVER_HIT_PX_TOUCH : HOVER_HIT_PX_MOUSE;
       const hitRadius = px / zoom;
-      const { topmost } = findSketchHits(flow.x, flow.y, hitRadius);
+      const { topmost } = findSketchHits(
+        flow.x,
+        flow.y,
+        hitRadius,
+        getSuppressedNodes?.(),
+      );
       return topmost;
     };
 
@@ -183,5 +191,5 @@ export function useSketchHoverRouting(
       unsubscribe();
       clearHover();
     };
-  }, [enabled, wrapperRef, rfInstanceRef]);
+  }, [enabled, wrapperRef, rfInstanceRef, getSuppressedNodes]);
 }

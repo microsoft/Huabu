@@ -27,6 +27,7 @@
  * to avoid churning every producer with a brand cast.
  */
 
+import type { InboxReceipt } from '../api/agent-inbox.js';
 import type { AgentTurnAccepted } from '../api/agent.js';
 import type { AgentStreamEvent as ProtocolStreamEvent } from '@agenetes/protocol';
 
@@ -214,9 +215,11 @@ export const AGENT_SSE_EVENTS = {
 
 export type AgentHostStreamEvent =
   | AgentStreamEvent
+  | { type: 'received'; data: InboxReceipt }
   | { type: 'accepted'; data: AgentTurnAccepted };
 
 export const AGENT_HOST_SSE_EVENTS = {
   ...AGENT_SSE_EVENTS,
   Accepted: 'accepted',
+  Received: 'received',
 } as const satisfies Record<string, AgentHostStreamEvent['type']>;

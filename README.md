@@ -5,11 +5,9 @@
 	Huabu
 </h1>
 
-<p align="center"><strong>Where you and your agents think together.</strong></p>
+<h3 align="center">Where you and your agents think together.</h3>
 
-<p align="center">
-	<img src="assets/huabu-collaboration.svg" alt="A blue human and three colorful agents organizing connected materials together in a shared Space" width="800" />
-</p>
+<p align="center">Bring in your notes, files, and ideas. Arrange them your way. Let your agents explore, connect, and build on what's there.</p>
 
 <p align="center">
 	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>Download</strong></a> ·
@@ -18,22 +16,24 @@
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
 </p>
 
-Huabu is an infinite canvas where you and your AI agents work side by side. Keep notes, files, conversations, and results together in one Space.
+<p align="center">
+	<img src="assets/huabu-collaboration.svg" alt="A blue human and three colorful agents organizing connected materials together in a shared Space" width="800" />
+</p>
 
-**Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
+Huabu is available on desktop and web. Connect the agents you already use and keep their models, tools, and permissions.
 
 ## Huabu in Action
 
 <table>
   <tr>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">See Progress at a Glance</a></th>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">Sketch What You Mean</a></th>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">Ask Right Where It Matters</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">See progress at a glance</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">Sketch what you mean</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">Point at any detail</a></th>
   </tr>
   <tr>
     <td align="center"><a href="https://microsoft.github.io/Huabu/#agent-progress"><img src="apps/docs/landingpage/media/progress.jpg" width="280" alt="Watch agents update progress on the canvas" /></a></td>
     <td align="center"><a href="https://microsoft.github.io/Huabu/#ink-sketch"><img src="apps/docs/landingpage/media/sketch.jpg" width="280" alt="Watch a town sketch become a storyboard" /></a></td>
-    <td align="center"><a href="https://microsoft.github.io/Huabu/#follow-up"><img src="apps/docs/landingpage/media/comment-on-everything.png" width="280" alt="Comment on notes, images, PDFs, files, web pages and AI replies" /></a></td>
+    <td align="center"><a href="https://microsoft.github.io/Huabu/#follow-up"><img src="apps/docs/landingpage/media/point-16x9.webp" width="280" alt="Point at any detail in notes, images, PDFs, files, web pages and AI replies" /></a></td>
   </tr>
 </table>
 

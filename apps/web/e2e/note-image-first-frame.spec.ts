@@ -289,7 +289,8 @@ test('reserves the ten image boxes before any image response', async ({
           await expect(tab.locator(`${surface} ${IMAGE}`)).toHaveCount(10);
           const boxes = await readGeometry(surface);
           for (const [i, image] of boxes.images.entries()) {
-            expect(image.complete).toBe(false);
+            // The measurer uses local SVGs instead of downloading artifacts.
+            expect(image.complete).toBe(surface === OFFSCREEN);
             expect(
               Math.abs(
                 image.height - (image.width * FIXTURES[i][1]) / FIXTURES[i][0],

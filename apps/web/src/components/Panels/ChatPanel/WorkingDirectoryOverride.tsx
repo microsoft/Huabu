@@ -14,9 +14,11 @@ import { Tooltip } from '@/components/Common/Tooltip';
 import { useAgentletFolderPicker } from '@/hooks/useAgentletFolderPicker';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import useCanvasStore from '@/store/canvasStore';
-import { usePanelStore } from '@/store/panelStore';
+import { resolveFilesScope, usePanelStore } from '@/store/panelStore';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 interface WorkingDirectoryOverrideProps {
+  ownerCanvasId: string;
   agentletId?: string;
   deviceName?: string;
   profileWorkingDirPath: string;
@@ -29,6 +31,7 @@ interface WorkingDirectoryOverrideProps {
 }
 
 export function WorkingDirectoryOverride({
+  ownerCanvasId,
   agentletId,
   deviceName,
   profileWorkingDirPath,
@@ -353,11 +356,17 @@ export function WorkingDirectoryOverride({
               className="mt-2"
               disabled={!agentletId || !effectivePath || busy || isEditing}
               onClick={() => {
-                const canvasId = useCanvasStore.getState().canvasId;
-                if (!canvasId || !agentletId || !effectivePath) return;
-                usePanelStore
-                  .getState()
-                  .openFiles({ canvasId, agentletId, path: effectivePath });
+                if (!agentletId || !effectivePath) return;
+                const scope = resolveFilesScope(
+                  useCanvasStore.getState().canvasId,
+                  usePreviewWorkspaceStore.getState(),
+                );
+                usePanelStore.getState().openFiles({
+                  ...scope,
+                  ownerCanvasId,
+                  agentletId,
+                  path: effectivePath,
+                });
                 dismiss();
               }}
             >

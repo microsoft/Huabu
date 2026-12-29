@@ -347,12 +347,16 @@ for (const { pointerType, preference } of [
         }),
       )
       .toBeLessThan(1);
+    await viewport.evaluate((el) => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    });
     const offset = await viewport.evaluate((el) => el.scrollTop);
     await gesture();
     await expect(note).not.toHaveClass(/selected/);
     await expect(viewport).toHaveAttribute('data-note-touch-reading', 'false');
     await expect(scrollbar).toHaveCount(0);
     expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+    await expect(note.locator('[data-note-truncation-fade]')).toBeVisible();
     await gesture();
     await expect(note).toHaveClass(/selected/);
     expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);

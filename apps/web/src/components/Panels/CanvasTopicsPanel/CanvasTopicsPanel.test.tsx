@@ -22,6 +22,7 @@ import { registerAppNavigate } from '@/utils/appNavigation';
 import { readChatNodesDragData } from '@/utils/io/chatNodeDrop';
 
 import { useSidebarSelectionStore } from '../sidebarMultiSelection';
+import { StudioTopicProximity } from './studioTopicGeometry';
 
 import { CanvasTopicsPanel } from './index';
 
@@ -153,6 +154,509 @@ describe('CanvasTopicsPanel', () => {
     container?.remove();
     root = null;
     container = null;
+  });
+
+  it('keeps only Agent roots with collapsed, shared, all-type attachments without regrouping or changing Active', async () => {
+    const distance = vi.spyOn(StudioTopicProximity.prototype, 'updateSteps');
+    const nodes: Node[] = [
+      {
+        id: 'task',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Task' },
+      },
+      {
+        id: 'a',
+        type: 'question',
+        parentId: 'task',
+        position: { x: 0, y: 0 },
+        data: { label: 'A', threadId: 'ta', lastActivityAt: 200 },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 3000, y: 0 },
+        data: { label: 'B', threadId: 'tb', lastActivityAt: 100 },
+      },
+      {
+        id: 'c',
+        type: 'question',
+        position: { x: 6000, y: 0 },
+        data: { label: 'C', threadId: 'tc' },
+      },
+      {
+        id: 'shared',
+        type: 'note',
+        position: { x: 9000, y: 0 },
+        data: {
+          label: 'Shared',
+          content: 'Shared resource',
+          agentSources: [
+            { threadId: 'ta', kind: 'create', at: 1 },
+            { threadId: 'tb', kind: 'update', at: 2 },
+          ],
+        },
+      },
+      {
+        id: 'ink',
+        type: 'sketch',
+        position: { x: 9000, y: 500 },
+        data: { label: 'Ink' },
+      },
+      {
+        id: 'loose',
+        type: 'note',
+        position: { x: 12_000, y: 0 },
+        data: { label: 'Loose' },
+      },
+      {
+        id: 'static',
+        type: 'frame',
+        position: { x: 15_000, y: 0 },
+        data: { label: 'Static' },
+      },
+      {
+        id: 'static-note',
+        type: 'note',
+        parentId: 'static',
+        position: { x: 0, y: 0 },
+        data: { label: 'Static note' },
+      },
+    ];
+    const edges: Edge[] = [{ id: 'ink-source', source: 'ink', target: 'a' }];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const rows = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>('[data-topic-row]') ?? [],
+      );
+    const ids = () =>
+      rows().map((row) => row.dataset.testid?.replace('topic-node-', ''));
+    const agent = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+    const sectionIds = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-section-topic:"]',
+        ) ?? [],
+      ).map((row) => row.dataset.testid);
+    const active = () =>
+      container?.querySelector('[data-testid="studio-active-agents"]')
+        ?.textContent;
+    const originalSections = sectionIds();
+    const originalActive = active();
+    const originalWork = distance.mock.calls.length;
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('ink')).toBeNull();
+    expect(agent('loose')).not.toBeNull();
+
+    act(() => useLayerFilterStore.getState().toggleKey('question'));
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    expect(sectionIds()).toEqual(['topic-section-topic:task']);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('false');
+    expect(active()).toBe(originalActive);
+    expect(useSearchStore.getState().nodeTypes).toEqual(['question']);
+    act(() => {
+      agent('a')?.focus();
+      agent('a')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      );
+    });
+    expect(ids()).toEqual(['a', 'shared', 'ink', 'b', 'c']);
+    act(() =>
+      agent('b')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      ),
+    );
+    expect(ids()).toEqual(['a', 'shared', 'ink', 'b', 'shared', 'c']);
+    const shared = rows().filter(
+      (row) => row.dataset.testid === 'topic-node-shared',
+    );
+    expect(shared[0].dataset.topicRow).not.toBe(shared[1].dataset.topicRow);
+    act(() => {
+      shared[0].click();
+      shared[1].focus();
+      shared[1].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    act(() => {
+      agent('c')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'shared',
+      'c',
+    ]);
+    expect(
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs).filter(
+        (tab) => tab.target.kind === 'node' && tab.target.nodeId === 'shared',
+      ),
+    ).toHaveLength(1);
+    act(() => {
+      agent('ink')?.focus();
+      agent('ink')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(agent('a'));
+    act(() =>
+      agent('a')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      ),
+    );
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(distance.mock.calls.length).toBe(originalWork);
+
+    act(() => useSearchStore.setState({ query: 'Agent' }));
+    expect(rows()).toEqual([]);
+    expect(useSearchStore.getState().nodeTypes).toEqual(['question']);
+    act(() => useSearchStore.setState({ query: '' }));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    const resumedWork = distance.mock.calls.length;
+    act(() => useLayerFilterStore.getState().toggleKey('note'));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('ink')).toBeNull();
+    expect(agent('loose')).not.toBeNull();
+    act(() => useLayerFilterStore.getState().toggleKey('note'));
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('false');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    act(() => useLayerFilterStore.getState().resetFilters());
+    expect(sectionIds()).toEqual(originalSections);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(distance.mock.calls.length).toBe(resumedWork);
+    expect(useCanvasStore.getState().nodes).toEqual(nodes);
+    expect(useCanvasStore.getState().edges).toEqual(edges);
+    distance.mockRestore();
+  });
+
+  it('restores focus when Agent filtering removes a row but leaves toolbar focus alone', async () => {
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'loose',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Loose' },
+        },
+      ],
+      edges: [],
+    });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const note = () =>
+      container?.querySelector<HTMLElement>('[data-testid="topic-node-loose"]');
+    act(() => {
+      note()?.focus();
+      useLayerFilterStore.getState().toggleKey('question');
+    });
+    expect(document.activeElement?.getAttribute('data-topic-space')).toBe(
+      'space-1',
+    );
+    act(() => useLayerFilterStore.getState().resetFilters());
+    const toolbar = container?.querySelector<HTMLElement>(
+      '[data-layer-filter-bar] button',
+    );
+    expect(toolbar).not.toBeNull();
+    act(() => {
+      note()?.focus();
+      toolbar?.focus();
+      useLayerFilterStore.getState().toggleKey('question');
+    });
+    expect(document.activeElement).toBe(toolbar);
+  });
+
+  it('offers the Agent filter from remote summaries without eagerly loading collapsed Spaces', async () => {
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: '', nodes: [], edges: [] });
+    useWorkspaceStore.setState({ spaceTitles: { remote: 'Remote' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1');
+    useHiddenSpacesStore.setState({
+      hiddenCanvasIds: ['remote'],
+      showHiddenSpaces: true,
+    });
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'remote',
+        title: 'Remote',
+        updatedAt: 1,
+        agents: [
+          {
+            nodeId: 'remote-agent',
+            threadId: 'tr',
+            title: 'Remote Agent',
+            status: 'idle',
+            lastActivityAt: 1,
+          },
+        ],
+      },
+    ];
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const filterMenu = container?.querySelector<HTMLElement>(
+      '[data-layer-filter-chips] button',
+    );
+    expect(filterMenu).not.toBeNull();
+    await act(async () => filterMenu?.click());
+    const agentFilter = document.querySelector<HTMLElement>(
+      '[role="menuitemcheckbox"]',
+    );
+    expect(agentFilter?.textContent).toContain('Agent');
+    act(() => agentFilter?.click());
+    expect(useLayerFilterStore.getState().selectedKeys).toEqual(
+      new Set(['question']),
+    );
+    expect(mocks.getCanvas).not.toHaveBeenCalled();
+    expect(
+      container?.querySelector('[data-testid="topic-space-remote"]'),
+    ).not.toBeNull();
+    expect(
+      container
+        ?.querySelector('[data-testid="topic-space-remote"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
+  it('refreshes participation attachments across Topics without distance work or stale source references', async () => {
+    const distance = vi.spyOn(StudioTopicProximity.prototype, 'updateSteps');
+    const sources = [
+      { threadId: 'ta', kind: 'create', at: 1 },
+      { threadId: 'tb', kind: 'update', at: 2 },
+    ];
+    const nodes: Node[] = [
+      {
+        id: 'a',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: { label: 'A', threadId: 'ta' },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 3000, y: 0 },
+        data: { label: 'B', threadId: 'tb' },
+      },
+      {
+        id: 'n',
+        type: 'note',
+        position: { x: 6000, y: 0 },
+        data: { label: 'Note' },
+      },
+    ];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges: [] });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const referenceCount = () =>
+      container?.querySelectorAll('[data-testid="topic-node-n"]').length;
+    const agent = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+    const updateSources = (agentSources: typeof sources) => {
+      act(() =>
+        useCanvasStore.setState({
+          nodes: useCanvasStore
+            .getState()
+            .nodes.map((node) =>
+              node.id === 'n'
+                ? { ...node, data: { ...node.data, agentSources } }
+                : node,
+            ),
+        }),
+      );
+    };
+    const initialWork = distance.mock.calls.length;
+    expect(initialWork).toBe(1);
+    updateSources(sources);
+    expect(referenceCount()).toBe(2);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBe('true');
+    expect(agent('b')?.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      container?.querySelector('[data-testid="topic-section-unclustered"]'),
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-testid^="topic-section-topic:"]'),
+    ).toBeNull();
+    updateSources(
+      [...sources]
+        .reverse()
+        .map((source) => ({ ...source, at: 10, turn: 'new-turn' })),
+    );
+    expect(referenceCount()).toBe(2);
+    act(() =>
+      useCanvasStore.setState({
+        nodes: useCanvasStore
+          .getState()
+          .nodes.map((node) =>
+            node.id === 'b'
+              ? { ...node, data: { ...node.data, threadId: 'replacement' } }
+              : node,
+          ),
+      }),
+    );
+    expect(referenceCount()).toBe(1);
+    expect(agent('b')?.getAttribute('aria-expanded')).toBeNull();
+    updateSources(
+      sources.map((source) =>
+        source.threadId === 'tb'
+          ? { ...source, threadId: 'replacement' }
+          : source,
+      ),
+    );
+    expect(referenceCount()).toBe(2);
+    act(() =>
+      useCanvasStore.setState({
+        edges: [{ id: 'explicit', source: 'n', target: 'a' }],
+      }),
+    );
+    updateSources([{ threadId: 'replacement', kind: 'update', at: 3 }]);
+    expect(referenceCount()).toBe(2);
+    act(() => useCanvasStore.setState({ edges: [] }));
+    expect(referenceCount()).toBe(1);
+    expect(agent('a')?.getAttribute('aria-expanded')).toBeNull();
+    updateSources([]);
+    expect(referenceCount()).toBe(1);
+    expect(agent('b')?.getAttribute('aria-expanded')).toBeNull();
+    expect(
+      container?.querySelector('[data-testid="topic-section-unclustered"]'),
+    ).not.toBeNull();
+    expect(distance.mock.calls.length).toBe(initialWork);
+    expect(useCanvasStore.getState().edges).toEqual([]);
+    expect(
+      useCanvasStore
+        .getState()
+        .nodes.some((node) => node.selected || node.parentId),
+    ).toBe(false);
+    distance.mockRestore();
+  });
+
+  it('expands shared direct attachments in spatial order and refreshes without reopening the Space', async () => {
+    const nodes: Node[] = [
+      {
+        id: 'a',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: { label: 'Agent A', threadId: 'ta', lastActivityAt: 200 },
+      },
+      {
+        id: 'b',
+        type: 'question',
+        position: { x: 1000, y: 0 },
+        data: { label: 'Agent B', threadId: 'tb', lastActivityAt: 100 },
+      },
+      {
+        id: 'shared',
+        type: 'note',
+        position: { x: 0, y: 100 },
+        data: { label: 'Shared', content: 'Shared content' },
+      },
+      {
+        id: 'other',
+        type: 'note',
+        position: { x: 0, y: 200 },
+        data: { label: 'Other', content: 'Other content' },
+      },
+    ];
+    const edges: Edge[] = [
+      { id: 'a-shared', source: 'a', target: 'shared' },
+      { id: 'b-shared', source: 'shared', target: 'b' },
+      { id: 'a-other', source: 'a', target: 'other' },
+    ];
+    usePanelStore.setState({ isStudio: true, isRightCollapsed: false });
+    useCanvasStore.setState({ canvasId: 'space-1', nodes, edges });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const rows = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>('[data-topic-row]') ?? [],
+      );
+    const ids = () =>
+      rows().map((row) => row.dataset.testid?.replace('topic-node-', ''));
+    expect(ids()).toEqual(['a', 'shared', 'other', 'b', 'shared']);
+    const shared = rows().filter(
+      (row) => row.dataset.testid === 'topic-node-shared',
+    );
+    expect(shared[0].dataset.topicRow).not.toBe(shared[1].dataset.topicRow);
+    act(() => {
+      shared[1].focus();
+      shared[1].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
+      );
+    });
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'topic-node-b',
+    );
+    act(() => {
+      rows()[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      );
+    });
+    expect(ids()).toEqual(['a', 'b', 'shared']);
+    act(() => {
+      rows()[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+      );
+      shared[1].click();
+    });
+    expect(ids()).toEqual(['a', 'shared', 'other', 'b', 'shared']);
+    act(() => {
+      rows()[4].click();
+      rows()[2].dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(new Set(useSidebarSelectionStore.getState().selectedIds)).toEqual(
+      new Set(['other', 'b', 'shared']),
+    );
+    act(() => rows()[1].click());
+    expect(
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs).filter(
+        (tab) => tab.target.kind === 'node' && tab.target.nodeId === 'shared',
+      ),
+    ).toHaveLength(1);
+    act(() => {
+      useCanvasStore.setState({
+        nodes: nodes.map((node) =>
+          node.id === 'other' ? { ...node, position: { x: 0, y: 50 } } : node,
+        ),
+      });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(ids()).toEqual(['a', 'other', 'shared', 'b', 'shared']);
+    act(() => {
+      rows()
+        .find((row) => row.dataset.testid === 'topic-node-b')
+        ?.focus();
+      useCanvasStore.setState({
+        edges: edges.filter((edge) => edge.id !== 'b-shared'),
+      });
+    });
+    expect(ids().filter((id) => id === 'shared')).toHaveLength(1);
+    expect(
+      rows()
+        .find((row) => row.dataset.testid === 'topic-node-b')
+        ?.getAttribute('aria-expanded'),
+    ).toBeNull();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'topic-node-b',
+    );
+    expect(useCanvasStore.getState().nodes.some((node) => node.selected)).toBe(
+      false,
+    );
+    expect(
+      useCanvasStore.getState().nodes.every((node) => !node.parentId),
+    ).toBe(true);
   });
 
   it('renders topic clusters, standalone Agents, and unclustered nodes and opens previews on click', () => {
@@ -880,7 +1384,7 @@ describe('CanvasTopicsPanel', () => {
         {
           id: 'node-space-preview',
           type: 'spacePreview',
-          position: { x: 400, y: 0 },
+          position: { x: 4000, y: 0 },
           data: { label: '', targetCanvasId: 'child-space-1' },
         },
       ],
@@ -1111,8 +1615,8 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'prompt-frame',
         type: 'frame',
-        position: { x: 300, y: 0 },
-        data: { label: 'prompt: hidden rules' },
+        position: { x: 3000, y: 0 },
+        data: { label: 'prompt: hidden rules', labelSource: 'user' },
       },
       {
         id: 'prompt-note',
@@ -1124,13 +1628,13 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'note-4',
         type: 'note',
-        position: { x: 600, y: 80 },
+        position: { x: 6000, y: 4000 },
         data: { label: 'Note 4', content: '# 4' },
       },
       {
         id: 'note-3',
         type: 'note',
-        position: { x: 600, y: 0 },
+        position: { x: 6000, y: 0 },
         data: { label: 'Note 3', content: '# 3' },
       },
     ];
@@ -1937,7 +2441,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-unread-old',
         type: 'question',
-        position: { x: 0, y: 200 },
+        position: { x: 0, y: 2000 },
         data: {
           label: 'Older unread Agent',
           threadId: 'studio-thread-old',
@@ -1949,7 +2453,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-viewed-agent',
         type: 'question',
-        position: { x: 0, y: 400 },
+        position: { x: 0, y: 4000 },
         data: {
           label: 'Recently active Agent',
           threadId: 'studio-thread-viewed',
@@ -1961,7 +2465,7 @@ describe('CanvasTopicsPanel', () => {
       {
         id: 'studio-note',
         type: 'note',
-        position: { x: 300, y: 0 },
+        position: { x: 3000, y: 0 },
         data: { label: 'Workspace note', content: 'Notes' },
       },
     ];

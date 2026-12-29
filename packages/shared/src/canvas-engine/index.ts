@@ -229,6 +229,8 @@ export {
 export {
   stripMarkdown,
   markdownExcerptParagraphs,
+  markdownExcerptRows,
+  type MarkdownExcerptRow,
   markdownSearchTarget,
   markdownSummaryBlocks,
 } from './utils/markdown.js';

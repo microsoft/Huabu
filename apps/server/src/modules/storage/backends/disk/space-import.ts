@@ -31,6 +31,7 @@ import {
   SAVE_DIR_NAME,
   SPACE_JSON_FILENAME,
 } from './layout.js';
+import { resolveDirectChildPath } from '../../../../utils/fs.js';
 import { toSafeFilename } from '../../../../utils/naming.js';
 import { getWorkspacePath } from '../../../workspace.js';
 
@@ -79,7 +80,11 @@ export interface DiskSpaceImport {
  * record reader's self-heal as one titled after its own directory.
  */
 export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
-  const stagingDirectory = path.join(getWorkspacePath(), `.import-${canvasId}`);
+  const workspaceRoot = getWorkspacePath();
+  const stagingDirectory = resolveDirectChildPath(
+    workspaceRoot,
+    `.import-${canvasId}`,
+  );
 
   return {
     stagingDirectory,
@@ -133,15 +138,19 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
         recursive: true,
         force: true,
       });
+      // Imported conversations must not inherit executable queue/scheduler state.
+      await rm(path.join(stagingDirectory, '.ext', 'huabu.agentexecution'), {
+        recursive: true,
+        force: true,
+      });
 
       await mkdir(path.dirname(stagingDirectory), { recursive: true });
       // The name was chosen free a moment ago; check again right before the
       // move, because `rename` onto an existing empty directory replaces it.
-      const workspaceRoot = path.resolve(getWorkspacePath());
-      const target = path.resolve(workspaceRoot, directoryName);
-      if (!target.startsWith(`${workspaceRoot}${path.sep}`)) {
-        throw new Error(`Refusing to leave the Workspace: ${directoryName}`);
+      if (getWorkspacePath() !== workspaceRoot) {
+        throw new Error('Workspace changed during Space import');
       }
+      const target = resolveDirectChildPath(workspaceRoot, directoryName);
       if (existsSync(target)) {
         throw new Error(`Cannot import over existing path: ${directoryName}`);
       }

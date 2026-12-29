@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowDown } from 'lucide-react';
+import deepEqual from 'fast-deep-equal';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   memo,
   useCallback,
@@ -19,12 +20,14 @@ import { Loading } from '@/components/Common/Loading';
 import { ThinkingIndicator } from '@/components/Common/ThinkingIndicator';
 import { ToastCard } from '@/components/Common/Toast';
 import { hashSearchSource } from '@/hooks/useSearchSource';
+import { responseState, failedMessageActions } from '@/store/chatDelivery';
 import {
   historyMessageIds,
   supersededFailedStarts,
 } from '@/store/chatHistoryCache';
 import {
   captureMessageListScrollAnchor,
+  messageAnchorDelta,
   readMessageListScrollBookmark,
   rememberMessageListScrollAnchor,
 } from '@/store/previewWorkspace/scrollMemory';
@@ -58,9 +61,11 @@ interface MessageListProps {
   stopping?: boolean;
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
+  steerRequestId?: string;
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
+  onRemoveFailed?: (canvasId: string, id: string) => void;
   hasOlderHistory?: boolean;
   isLoadingOlderHistory?: boolean;
   olderHistoryError?: string;
@@ -76,7 +81,7 @@ interface MessageListProps {
   openPosition?: MessageListPreferredPosition;
   /**
    * A turn to open on instead of `openPosition`, by its history id: the
-   * list goes to the turn's first message and tints its bubble for a moment.
+   * list goes to the turn's first user message and briefly tints its bubble.
    * A turn older than what is loaded is read first; one that cannot be
    * found leaves the list at `openPosition`.
    */
@@ -88,16 +93,11 @@ interface MessageListProps {
 const EMPTY_PAGES: ChatHistoryPage[] = [];
 /** How long the turn a conversation was opened on stays marked. */
 const TURN_MARK_MS = 2400;
-
-/** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
-function isOfTurn(messageId: string, turn: string): boolean {
-  return messageId.startsWith(`${turn}:`);
-}
+const WAITING_FOR_AI_DELAY_MS = 300;
 
 /**
  * The id of the first message that is not in the history yet: the opening
- * of a turn still running on the device that started it, whose messages
- * keep their local ids until the history names them.
+ * of a turn still running on the device that started it.
  */
 function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   let start: string | undefined;
@@ -111,13 +111,49 @@ function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   return start;
 }
 
-/** The id of a turn's first message among `ids`, if any of it is there. */
-function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
-  return ids.find((id) => isOfTurn(id, turn));
+/** Stable local user IDs need not carry the history turn's prefix. */
+function firstOfTurn(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, ChatMessage>,
+  pages: readonly ChatHistoryPage[],
+  turn: string,
+): string | undefined {
+  const evictedUsers = new Map<string, string>();
+  for (const page of pages) {
+    if (page.loaded) continue;
+    for (const [, id, turnId] of page.requestIds ?? [])
+      if (turnId) evictedUsers.set(id, turnId);
+  }
+  let fallback: string | undefined;
+  for (const id of ids) {
+    const message = byId.get(id);
+    const turnId = message?.historyTurnId ?? evictedUsers.get(id);
+    if (turnId !== undefined ? turnId !== turn : !id.startsWith(`${turn}:`))
+      continue;
+    if (!message || message.role === 'user') return id;
+    fallback ??= id;
+  }
+  return fallback;
 }
 const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
+
+function WaitingForAIStatus({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const deadline = since + WAITING_FOR_AI_DELAY_MS;
+  const [visible, setVisible] = useState(() => Date.now() >= deadline);
+  useEffect(() => {
+    if (visible) return;
+    const timer = setTimeout(() => setVisible(true), deadline - Date.now());
+    return () => clearTimeout(timer);
+  }, [deadline, visible]);
+  return visible ? (
+    <span className="text-fg-muted inline-block text-sm" role="status">
+      {t('chat.waitingForAI')}
+    </span>
+  ) : null;
+}
 
 function StaticPlaceholder() {
   return (
@@ -168,8 +204,10 @@ function VirtualMessageList({
   stopping = false,
   isHistoryLoading,
   isHistoryReady = true,
+  steerRequestId,
   hideAIActions,
   onRetry,
+  onRemoveFailed,
   hasOlderHistory,
   isLoadingOlderHistory,
   olderHistoryError,
@@ -188,6 +226,7 @@ function VirtualMessageList({
 }: MessageListProps) {
   const { t } = useTranslation();
   const list = useRef<VirtuosoHandle>(null);
+  const responseRow = useRef<HTMLDivElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [listHeight, setListHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -230,6 +269,21 @@ function VirtualMessageList({
     });
   }
   const [away, setAway] = useState(false);
+  const [readingRow, setReadingRow] = useState<{
+    id: string;
+    clipped: boolean;
+  }>();
+  const previousQuestion = useMemo(() => {
+    if (!readingRow) return;
+    const top = ids.indexOf(readingRow.id);
+    for (let i = readingRow.clipped ? top : top - 1; i >= 0; i--) {
+      const id = ids[i];
+      if (!id) break;
+      const message = byId.get(id);
+      if (!message) break;
+      if (message.role === 'user' && !superseded.has(id)) return id;
+    }
+  }, [readingRow, ids, byId, superseded]);
   const updateAway = useCallback(() => {
     if (!scroller) return;
     const gap =
@@ -263,14 +317,10 @@ function VirtualMessageList({
   );
   const bottomRequest = useRef(false);
   const following = useRef(false);
+  const followingSteer = useRef<string | undefined>(undefined);
   const atBottom = useRef(true);
-  const latestUser = (() => {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      if (messages[index]?.role === 'user') return messages[index];
-    }
-    return undefined;
-  })();
-  const previousUserId = useRef(latestUser?.id);
+  const latestUser = messages.findLast((message) => message.role === 'user');
+  const previousUser = useRef(latestUser);
   const historyWasReady = useRef(isHistoryReady && !isHistoryLoading);
   const placementRequest = useRef(false);
   const targetIndex = useRef(0);
@@ -281,7 +331,6 @@ function VirtualMessageList({
   const anchorCorrectionUntil = useRef(0);
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekLoading, setSeekLoading] = useState(false);
-  const [seekPending, setSeekPending] = useState(false);
   const [visibleMissing, setVisibleMissing] = useState(false);
   const touchY = useRef<number | undefined>(undefined);
   const positionDeadline = useRef(0);
@@ -323,13 +372,23 @@ function VirtualMessageList({
     reportLatestVisible();
     return () => onLatestVisibleChange?.(false);
   }, [reportLatestVisible, messages, isSeeking]);
-  useLayoutEffect(() => {
-    if (anchor.current && !ids.includes(anchor.current.messageId)) {
-      const reconciled = readMessageListScrollBookmark(viewKey);
-      if (reconciled && ids.includes(reconciled.messageId))
-        anchor.current = reconciled;
-    }
-  }, [ids, viewKey]);
+  const updateReadingRow = useCallback(
+    (next: NonNullable<typeof anchor.current>) => {
+      const id = next.messageId;
+      const clipped = next.offsetTop < -1;
+      setReadingRow((row) =>
+        row?.id === id && row.clipped === clipped ? row : { id, clipped },
+      );
+    },
+    [],
+  );
+  const updateReadingAnchor = useCallback(
+    (next: NonNullable<typeof anchor.current>) => {
+      anchor.current = next;
+      updateReadingRow(next);
+    },
+    [updateReadingRow],
+  );
 
   const saveAnchor = useCallback(() => {
     if (
@@ -342,56 +401,91 @@ function VirtualMessageList({
       return;
     const next = captureMessageListScrollAnchor(scroller);
     if (!next) return;
-    anchor.current = next;
-    rememberMessageListScrollAnchor(scroller, viewKey);
-  }, [scroller, viewKey]);
+    updateReadingAnchor(next);
+    rememberMessageListScrollAnchor(scroller, viewKey, next);
+  }, [scroller, viewKey, updateReadingAnchor]);
 
-  const correctAnchor = useCallback(() => {
+  useLayoutEffect(() => {
+    if (!anchor.current || ids.includes(anchor.current.messageId)) return;
+    // Completion can replace live IDs without emitting a scroll event.
+    const reconciled = readMessageListScrollBookmark(viewKey);
+    if (reconciled && ids.includes(reconciled.messageId)) {
+      updateReadingAnchor(reconciled);
+      return;
+    }
     if (
       !scroller ||
-      !active.current ||
-      !scroller.clientHeight ||
-      seeking.current ||
-      scrollbarDragging.current
+      !isActive ||
+      !ready.current ||
+      positioning.current ||
+      !ids.length
     )
       return;
-    if (bottomRequest.current || following.current) {
-      anchorCorrectionUntil.current = performance.now() + 200;
-      scroller.scrollTop = scroller.scrollHeight;
-      atBottom.current = true;
-      return;
-    }
-    if (!anchor.current) return;
-    const saved = anchor.current;
-    const row = Array.from(
-      scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'),
-    ).find((element) => element.dataset.chatMessageId === saved.messageId);
-    if (row) {
+    // Edited responses can have no alias. Virtuoso and the rich-text
+    // renderer can mount the replacement in separate commits.
+    const obsolete = anchor.current;
+    const captureReplacement = () => {
+      if (anchor.current !== obsolete) return true;
+      const next = captureMessageListScrollAnchor(scroller);
+      if (!next || !ids.includes(next.messageId)) return false;
+      updateReadingAnchor(next);
+      rememberMessageListScrollAnchor(scroller, viewKey, next);
+      return true;
+    };
+    if (captureReplacement()) return;
+    const observer = new MutationObserver(() => {
+      if (captureReplacement()) observer.disconnect();
+    });
+    observer.observe(scroller, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [ids, viewKey, updateReadingAnchor, scroller, isActive]);
+
+  const correctAnchor = useCallback(
+    (keepBottom = false) => {
       if (
-        placementRequest.current &&
-        !currentMessages.current.has(saved.messageId)
+        !scroller ||
+        !active.current ||
+        !scroller.clientHeight ||
+        seeking.current ||
+        scrollbarDragging.current
       )
         return;
-      if (
-        placementRequest.current &&
-        row.getBoundingClientRect().height <= -saved.offsetTop
-      )
-        return;
-      const delta =
-        row.getBoundingClientRect().top -
-        scroller.getBoundingClientRect().top -
-        saved.offsetTop;
-      if (Math.abs(delta) > 0.5) {
+      if (keepBottom || bottomRequest.current || following.current) {
         anchorCorrectionUntil.current = performance.now() + 200;
-        scroller.scrollTop += delta;
+        scroller.scrollTop = scroller.scrollHeight;
+        atBottom.current = true;
+        return;
       }
-    } else if (placementRequest.current) {
-      list.current?.scrollToIndex({
-        index: targetIndex.current,
-        align: 'start',
-      });
-    }
-  }, [scroller]);
+      if (!anchor.current) return;
+      const saved = anchor.current;
+      const row = Array.from(
+        scroller.querySelectorAll<HTMLElement>('[data-chat-message-id]'),
+      ).find((element) => element.dataset.chatMessageId === saved.messageId);
+      if (row) {
+        if (
+          placementRequest.current &&
+          !currentMessages.current.has(saved.messageId)
+        )
+          return;
+        const delta = messageAnchorDelta(
+          row,
+          scroller.getBoundingClientRect().top,
+          saved,
+          placementRequest.current,
+        );
+        if (Math.abs(delta) > 0.5) {
+          anchorCorrectionUntil.current = performance.now() + 200;
+          scroller.scrollTop += delta;
+        }
+      } else if (placementRequest.current) {
+        list.current?.scrollToIndex({
+          index: targetIndex.current,
+          align: 'start',
+        });
+      }
+    },
+    [scroller],
+  );
 
   const settlePosition = useCallback(() => {
     cancelAnimationFrame(pendingFrame.current);
@@ -442,6 +536,7 @@ function VirtualMessageList({
     setSoughtTurn(undefined);
     fillingLatest.current = false;
     following.current = false;
+    followingSteer.current = undefined;
     lastScrollTop.current = scroller?.scrollTop ?? 0;
     anchorCorrectionUntil.current = 0;
     allowHistoryLoad.current = true;
@@ -476,6 +571,7 @@ function VirtualMessageList({
     () => ({
       enter: (velocity: number) => {
         if (
+          !seekLoading ||
           !allowHistoryLoad.current ||
           placementRequest.current ||
           positioning.current ||
@@ -486,7 +582,6 @@ function VirtualMessageList({
         takeControl();
         seeking.current = true;
         setIsSeeking(true);
-        setSeekPending(true);
         return true;
       },
       exit: (velocity: number) => {
@@ -497,11 +592,11 @@ function VirtualMessageList({
         return true;
       },
     }),
-    [saveAnchor, takeControl],
+    [saveAnchor, seekLoading, takeControl],
   );
 
   const jump = useCallback(
-    (id?: string, offset = 0) => {
+    (id?: string, bookmark?: typeof anchor.current) => {
       const index = id ? ids.indexOf(id) : ids.length - 1;
       if (index < 0) return;
       if (id) following.current = false;
@@ -511,44 +606,66 @@ function VirtualMessageList({
       targetIndex.current = index;
       bottomRequest.current = !id;
       positionDeadline.current = performance.now() + 500;
-      anchor.current = id ? { messageId: id, offsetTop: offset } : undefined;
+      // A second navigation click can arrive before the target settles.
+      if (id) updateReadingAnchor(bookmark ?? { messageId: id, offsetTop: 0 });
+      else anchor.current = undefined;
       list.current?.scrollToIndex({
         index,
         align: id ? 'start' : 'end',
         offset: 0,
         behavior: 'auto',
       });
-      setHasNew(false);
+      if (!id) setHasNew(false);
       settlePosition();
     },
-    [ids, settlePosition],
+    [ids, settlePosition, updateReadingAnchor],
+  );
+
+  useLayoutEffect(
+    () => () => {
+      followingSteer.current = undefined;
+    },
+    [activationId, isActive],
   );
 
   useLayoutEffect(() => {
-    const newUser = latestUser?.id !== previousUserId.current;
-    previousUserId.current = latestUser?.id;
+    const newUser =
+      latestUser?.id !== previousUser.current?.id ||
+      (latestUser &&
+        !latestUser.historyTurnId &&
+        latestUser.requestId !== previousUser.current?.requestId);
+    previousUser.current = latestUser;
     const wasReady = historyWasReady.current;
     historyWasReady.current = isHistoryReady && !isHistoryLoading;
-    if (
-      !isActive ||
-      !wasReady ||
-      !isHistoryReady ||
-      isHistoryLoading ||
-      search ||
-      localFind
-    )
+    if (!isActive || search || localFind) {
+      followingSteer.current = undefined;
       return;
-    if (
-      newUser &&
+    }
+    // Hydration releases the live scroll anchor. Only the same Steer may
+    // resume following, and takeControl cancels that intent during the gap.
+    if (steerRequestId && following.current)
+      followingSteer.current = steerRequestId;
+    if (!historyWasReady.current) return;
+    const resumedSteer =
+      followingSteer.current &&
       latestUser &&
-      (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
-      atBottom.current
+      latestUser.historyTurnId &&
+      latestUser.requestId === followingSteer.current;
+    if (resumedSteer || !steerRequestId) followingSteer.current = undefined;
+    if (!wasReady && !resumedSteer) return;
+    if (
+      resumedSteer ||
+      (newUser &&
+        latestUser &&
+        (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
+        atBottom.current)
     )
       following.current = true;
     if (following.current) jump();
   }, [
     messages,
     latestUser,
+    steerRequestId,
     isActive,
     isHistoryReady,
     isHistoryLoading,
@@ -582,13 +699,15 @@ function VirtualMessageList({
     if (saved && !ids.includes(saved.messageId)) {
       const reconciled = readMessageListScrollBookmark(viewKey);
       if (reconciled && ids.includes(reconciled.messageId)) {
-        anchor.current = reconciled;
+        updateReadingAnchor(reconciled);
         saved = reconciled;
       }
     }
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
-      const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      const turnStart = openTurn
+        ? firstOfTurn(ids, byId, historyPages, openTurn)
+        : undefined;
       // A turn still running on the device that started it is not in the
       // history yet, so its messages do not carry its id. Only when no
       // older history is left unread is a turn that is not among the loaded
@@ -614,11 +733,11 @@ function VirtualMessageList({
         if (openTurn && hasOlderHistory) setSoughtTurn(openTurn);
       }
       onOpenPositionHandled?.(openPositionRequestNonce);
-    } else if (!ready.current) {
+    } else if (!ready.current && !following.current) {
       if (saved && !ids.includes(saved.messageId)) {
         jump();
       } else {
-        jump(saved?.messageId, saved?.offsetTop);
+        jump(saved?.messageId, saved);
       }
     }
     return () => {
@@ -628,7 +747,6 @@ function VirtualMessageList({
       seeking.current = false;
       setIsSeeking(false);
       setSeekLoading(false);
-      setSeekPending(false);
       ready.current = false;
     };
     // Data growth is not an activation and must never issue another jump.
@@ -680,6 +798,7 @@ function VirtualMessageList({
     const observer = new ResizeObserver((entries) => {
       updateVisibleLoading();
       let changed = false;
+      let keepBottom = false;
       entries.forEach(({ target }) => {
         if (!(target instanceof HTMLElement)) return;
         const id = target.dataset.chatMessageId;
@@ -702,13 +821,7 @@ function VirtualMessageList({
             viewportSize.current !== size
           ) {
             changed = true;
-            // Composer resizing is not a request to leave the latest message.
-            if (
-              atBottom.current &&
-              !seeking.current &&
-              !scrollbarDragging.current
-            )
-              bottomRequest.current = true;
+            keepBottom = atBottom.current;
           }
           viewportSize.current = size;
         }
@@ -727,8 +840,9 @@ function VirtualMessageList({
         positioning.current
       )
         return;
-      positioning.current = true;
-      settlePosition();
+      // Passive reflow must not reserve the next two frames: a wheel input
+      // can move the reader before a deferred correction runs.
+      correctAnchor(keepBottom);
     });
     const rows = scroller.querySelectorAll<HTMLElement>(
       '[data-chat-message-id]',
@@ -744,13 +858,17 @@ function VirtualMessageList({
         heights.current.set(id, row.getBoundingClientRect().height);
       observer.observe(row);
     });
+    if (responseRow.current) observer.observe(responseRow.current);
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [
     scroller,
     ids,
     range,
+    stopping,
+    isLoading,
     isActive,
+    correctAnchor,
     settlePosition,
     byId,
     updateVisibleLoading,
@@ -760,7 +878,16 @@ function VirtualMessageList({
 
   useEffect(() => {
     const tail = messages.at(-1);
-    if (tail && previousTail.current && tail !== previousTail.current)
+    const previous = previousTail.current;
+    // A history refresh reconstructs even unchanged persisted messages.
+    if (
+      tail &&
+      previous &&
+      tail !== previous &&
+      (!tail.historyTurnId ||
+        tail.id !== previous.id ||
+        !deepEqual(tail, previous))
+    )
       setHasNew(true);
     previousTail.current = tail;
   }, [messages]);
@@ -773,10 +900,9 @@ function VirtualMessageList({
     );
   }, [range, ids, first]);
   useEffect(() => {
-    if ((!seekLoading && !seekPending) || !scroller) return;
+    if (!seekLoading || !scroller) return;
     if (!isActive) {
       setSeekLoading(false);
-      setSeekPending(false);
       return;
     }
     if (isSeeking) return;
@@ -811,7 +937,6 @@ function VirtualMessageList({
       timer = setTimeout(
         () => {
           setSeekLoading(false);
-          setSeekPending(false);
         },
         Math.max(0, Math.min(150, deadline - performance.now())),
       );
@@ -834,7 +959,7 @@ function VirtualMessageList({
       observer.disconnect();
       scroller.removeEventListener('scroll', settle);
     };
-  }, [seekLoading, seekPending, scroller, isActive, isSeeking, byId, range]);
+  }, [seekLoading, scroller, isActive, isSeeking, byId, range]);
   useEffect(() => {
     if (!isActive || !isHistoryReady || isHistoryLoading || isSeeking) return;
     const wanted = new Set([
@@ -1065,7 +1190,7 @@ function VirtualMessageList({
   // the opening put it.
   useEffect(() => {
     if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
-    const turnStart = firstOfTurn(ids, soughtTurn);
+    const turnStart = firstOfTurn(ids, byId, historyPages, soughtTurn);
     if (turnStart) {
       jump(turnStart);
       setMarkedMessage(turnStart);
@@ -1089,6 +1214,8 @@ function VirtualMessageList({
     isActive,
     isLoadingOlderHistory,
     ids,
+    byId,
+    historyPages,
     messages,
     hasOlderHistory,
     olderHistoryError,
@@ -1107,15 +1234,12 @@ function VirtualMessageList({
     return () => clearTimeout(timer);
   }, [markedIsShown, markedMessage]);
 
-  const streamingAssistantId = (() => {
-    if (!isLoading || stopping) return undefined;
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index];
-      if (message?.role === 'user') return undefined;
-      if (message?.role === 'assistant') return message.id;
-    }
-    return undefined;
-  })();
+  const {
+    sendingSince,
+    showResponse,
+    pendingAssistantId,
+    streamingAssistantId,
+  } = responseState(messages, isLoading, !!stopping);
   const renderMessage = (_index: number, id: string) => {
     const message = byId.get(id);
     const next = byId.get(ids[_index - first + 1] ?? '');
@@ -1133,6 +1257,8 @@ function VirtualMessageList({
       );
     // The turn the list opened on is marked on the message that opens it.
     const opensMarkedTurn = message.role === 'user' && id === markedMessage;
+    const failure = failedMessageActions(message);
+    const remove = failure?.remove;
     return (
       <div
         data-chat-message-id={id}
@@ -1154,11 +1280,23 @@ function VirtualMessageList({
               invokedSkills={message.invokedSkills}
               marked={opensMarkedTurn}
             />
-            {message.delivery === 'undelivered' ? (
+            {failure ? (
               <StatusMessage
                 status="error"
-                detail={message.deliveryError || t('chat.sendNotDelivered')}
-                onRetry={onRetry && (() => onRetry(message))}
+                detail={
+                  message.deliveryError
+                    ? t('chat.sendRejected', { reason: message.deliveryError })
+                    : t('chat.sendNotDelivered')
+                }
+                onRetry={
+                  failure?.retry && onRetry ? () => onRetry(message) : undefined
+                }
+                removeDisabled={stopping}
+                onRemove={
+                  onRemoveFailed && remove
+                    ? () => onRemoveFailed(...remove)
+                    : undefined
+                }
               />
             ) : null}
           </>
@@ -1167,6 +1305,7 @@ function VirtualMessageList({
             messageId={id}
             segments={message.segments}
             isStreaming={id === streamingAssistantId}
+            renderMermaid={id !== pendingAssistantId}
             endStatus={next?.role === 'status' ? next.status : undefined}
             hideActions={hideAIActions}
             enableComments={isActive}
@@ -1193,8 +1332,7 @@ function VirtualMessageList({
   };
 
   const pageError = historyPageError ?? olderHistoryError;
-  const showScrollLoading =
-    !pageError && (seekLoading || seekPending || visibleMissing);
+  const showScrollLoading = !pageError && (seekLoading || visibleMissing);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pageError ? (
@@ -1244,6 +1382,17 @@ function VirtualMessageList({
           updateVisibleLoading();
           const distance = Math.abs(scroller.scrollTop - lastScrollTop.current);
           lastScrollTop.current = scroller.scrollTop;
+          // Streaming can restart placement indefinitely. Refresh navigation
+          // without replacing the scroll target or persisting a transient bookmark.
+          if (
+            isActive &&
+            positioning.current &&
+            bottomRequest.current &&
+            scroller.clientHeight
+          ) {
+            const row = captureMessageListScrollAnchor(scroller, 'message');
+            if (row) updateReadingRow(row);
+          }
           if (!ready.current || !isActive) return;
           if (
             allowHistoryLoad.current &&
@@ -1337,16 +1486,26 @@ function VirtualMessageList({
             defaultItemHeight={120}
             totalListHeightChanged={setListHeight}
             increaseViewportBy={{ top: 400, bottom: 400 }}
+            // A tall reply can consume the entire pixel buffer. Keep adjacent
+            // activity, prompt and reply rows warm across the reading seam.
+            minOverscanItemCount={3}
             followOutput={false}
             rangeChanged={setRange}
             startReached={loadOlder}
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading && !stopping && !streamingAssistantId ? (
-          <div className={CONTENT_INSET}>
-            <div className="ml-1 px-4 py-2">
-              <ThinkingIndicator />
+        {showResponse ? (
+          <div ref={responseRow} className={CONTENT_INSET}>
+            <div className="ml-1 px-4 py-2 empty:hidden">
+              {sendingSince !== undefined ? (
+                <WaitingForAIStatus
+                  key={messages.at(-1)?.id}
+                  since={sendingSince}
+                />
+              ) : (
+                <ThinkingIndicator />
+              )}
             </div>
           </div>
         ) : null}
@@ -1355,6 +1514,8 @@ function VirtualMessageList({
             <Loading variant="skeleton" layout="bare" />
           </div>
         ) : null}
+        {/* Keep the tail clear of the floating controls without changing scroll height as they toggle. */}
+        {ids.length > 0 ? <div aria-hidden="true" className="h-10" /> : null}
       </div>
       {!isHistoryLoading && !isLoading && ids.length === 0 ? (
         <div
@@ -1364,8 +1525,27 @@ function VirtualMessageList({
           {t('chat.aiContentDisclaimer')}
         </div>
       ) : null}
-      {away ? (
-        <div className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2">
+      <div className="absolute bottom-2 left-1/2 z-10 flex w-max -translate-x-1/2 items-center gap-2">
+        {previousQuestion && !showScrollLoading ? (
+          <Button
+            variant="outline"
+            shape="pill"
+            tone="neutral"
+            size="field"
+            iconOnly
+            title={t('chat.previousQuestion')}
+            aria-label={t('chat.previousQuestion')}
+            className="h-8 text-xs shadow-sm"
+            onClick={() => {
+              scroller?.focus({ preventScroll: true });
+              takeControl();
+              jump(previousQuestion);
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        ) : null}
+        {away ? (
           <Button
             variant="outline"
             shape="pill"
@@ -1384,8 +1564,8 @@ function VirtualMessageList({
             {hasNew ? t('chat.newMessage') : null}
             <ArrowDown aria-hidden="true" />
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -247,7 +247,13 @@ describe('cursor-backed history cache', () => {
 
 describe('unsent messages across a history rebuild', () => {
   const turn = (id: string, text: string): ChatMessage[] => [
-    { id: `${id}:0`, historyTurnId: id, role: 'user', content: text },
+    {
+      id: `${id}:0`,
+      historyTurnId: id,
+      requestId: id,
+      role: 'user',
+      content: text,
+    },
     { id: `${id}:1`, historyTurnId: id, role: 'assistant', segments: [] },
   ];
   const undelivered = (id: string): ChatMessage[] => [
@@ -295,19 +301,25 @@ describe('unsent messages across a history rebuild', () => {
   it('lets a newer turn stand in for a send still being confirmed', () => {
     const current: ChatMessage[] = [
       ...turn('t1', 'First'),
-      { id: 'live', role: 'user', content: 'Second', delivery: 'confirming' },
+      {
+        id: 'live',
+        requestId: 't2',
+        role: 'user',
+        content: 'Second',
+        delivery: 'confirming',
+      },
     ];
     const received = [...turn('t1', 'First'), ...turn('t2', 'Second')];
     expect(keepUnsentMessages(current, received)).toEqual(received);
-    // A newer turn saying something else is not this send.
+    // Even identical text is not a match without the request identity.
     expect(
       ids(
         keepUnsentMessages(current, [
           ...turn('t1', 'First'),
-          ...turn('t2', 'Something else'),
+          ...turn('other', 'Second'),
         ]),
       ),
-    ).toEqual(['t1:0', 't1:1', 'live', 't2:0', 't2:1']);
+    ).toEqual(['t1:0', 't1:1', 'live', 'other:0', 'other:1']);
     // Nothing newer in history: the send is still only local.
     expect(ids(keepUnsentMessages(current, turn('t1', 'First')))).toEqual([
       't1:0',

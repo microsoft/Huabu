@@ -104,7 +104,7 @@ export interface SessionSpec {
   cwd?: string;
   /** Extra environment variables for the agent */
   env?: Record<string, string>;
-  /** Whether to auto-restart the agent on crash */
+  /** Legacy compatibility field; crashes recover through a later host spawn. */
   autoRestart?: boolean;
   /** Seconds of inactivity before suspending. 0 or omitted = no timeout. */
   idleTimeoutSecs?: number;

@@ -34,8 +34,11 @@ export interface WorkspaceHandle {
 
 export interface WorkspaceRepository {
   get(workspaceId: string): Promise<WorkspaceHandle | null>;
-  /** Preserve repository ordering, reading metadata only for the supplied ids. */
-  list(workspaceIds?: readonly string[]): Promise<readonly WorkspaceHandle[]>;
+  /** Preserve ordering and id filtering; only background/display discovery may opt into a partial list. */
+  list(
+    workspaceIds?: readonly string[],
+    options?: { onUnavailable: (error: Error, workspaceId: string) => void },
+  ): Promise<readonly WorkspaceHandle[]>;
   rename(workspaceId: string, name: string): Promise<WorkspaceHandle | null>;
   /** Forget one member without deleting any Workspace-owned data. */
   remove(workspaceId: string): Promise<boolean>;

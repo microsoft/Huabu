@@ -371,6 +371,7 @@ export function PdfPreviewCore({
   const [pendingTextSelection, setPendingTextSelection] =
     useState<PdfTextSelection | null>(null);
   const [editingComment, setEditingComment] = useState(false);
+  const actingOnToolbarRef = useRef(false);
 
   useEffect(() => {
     setPendingTextSelection(null);
@@ -561,25 +562,54 @@ export function PdfPreviewCore({
         openHighlight(highlight, { x: e.clientX, y: e.clientY });
       });
     };
+    let selecting = false;
     const handleKeyUp = () => {
       const selection = readPdfSelection(el, window.getSelection());
       if (selection) setPendingTextSelection(selection);
+    };
+    const handleTouchOrRangeSelection = () => {
+      if (selecting || editingComment) return;
+      const native = window.getSelection();
+      if (
+        !native ||
+        native.isCollapsed ||
+        !native.anchorNode ||
+        !native.focusNode ||
+        !el.contains(native.anchorNode) ||
+        !el.contains(native.focusNode)
+      ) {
+        return;
+      }
+      if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
+      selectionFrame = requestAnimationFrame(() => {
+        selectionFrame = undefined;
+        if (selecting) return;
+        const selection = readPdfSelection(el, window.getSelection());
+        if (selection) setPendingTextSelection(selection);
+      });
     };
 
     const stopGesture = trackTextSelectionGesture(
       el,
       () => {
+        selecting = true;
         if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
         setPendingTextSelection(null);
       },
       (event) => {
+        selecting = false;
         if (event) handleMouseUp(event);
       },
     );
     el.addEventListener('keyup', handleKeyUp);
+    document.addEventListener('selectionchange', handleTouchOrRangeSelection);
     return () => {
       stopGesture();
       el.removeEventListener('keyup', handleKeyUp);
+      document.removeEventListener(
+        'selectionchange',
+        handleTouchOrRangeSelection,
+      );
       if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
     };
   }, [
@@ -598,7 +628,11 @@ export function PdfPreviewCore({
     if (!pendingTextSelection || editingComment) return;
 
     const handleSelectionChange = () => {
-      if (document.activeElement?.closest('[data-floating-chrome]')) return;
+      if (
+        actingOnToolbarRef.current ||
+        document.activeElement?.closest('[data-floating-chrome]')
+      )
+        return;
       const text = window.getSelection()?.toString().trim();
       if (!text && !pendingTextSelection.highlightId)
         setPendingTextSelection(null);
@@ -1209,8 +1243,20 @@ export function PdfPreviewCore({
               enableSaveSelectionAsNote ? handleSaveSelectionAsNote : undefined
             }
             saveAsNoteDisabled={!canWrite}
-            onEditingChange={setEditingComment}
-            onDismiss={dismissSelection}
+            onBegin={() => {
+              actingOnToolbarRef.current = true;
+              window.setTimeout(() => {
+                actingOnToolbarRef.current = false;
+              }, 250);
+            }}
+            onEditingChange={(editing) => {
+              actingOnToolbarRef.current = false;
+              setEditingComment(editing);
+            }}
+            onDismiss={() => {
+              actingOnToolbarRef.current = false;
+              dismissSelection();
+            }}
           >
             {showHighlightButton ? (
               <Button

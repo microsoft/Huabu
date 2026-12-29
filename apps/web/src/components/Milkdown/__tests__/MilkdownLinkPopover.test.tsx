@@ -19,12 +19,14 @@ import { MilkdownFloatingToolbar } from '../MilkdownFloatingToolbar';
 import { MilkdownLinkPopover } from '../MilkdownLinkPopover';
 
 import type * as ClipboardModule from '@/utils/io/clipboard';
+import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/utils/io/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof ClipboardModule>()),
   copyToClipboard: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactI18next>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 

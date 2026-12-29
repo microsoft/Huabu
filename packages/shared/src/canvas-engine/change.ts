@@ -28,6 +28,7 @@ import {
   type Delta,
   type NodeFields,
 } from './delta.js';
+import { TEXT_BEARING_NODE_TYPES } from './nodeContentFields.js';
 import { createId } from '../utils/id.js';
 
 import type { CanvasNode, CanvasEdge } from './interfaces.js';
@@ -259,10 +260,7 @@ export function nodeRevisionOf(fields: {
 }): string {
   const data: Record<string, unknown> = {};
   const hasBody =
-    fields.type === undefined ||
-    ['note', 'text', 'data', 'web', 'pdf', 'office', 'question'].includes(
-      fields.type,
-    );
+    fields.type === undefined || TEXT_BEARING_NODE_TYPES.has(fields.type);
   if (hasBody && typeof fields.content === 'string')
     data.content = fields.content;
   if (typeof fields.src === 'string') data.src = fields.src;

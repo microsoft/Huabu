@@ -1,7 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useInternalNode, useStore, useViewport } from '@xyflow/react';
+import {
+  useInternalNode,
+  useReactFlow,
+  useStore,
+  useViewport,
+} from '@xyflow/react';
 import { memo, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +16,7 @@ import { readAgentSources } from '@huabu/shared/canvas-engine';
 import { AttentionDot } from '@/components/Common/AttentionDot';
 import { cn } from '@/components/Common/cn';
 import { Tooltip } from '@/components/Common/Tooltip';
+import { useFrameRegions } from '@/components/Nodes/frame/FrameZoomContext';
 import {
   markNodesSeen,
   useTrackUnseenChanges,
@@ -22,6 +28,8 @@ import {
   getConversationTitle,
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
+import { fitNodesOnCanvas } from '@/utils/canvasViewport';
+import { unseenMarkGroups } from '@/utils/unseenChanges';
 
 import { selectionOutlineSize } from '../SelectionOutlines';
 import { useRenderedNodeGeometry } from '../useRenderedNodeGeometry';
@@ -44,7 +52,8 @@ const TITLE_SEPARATOR = '\u0000';
 
 interface MarkProps {
   nodeId: string;
-  mark: UnseenMark;
+  mark?: UnseenMark;
+  groupCount: number;
   /** Whether the change arrived while this page was open. */
   arriving: boolean;
   /** Whether the node is the only one selected. */
@@ -59,6 +68,7 @@ interface MarkProps {
 const Mark = memo(function Mark({
   nodeId,
   mark,
+  groupCount,
   arriving,
   sole,
   canvasId,
@@ -68,16 +78,18 @@ const Mark = memo(function Mark({
   viewportY,
 }: MarkProps) {
   const { t } = useTranslation();
+  const flow = useReactFlow();
   const pressedAt = useRef<{ x: number; y: number } | null>(null);
   const internalNode = useInternalNode<CanvasNode>(nodeId);
   // One string, so the selector's result is stable while nothing changed.
-  const titles = useConversationTitleStore((state) =>
-    mark.sources
-      .map(
-        (source) =>
-          getConversationTitle(canvasId, source.threadId, state).title ?? '',
-      )
-      .join(TITLE_SEPARATOR),
+  const titles = useConversationTitleStore(
+    (state) =>
+      mark?.sources
+        .map(
+          (source) =>
+            getConversationTitle(canvasId, source.threadId, state).title ?? '',
+        )
+        .join(TITLE_SEPARATOR) ?? '',
   ).split(TITLE_SEPARATOR);
   const position = internalNode?.internals.positionAbsolute;
   const size = internalNode
@@ -101,7 +113,7 @@ const Mark = memo(function Mark({
     },
     visible,
   );
-  const [first] = mark.sources;
+  const first = mark?.sources[0];
   // Coming to a node is seeing what it carried, so that mark is not drawn
   // on the selected node, not even for the moment the record of having seen
   // it takes. What it carried is told from what arrives while the person is
@@ -111,15 +123,16 @@ const Mark = memo(function Mark({
   // among others keeps its mark, which would otherwise come back when the
   // selection is dropped.
   const selected = sole;
-  const state = mark.sources
-    .map((source) => `${source.threadId}:${source.key}`)
-    .join('|');
+  const state =
+    mark?.sources
+      .map((source) => `${source.threadId}:${source.key}`)
+      .join('|') ?? '';
   const [seenState, setSeenState] = useState<string | null>(
     selected ? '' : null,
   );
   if (!selected && seenState !== null) setSeenState(null);
   else if (selected && seenState === null) setSeenState(state);
-  if (!visible || !position || !first) return null;
+  if (!visible || !position || (!groupCount && !first)) return null;
   if (selected && (seenState === null || seenState === state)) return null;
   const width = geometry ? geometry.width : size.width * zoom;
   const height = geometry ? geometry.height : size.height * zoom;
@@ -139,7 +152,7 @@ const Mark = memo(function Mark({
     ? Math.min(Math.max(INSIDE, radius), width / 4, height / 4) - inset
     : 0;
   // One line per conversation that touched the node.
-  const sources = mark.sources
+  const sources = mark?.sources
     .map((source, index) =>
       t(`unseenChanges.${source.kind}`, {
         conversation: titles[index] || t('chat.newConversation'),
@@ -148,7 +161,9 @@ const Mark = memo(function Mark({
     .join('\n');
   // Then what the dot does: it looks like a status light, and beside the
   // resize grips like one more handle.
-  const label = `${sources}\n${t('unseenChanges.open')}`;
+  const label = groupCount
+    ? t('unseenChanges.openFrame', { count: groupCount })
+    : `${sources}\n${t('unseenChanges.open')}`;
   return (
     // In screen space, so the dot keeps its size however far the canvas is
     // zoomed out.
@@ -194,6 +209,20 @@ const Mark = memo(function Mark({
                 CLICK_SLOP
             )
               return;
+            if (groupCount) {
+              const reduced = window.matchMedia(
+                '(prefers-reduced-motion: reduce)',
+              ).matches;
+              void fitNodesOnCanvas(
+                flow,
+                [nodeId],
+                0.1,
+                undefined,
+                reduced ? 0 : 300,
+              );
+              return;
+            }
+            if (!first) return;
             // Going to see what was done is seeing it.
             markNodesSeen([nodeId]);
             // On the turn that change was made in, when the node names it.
@@ -234,6 +263,11 @@ export function UnseenNodeMarks() {
   const canvasId = useCanvasStore((state) => state.canvasId);
   useTrackUnseenChanges(canvasId ?? undefined);
   const marks = useUnseenMarks();
+  const regions = useFrameRegions();
+  const groups = useMemo(
+    () => unseenMarkGroups(marks, regions),
+    [marks, regions],
+  );
   const liveThreads = useAcpThreadChangesStore((state) => state.liveThreads);
   const { x: viewportX, y: viewportY, zoom } = useViewport();
   // The one node selected, if exactly one is: what counts as being on it.
@@ -265,20 +299,24 @@ export function UnseenNodeMarks() {
   if (!domNode || !canvasId || marks.size === 0) return null;
   return createPortal(
     <>
-      {[...marks].map(([nodeId, mark]) => (
-        <Mark
-          key={nodeId}
-          nodeId={nodeId}
-          mark={mark}
-          arriving={arrivals.get(nodeId) === true}
-          sole={soleSelection === nodeId}
-          canvasId={canvasId}
-          domNode={domNode}
-          zoom={zoom}
-          viewportX={viewportX}
-          viewportY={viewportY}
-        />
-      ))}
+      {[...groups].map(([nodeId, members]) => {
+        const grouped = members.length > 1 || members[0] !== nodeId;
+        return (
+          <Mark
+            key={`${nodeId}:${grouped}`}
+            nodeId={nodeId}
+            mark={grouped ? undefined : marks.get(nodeId)}
+            groupCount={grouped ? members.length : 0}
+            arriving={members.some((id) => arrivals.get(id))}
+            sole={!grouped && soleSelection === nodeId}
+            canvasId={canvasId}
+            domNode={domNode}
+            zoom={zoom}
+            viewportX={viewportX}
+            viewportY={viewportY}
+          />
+        );
+      })}
     </>,
     domNode,
   );

@@ -69,7 +69,7 @@ const chrome = EditorView.theme(
     '.cm-scroller': {
       fontFamily:
         'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
-      fontSize: '13px',
+      fontSize: 'calc(13px * var(--preview-text-scale, 1))',
       lineHeight: '1.65',
     },
     '.cm-content': {

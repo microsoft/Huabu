@@ -402,6 +402,20 @@ describe('agentRequestSchema input kinds', () => {
 });
 
 describe('stopThreadResponseSchema', () => {
+  it('requires a request identity for automatic reconciliation', () => {
+    expect(
+      stopThreadBodySchema.parse({
+        requestId: 'request-a',
+        reason: 'reconcile',
+      }),
+    ).toEqual({ requestId: 'request-a', reason: 'reconcile' });
+    for (const requestId of [undefined, '', 'x'.repeat(129)])
+      expect(
+        stopThreadBodySchema.safeParse({ requestId, reason: 'reconcile' })
+          .success,
+      ).toBe(false);
+  });
+
   it('validates request identity and retains inactive acceptance reconciliation', () => {
     expect(stopThreadBodySchema.safeParse({ requestId: '' }).success).toBe(
       false,

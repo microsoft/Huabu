@@ -141,6 +141,10 @@ export async function comment(page: Page, text: string) {
   const input = page.getByRole('textbox', { name: 'Comment', exact: true });
   await expect(input).toBeFocused();
   await input.fill(text);
+  // The destination can still be resolving after the form takes focus.
+  await expect(
+    page.getByRole('button', { name: 'Add to input' }),
+  ).toBeEnabled();
   await input.press('Enter');
   await expect(input).toHaveCount(0);
 }

@@ -51,7 +51,6 @@ const serviceMocks = vi.hoisted(() => ({
 vi.mock('../agent/agent.service.js', () => ({
   runAgent: agentMocks.runAgent,
 }));
-
 vi.mock('../agent/agenetes/drivers.js', () => ({
   INTERNAL_DRIVER_KIND: 'internal',
   agenetes: {
@@ -227,6 +226,10 @@ function seedInstructionFrame(
 }
 
 beforeEach(() => {
+  // Durable admission is exercised by the Inbox suites.
+  vi.spyOn(agentThreadService, 'submit').mockImplementation((options) =>
+    agentThreadService.invoke(options),
+  );
   tmp = mkdtempSync(join(tmpdir(), 'huabu-rfs-'));
   setWorkspacePath(tmp);
   agentMocks.runAgent.mockReset();

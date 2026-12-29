@@ -166,8 +166,8 @@ export default function CanvasPage() {
         usePreviewWorkspaceStore.getState(),
       )?.target.canvasId;
       const targetCanvasId =
-        activeTargetCanvasId ||
         canvasId ||
+        activeTargetCanvasId ||
         resolveWorkspaceScopedCanvasId(useStore.getState(), workspaceId);
       if (targetCanvasId) {
         navigate(buildSpacePath(targetCanvasId, 'canvas'));

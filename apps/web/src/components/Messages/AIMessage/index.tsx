@@ -5,6 +5,7 @@ import { Check, Copy, Loader2, X as XIcon } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ChatViewText } from './ChatViewText';
 import {
   groupByActivity,
   describeActivity,
@@ -15,10 +16,10 @@ import {
   type ActivityStatus,
   type SegmentGroup,
 } from './groupParts';
-import { MilkdownMessageCard } from './MilkdownMessageCard';
 import { PermissionCard } from './PermissionCard';
 import { PlanCard } from './PlanCard';
 import { ThinkingCard } from './ThinkingCard';
+import { AssistantDisclosure } from '../AssistantDisclosure';
 import { ImageGenerationCard } from './Tool/ImageGenerationCard';
 import { MergedAgentToolRow } from './Tool/MergedAgentToolRow';
 import { SnapshotNodesCard } from './Tool/SnapshotNodesCard';
@@ -35,12 +36,12 @@ import {
 import { copyToClipboard } from '../../../utils/io/clipboard';
 import { Button } from '../../Common/Button';
 import { ThinkingIndicator } from '../../Common/ThinkingIndicator';
-import { AssistantDisclosure } from '../AssistantDisclosure';
 
 interface AIMessageProps {
   messageId: string;
   segments: AssistantSegment[];
   isStreaming?: boolean;
+  renderMermaid?: boolean;
   endStatus?: ActivityEndStatus;
   hideActions?: boolean;
   enableComments?: boolean;
@@ -190,6 +191,7 @@ export const AIMessage = memo(function AIMessage({
   messageId,
   segments,
   isStreaming,
+  renderMermaid = true,
   endStatus,
   hideActions,
   enableComments = false,
@@ -221,6 +223,7 @@ export const AIMessage = memo(function AIMessage({
     isStreaming &&
     !terminalStatus &&
     !isAwaitingPermission &&
+    !(lastSegment?.kind === 'text' && lastSegment.text.trim()) &&
     (lastGroup?.kind !== 'activity' ||
       lastGroup.summary.visibleGroupCount <= 1);
   const showMessageActions =
@@ -322,17 +325,22 @@ export const AIMessage = memo(function AIMessage({
               key={idx}
               className="text-fg-default bg-surface ml-1 max-w-full min-w-0 rounded-2xl border border-none px-4 text-sm"
             >
-              <div className="min-w-0 leading-relaxed">
-                <MilkdownMessageCard
-                  content={seg.text}
-                  threadId={threadId}
-                  messageId={messageId}
-                  segmentIndex={idx}
-                  enableComments={enableComments}
-                  sourceCanvasId={ownerCanvasId}
-                  canvasActionsDisabled={remote}
-                />
-              </div>
+              <ChatViewText
+                content={seg.text}
+                complete={!isStreaming || !!terminalStatus}
+                renderMermaid={
+                  renderMermaid &&
+                  !isStreaming &&
+                  !terminalStatus &&
+                  !isAwaitingPermission
+                }
+                threadId={threadId}
+                messageId={messageId}
+                segmentIndex={idx}
+                enableComments={enableComments}
+                sourceCanvasId={ownerCanvasId}
+                canvasActionsDisabled={remote}
+              />
             </div>
           );
         })}

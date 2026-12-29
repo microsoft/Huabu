@@ -34,17 +34,15 @@ describe('Note scroll ownership', () => {
   const active = {
     selected: true,
     selectedCount: 1,
-    fixed: true,
     bodyVisible: true,
     missing: false,
   };
-  it('allows only a sole-selected fixed Note with a visible document body', () => {
+  it('allows only a sole-selected Note with a visible document body', () => {
     expect(canScrollNote(active)).toBe(true);
     for (const change of [
       { selected: false },
       { selectedCount: 0 },
       { selectedCount: 2 },
-      { fixed: false },
       { bodyVisible: false },
       { missing: true },
     ]) {

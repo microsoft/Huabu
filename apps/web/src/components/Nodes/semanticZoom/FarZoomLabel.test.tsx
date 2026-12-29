@@ -100,15 +100,15 @@ describe('shared far-zoom renderer lifecycle', () => {
   };
 
   it.each([
-    [50, 16, true],
-    [49.9, 16, false],
-    [34, 16, false],
-    [66, 32, true],
-    [65.9, 32, false],
-    [48, 64, false],
+    // The two 12% insets leave 38px at 50px and 56px just above 73.68px.
+    [50, 18, true],
+    [49.9, 18, false],
+    [73.7, 36, true],
+    [73.6, 36, false],
+    [60, 54, false],
   ])(
     'fits a Note description in %spx after a %spx title: %s',
-    (availableHeight, measuredTitleHeight, visible) => {
+    (screenHeight, measuredTitleHeight, visible) => {
       titleHeight = measuredTitleHeight;
       act(() =>
         root.render(
@@ -118,19 +118,19 @@ describe('shared far-zoom renderer lifecycle', () => {
             label={{ title: 'Title', description: 'Existing description' }}
             active
             width={500}
-            height={(availableHeight + 12) / 0.2 + 2}
+            height={screenHeight / 0.2 + 2}
             zoom={0.2}
           />,
         ),
       );
       const title = container.querySelector<HTMLElement>('[data-study-title]');
-      expect(title?.style.fontSize).toBe('12px');
-      expect(title?.style.lineHeight).toBe('16px');
+      expect(title?.style.fontSize).toBe('14px');
+      expect(title?.style.lineHeight).toBe('18px');
       if (visible) {
         expect(description()?.textContent).toBe('Existing description');
-        expect(description()?.style.fontSize).toBe('10px');
-        expect(description()?.style.lineHeight).toBe('16px');
-        expect(description()?.style.maxHeight).toBe('32px');
+        expect(description()?.style.fontSize).toBe('12px');
+        expect(description()?.style.lineHeight).toBe('18px');
+        expect(description()?.style.maxHeight).toBe('18px');
         expect(description()?.style.marginTop).toBe('2px');
         expect(description()?.classList.contains('text-fg-muted')).toBe(true);
       } else {

@@ -143,7 +143,7 @@ const agentNodeDataSchema = z
       .string()
       .optional()
       .describe(
-        'Markdown content for note nodes, serialized JSON string for data nodes, or plain text for text/question nodes.',
+        'Markdown for notes and optional frame introductions, serialized JSON string for data nodes, or plain text for text/question nodes.',
       ),
     dataSchema: dataNodeSchemaInputSchema
       .optional()
@@ -182,7 +182,7 @@ const agentNodeDataSchema = z
   })
   .strict()
   .describe(
-    'Node data. Fields depend on nodeType: note/text/question use content; data uses JSON content and optional dataSchema; web/image/pdf/office/video/audio use src; frame uses label.',
+    'Node data. Fields depend on nodeType: note/text/question use content; data uses JSON content and optional dataSchema; web/image/pdf/office/video/audio use src; frame uses label and optional Markdown content for its overview.',
   );
 
 const agentNodeCreateInputSchema = z
@@ -333,7 +333,9 @@ export const dissolveFrameCommandSchema = z
     frameId: z.string().min(1),
   })
   .strict()
-  .describe('Ungroup a frame; its children stay at root.');
+  .describe(
+    'Ungroup a frame into its parent. A nonempty Markdown introduction survives as a note with the same ID and edges.',
+  );
 
 export const setNodeGeometryCommandSchema = z
   .object({

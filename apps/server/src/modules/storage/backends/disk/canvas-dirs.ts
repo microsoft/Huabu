@@ -139,9 +139,8 @@ function scanWorkspace(): void {
 
   /** Stable id → the directory that already claimed it, for duplicate detection. */
   const duplicateOf = new Map<string, string>();
-  const entries = readdirSync(ws);
-  state.entryNames = entries;
-  for (const entry of entries) {
+  for (const entry of readdirSync(ws)) {
+    state.entryNames.push(entry);
     if (entry.startsWith('.')) continue;
     const full = path.join(ws, entry);
     try {

@@ -3,7 +3,70 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { usePanelStore } from './panelStore';
+import { lastFilesDevice, usePanelStore } from './panelStore';
+
+describe('Files browsing history', () => {
+  beforeEach(() => {
+    usePanelStore.setState(usePanelStore.getInitialState());
+    localStorage.removeItem('huabu-panel');
+  });
+
+  it('restores isolated global Workspace and legacy Space paths without persisting a target owner', async () => {
+    const { openFiles } = usePanelStore.getState();
+    openFiles({ canvasId: 'space', agentletId: 'device', path: '/space' });
+    openFiles({
+      workspaceId: 'work-a',
+      agentletId: 'device',
+      path: '/global',
+      ownerCanvasId: 'conversation-space',
+    });
+    openFiles({
+      workspaceId: 'work-b',
+      agentletId: 'device',
+      path: '/other',
+    });
+    expect(usePanelStore.getState()).toMatchObject({
+      leftMode: 'files',
+      isLeftCollapsed: false,
+    });
+    const saved = localStorage.getItem('huabu-panel');
+    if (!saved) throw new Error('Expected saved Files history');
+    usePanelStore.setState(usePanelStore.getInitialState());
+    localStorage.setItem('huabu-panel', saved);
+    await usePanelStore.persist.rehydrate();
+
+    expect(usePanelStore.getState().filesLastPaths).toEqual({
+      'space\ndevice': '/space',
+      'studio:work-a\ndevice': '/global',
+      'studio:work-b\ndevice': '/other',
+    });
+    expect(usePanelStore.getState().filesLocation).toBeNull();
+    expect(saved).not.toContain('conversation-space');
+  });
+
+  it('refreshes device recency and evicts the oldest path across all scopes at 100 entries', () => {
+    const { openFiles } = usePanelStore.getState();
+    for (let index = 0; index < 100; index++)
+      openFiles({
+        workspaceId: 'work',
+        agentletId: `device-${index}`,
+        path: `/${index}`,
+      });
+    openFiles({
+      workspaceId: 'work',
+      agentletId: 'device-0',
+      path: '/updated',
+    });
+    openFiles({ canvasId: 'space', agentletId: 'new', path: '/new' });
+
+    const paths = usePanelStore.getState().filesLastPaths;
+    expect(Object.keys(paths)).toHaveLength(100);
+    expect(paths['studio:work\ndevice-1']).toBeUndefined();
+    expect(paths['studio:work\ndevice-0']).toBe('/updated');
+    expect(lastFilesDevice({ workspaceId: 'work' }, paths)).toBe('device-0');
+    expect(lastFilesDevice({ canvasId: 'space' }, paths)).toBe('new');
+  });
+});
 
 describe('panel store width persistence', () => {
   beforeEach(() => {

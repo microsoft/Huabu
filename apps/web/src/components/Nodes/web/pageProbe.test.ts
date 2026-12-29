@@ -305,6 +305,8 @@ describe('withPageProbe', () => {
     // "<p>" in UTF-16, little endian, after its byte order mark.
     const utf16 = '\xff\xfe<\x00p\x00>\x00';
     expect(withPageProbe(`data:text/html;base64,${btoa(utf16)}`)).toBeNull();
+    const utf32BE = '\x00\x00\xfe\xff\x00\x00\x00<';
+    expect(withPageProbe(`data:text/html;base64,${btoa(utf32BE)}`)).toBeNull();
     expect(withPageProbe('data:text/html,%FF%FE%3C%00p%00%3E%00')).toBeNull();
     expect(withPageProbe('data:text/html,%fe%ff%00%3C%00p%00%3E')).toBeNull();
     expect(

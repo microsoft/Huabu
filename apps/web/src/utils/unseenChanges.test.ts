@@ -7,6 +7,7 @@ import {
   markTouches,
   recordedSources,
   seenKey,
+  unseenMarkGroups,
   unseenMarks,
 } from './unseenChanges';
 
@@ -24,6 +25,34 @@ const record = (patch: Partial<CanvasChangeRecord>): CanvasChangeRecord => ({
 });
 
 describe('unseenMarks', () => {
+  it('projects nested marks onto visible Frames without consuming any records', () => {
+    const marks = unseenMarks(
+      {
+        t: ['outer', 'inner', 'note', 'other'].map((nodeId) =>
+          record({ nodeId }),
+        ),
+      },
+      {},
+    );
+    const regions = new Map([
+      ['outer', 'outer'],
+      ['inner', 'outer'],
+      ['note', 'outer'],
+    ]);
+    expect([...unseenMarkGroups(marks, regions)]).toEqual([
+      ['outer', ['outer', 'inner', 'note']],
+      ['other', ['other']],
+    ]);
+    expect(
+      unseenMarkGroups(marks, new Map([['note', 'inner']])).get('inner'),
+    ).toEqual(['inner', 'note']);
+    expect([...unseenMarkGroups(marks, new Map()).keys()]).toEqual([
+      'outer',
+      'inner',
+      'note',
+      'other',
+    ]);
+  });
   it('marks nodes an Agent made or changed, not moves, deletions or edges', () => {
     const marks = unseenMarks(
       {

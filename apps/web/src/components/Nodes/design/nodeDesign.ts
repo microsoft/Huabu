@@ -8,6 +8,10 @@ export const NODE_SIZE_TIERS = [
   { tier: 'L', limit: Infinity, radius: 24 },
 ] as const;
 
+export function canvasRadius(radius: number, zoom: number) {
+  return radius === 0 ? 0 : Math.max(radius, 8 / zoom);
+}
+
 export function nodeMetricsForSize(width: number, height: number) {
   const short = Math.min(width, height);
   const effectiveSize = Math.sqrt(

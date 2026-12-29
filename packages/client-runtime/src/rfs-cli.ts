@@ -10,6 +10,7 @@ export interface InputOptions {
   textFile?: string;
   noStart?: boolean;
   untilAccepted?: boolean;
+  noWait?: boolean;
 }
 
 export interface AgentProfilesOptions {
@@ -43,6 +44,17 @@ export interface SnapshotOptions {
   strokeSubset?: string[];
 }
 
+export interface InboxOptions {
+  pause?: boolean;
+  resume?: boolean;
+  remove?: string;
+  steer?: string;
+}
+
+export interface AutomationOptions extends InputOptions {
+  thread?: string;
+}
+
 export interface RfsActions {
   rootHelp: () => Promise<void>;
   getSkill: (
@@ -63,6 +75,12 @@ export interface RfsActions {
   create: (options: AgentCreateOptions) => Promise<void>;
   prompt: (thread: string, options: InputOptions) => Promise<void>;
   title: (title?: string) => Promise<void>;
+  inbox: (thread: string | undefined, options: InboxOptions) => Promise<void>;
+  automation: (
+    operation: string,
+    id: string | undefined,
+    options: AutomationOptions,
+  ) => Promise<void>;
   services: () => Promise<void>;
   serviceSkill: (id: string) => Promise<void>;
   serviceManifest: (id: string) => Promise<void>;
@@ -286,14 +304,24 @@ export function createRfsProgram(
         .option(
           '--until-accepted',
           'Return a validated durable acceptance receipt within 60s, without waiting for the answer',
+        )
+        .option(
+          '--no-wait',
+          'Return a durable received receipt without waiting for execution or the answer',
         ),
       true,
     ),
     'agents',
   );
-  prompt.action((thread: string) =>
-    actions.prompt(thread, prompt.opts<InputOptions>()),
-  );
+  prompt.action((thread: string) => {
+    const options = {
+      ...prompt.opts<InputOptions>(),
+      noWait: prompt.opts<{ wait: boolean }>().wait === false,
+    };
+    if (options.noWait && options.untilAccepted)
+      throw new Error('--no-wait and --until-accepted are mutually exclusive');
+    return actions.prompt(thread, options);
+  });
   const title = guide(
     agent
       .command('title [title]')
@@ -303,6 +331,43 @@ export function createRfsProgram(
     'agents',
   );
   title.action((nextTitle: string | undefined) => actions.title(nextTitle));
+
+  const inbox = guide(
+    agent
+      .command('inbox [threadId]')
+      .description(
+        'Inspect a server Inbox; thread defaults to the current conversation',
+      )
+      .option('--pause', 'Pause consumption without stopping the current turn')
+      .option('--resume', 'Resume consumption')
+      .option('--remove <messageId>', 'Remove a waiting message')
+      .option(
+        '--steer <messageId>',
+        'Deliver a waiting message now, injecting or interrupting the active turn',
+      ),
+    'agents',
+  );
+  inbox.action((thread: string | undefined) =>
+    actions.inbox(thread, inbox.opts<InboxOptions>()),
+  );
+  const automation = guide(
+    inputs(
+      agent
+        .command('automation <operation> [automationId]')
+        .description(
+          'Scheduled Messages: list, create, get, update, pause, resume, or cancel',
+        )
+        .option(
+          '--thread <threadId>',
+          'Target conversation; defaults to HUABU_THREAD_ID',
+        ),
+      false,
+    ),
+    'agents',
+  );
+  automation.action((operation: string, id: string | undefined) =>
+    actions.automation(operation, id, automation.opts<AutomationOptions>()),
+  );
 
   const service = guide(
     program

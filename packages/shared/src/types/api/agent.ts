@@ -448,6 +448,10 @@ export const agentRequestSchema = z
     quotedComments: z.array(quotedCommentSchema).optional(),
     threadId: z.string().min(1).optional(),
     requestId: z.string().min(1).max(128).optional(),
+    /** Persist in the server Inbox and return a queue receipt without streaming. */
+    noWait: z.boolean().optional(),
+    /** A user send may explicitly lift a paused Inbox; automation never does. */
+    resumeInbox: z.boolean().optional(),
     mode: z.enum(['ask', 'operate']).optional(),
     canvasContext: agentChatContextSchema.optional(),
     canvasId: z.string().min(1).optional(),
@@ -688,14 +692,19 @@ export const agentTurnAcceptedSchema = z.object({
 });
 export type AgentTurnAccepted = z.infer<typeof agentTurnAcceptedSchema>;
 
-export const stopThreadBodySchema = z.object({
-  requestId: z.string().min(1).max(128).optional(),
-  /**
-   * Why the turn is stopped. `steer`: it is interrupted so a steered message can
-   * go next, and ends as `steered` rather than as a user stop. Absent: a stop.
-   */
-  reason: z.literal('steer').optional(),
-});
+const stopThreadRequestIdSchema = z.string().min(1).max(128);
+export const stopThreadBodySchema = z.union([
+  z.object({
+    requestId: stopThreadRequestIdSchema.optional(),
+    /** A Steer interrupts without an explicit Stop's Inbox pause. */
+    reason: z.literal('steer').optional(),
+  }),
+  z.object({
+    requestId: stopThreadRequestIdSchema,
+    /** Automatic request confirmation does not pause an accepted turn's Inbox. */
+    reason: z.literal('reconcile'),
+  }),
+]);
 export type StopThreadBody = z.infer<typeof stopThreadBodySchema>;
 
 export const stopThreadResponseSchema = z.object({

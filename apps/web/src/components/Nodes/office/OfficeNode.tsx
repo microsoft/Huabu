@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { useStore } from '@xyflow/react';
 import { clsx } from 'clsx';
 import { Download, Maximize2 } from 'lucide-react';
 import { memo, useCallback, useMemo } from 'react';
@@ -22,6 +23,7 @@ import {
 } from '@/utils/io/nodeDownload';
 
 import { getAccentTokens } from '../design/accentTokens';
+import { cardFonts, MIN_BODY_FONT } from '../design/farZoomDesign';
 import { nodeAccentToken } from '../design/nodeAccentPolicy';
 import { getMissingFileKind, MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
@@ -87,6 +89,8 @@ export const OfficeNode = memo(
   ({ id, data, selected }: NodeProps<OfficeNodeType>) => {
     const { t } = useTranslation();
     const canvasId = useCanvasStore((s) => s.canvasId);
+    const zoom = useStore((state) => Math.min(1, state.transform[2]));
+    const fonts = cardFonts(zoom, 18, 16, 12);
 
     const src = typeof data.src === 'string' ? data.src : '';
     const missingFileKind = getMissingFileKind(data);
@@ -184,9 +188,9 @@ export const OfficeNode = memo(
                     accent-tinted background. Acts as the visual
                     counterpart to PreviewCard's image slot for nodes
                     that don't have a render-time thumbnail. */}
-                  <div className="flex min-h-0 flex-1 items-center justify-center">
+                  <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
                     <div
-                      className="flex flex-col items-center gap-2"
+                      className="flex max-h-full flex-col items-center gap-2"
                       style={{ color: iconColor }}
                     >
                       <FormatIcon
@@ -194,7 +198,10 @@ export const OfficeNode = memo(
                         strokeWidth={1.4}
                         aria-hidden="true"
                       />
-                      <span className="text-fg-muted text-xs font-medium tracking-wide uppercase">
+                      <span
+                        className="text-fg-muted font-medium tracking-wide uppercase"
+                        style={{ fontSize: fonts.meta, lineHeight: 4 / 3 }}
+                      >
                         {meta.label}
                       </span>
                     </div>
@@ -202,7 +209,7 @@ export const OfficeNode = memo(
 
                   {/* Info footer mirrors PreviewCard's layout. */}
                   <div
-                    className="flex flex-col px-4 pt-2 pb-2"
+                    className="flex max-h-[75%] flex-col overflow-hidden px-4 pt-2 pb-2"
                     style={{
                       borderTop: `2px solid ${borderColor}`,
                     }}
@@ -215,21 +222,32 @@ export const OfficeNode = memo(
                         <FormatIcon size={16} />
                       </div>
                       <span
-                        className="min-w-0 text-lg font-medium wrap-break-word"
-                        style={{ color: iconColor }}
+                        className="min-w-0 font-medium wrap-anywhere"
+                        data-office-title=""
+                        style={{
+                          color: iconColor,
+                          fontSize: fonts.title,
+                          lineHeight: 28 / 18,
+                        }}
                       >
                         {title}
                       </span>
                     </div>
                     {summary ? (
-                      <div className="text-fg-muted mt-1 line-clamp-5 text-base leading-relaxed">
+                      <div
+                        className="text-fg-muted mt-1 line-clamp-5 leading-relaxed"
+                        style={{ fontSize: fonts.description }}
+                      >
                         <SummaryContent summary={summary} />
                       </div>
                     ) : null}
                   </div>
                 </div>
               ) : (
-                <div className="text-fg-subtle flex h-full w-full items-center justify-center text-sm">
+                <div
+                  className="text-fg-subtle flex h-full w-full items-center justify-center"
+                  style={{ fontSize: Math.max(14, MIN_BODY_FONT / zoom) }}
+                >
                   {t('node.noOfficeSource')}
                 </div>
               )}

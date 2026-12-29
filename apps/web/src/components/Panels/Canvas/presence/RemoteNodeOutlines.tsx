@@ -95,7 +95,8 @@ const RemoteOutline = memo(function RemoteOutline({
     width: size.width * zoom,
     height: size.height * zoom,
     radius:
-      selectionOutlineRadius(internalNode.type, size.width, size.height) * zoom,
+      selectionOutlineRadius(internalNode.type, size.width, size.height, zoom) *
+      zoom,
   };
   const color = presenceColor(outline.colorIndex);
   const offset = OUTLINE_GAP * (outline.slot + 1);

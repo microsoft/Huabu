@@ -181,6 +181,44 @@ async function readHistory(threadId: string, canvasId: string) {
 }
 
 describe.skipIf(!profile)('Agent thread service on a Postgres profile', () => {
+  it('recovers only runnable Inbox heads from Server storage', async () => {
+    if (!profile) throw new Error('Unreachable');
+    mounted = await mountTestWorkspace(profile, 'inbox-postgres-');
+    const canvasId = createId('canvas');
+    await mounted.storage.structured
+      .spaces()
+      .create({ canvasId, title: 'Inbox' });
+    const threadId = createId('thread');
+    const store = agentThreadService.inbox.store;
+    for (const requestId of ['first', 'second']) {
+      await store.enqueue(
+        canvasId,
+        requestId,
+        {
+          schemaVersion: 1,
+          principalId: null,
+          canvasId,
+          threadId,
+          requestId,
+          mode: 'operate',
+          content: ENVELOPE.user.text,
+          envelope: ENVELOPE,
+        },
+        'chat',
+      );
+    }
+    await mounted.reopen();
+    expect(await store.recover()).toEqual([
+      expect.objectContaining({ canvasId, threadId, id: 'first' }),
+    ]);
+    await store.head(canvasId, threadId);
+    await mounted.reopen();
+    expect(await store.recover()).toEqual([]);
+    expect((await store.get(canvasId, threadId, 'first'))?.status).toBe(
+      'uncertain',
+    );
+  });
+
   it('runs, persists and re-reads a turn across a restart', async () => {
     if (!profile) throw new Error('Unreachable');
     mounted = await mountTestWorkspace(profile, 'agent-thread-postgres-');

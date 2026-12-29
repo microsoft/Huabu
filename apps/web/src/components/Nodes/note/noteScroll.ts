@@ -4,17 +4,15 @@
 export function canScrollNote({
   selected,
   selectedCount,
-  fixed,
   bodyVisible,
   missing,
 }: {
   selected: boolean;
   selectedCount: number;
-  fixed: boolean;
   bodyVisible: boolean;
   missing: boolean;
 }) {
-  return selected && selectedCount === 1 && fixed && bodyVisible && !missing;
+  return selected && selectedCount === 1 && bodyVisible && !missing;
 }
 
 /** Match the native lane's 8px end insets and 24px minimum thumb. */
