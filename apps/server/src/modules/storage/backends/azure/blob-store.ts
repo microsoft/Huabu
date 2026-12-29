@@ -38,7 +38,9 @@ const BLOCK_SIZE = 4 * 1024 * 1024;
 // would address one object, and it rejects control characters. Percent-escape
 // both, and `%` itself, so each accepted port name maps to one distinct key.
 function escapeTrailingDots(segment: string): string {
-  return segment.replace(/\.+$/, (dots) => '%2E'.repeat(dots.length));
+  let end = segment.length;
+  while (end > 0 && segment[end - 1] === '.') end--;
+  return segment.slice(0, end) + '%2E'.repeat(segment.length - end);
 }
 function blobKey(name: string): string {
   return escapeTrailingDots(

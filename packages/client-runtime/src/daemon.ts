@@ -34,13 +34,15 @@ export function parseConnectionEnvFile(
   for (let index = 0; index < lines.length; index++) {
     let statement = lines[index] ?? '';
     if (!statement.trim() || statement.trimStart().startsWith('#')) continue;
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*/.exec(
       statement,
     );
     if (!match)
       throw new Error(`Invalid environment assignment at line ${index + 1}`);
+    const value = statement.slice(match[0].length);
+    if (/[\r\u2028\u2029]/.test(value))
+      throw new Error(`Invalid environment assignment at line ${index + 1}`);
     const key = match[1];
-    const value = match[2] ?? '';
     if (!key) throw new Error('Invalid environment key');
     const canonical = platform === 'win32' ? key.toUpperCase() : key;
     if (seen.has(canonical))
