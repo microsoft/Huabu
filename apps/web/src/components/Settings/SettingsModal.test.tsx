@@ -29,10 +29,25 @@ const mocks = vi.hoisted(() => ({
   capabilities: null as null | {
     canChangeWorkspace: boolean;
     namedWorkspaces?: boolean;
+    conversationMaintenance?: boolean;
   },
   desktopRole: null as null | 'home' | 'space',
   workspaceReady: true,
   openHomeFolderSettings: vi.fn(),
+  maintenance: vi.fn(async () => ({
+    revision: 'r1',
+    mode: 'archive',
+    directory: null,
+    enabled: false,
+    time: '03:00',
+    zone: 'UTC',
+    running: false,
+    last: null,
+  })),
+}));
+
+vi.mock('../../api/workspace', () => ({
+  conversationMaintenance: mocks.maintenance,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -736,6 +751,50 @@ describe('the Home folder page', () => {
     ).find((button) => button.textContent === label);
   const open = () =>
     act(async () => root.render(<SettingsModal isOpen onClose={() => {}} />));
+
+  it('lets a managed owner save a server directory without exposing a picker or Workspace switching', async () => {
+    mocks.capabilities = {
+      canChangeWorkspace: false,
+      conversationMaintenance: true,
+    };
+    useIdentityStore.setState({
+      identity: {
+        provider: 'local',
+        principal: { principalId: 'local', kind: 'user' },
+        member: true,
+        owner: true,
+      },
+    });
+    mocks.requestedTab = 'workspace';
+    await open();
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).toBeNull();
+    expect(container.textContent).not.toContain('settings.history.pick');
+    const field = container.querySelector<HTMLInputElement>(
+      'input[placeholder="settings.history.empty"]',
+    );
+    if (!field) throw new Error('Missing archive directory input');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )?.set;
+      if (!setter) throw new Error('Missing input value setter');
+      setter.call(field, '/srv/archive');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const save = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'actions.save',
+    );
+    if (!save) throw new Error('Missing archive save button');
+    await act(async () => save.click());
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'directory',
+      revision: 'r1',
+      path: '/srv/archive',
+    });
+  });
 
   it('is offered only where the caller may change the Workspace', async () => {
     await open();

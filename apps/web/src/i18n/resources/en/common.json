@@ -789,6 +789,8 @@
       "scope": "Raw events for idle conversations across this Home folder. Saved conversations stay available. Changing modes turns off the schedule.",
       "archive": "Archive (recommended)",
       "empty": "Choose a folder outside this Home folder",
+      "directory": "Archive folder on the server",
+      "directoryHint": "Enter an absolute path outside this Home folder. Saving creates missing folders using the server’s permissions.",
       "pick": "Choose folder",
       "privacy": "Archives may contain private messages and tool output. Moving files on the same drive does not free disk space. No one-click restore.",
       "delete": "Permanently delete raw events",
@@ -802,7 +804,7 @@
       "result": "Last run: {{at}} · {{action}}: {{size}} MiB · Completed: {{count}} · Skipped: {{skipped}} · Failed: {{failed}}",
       "transferred": "Transferred",
       "deleted": "Deleted",
-      "error": "Could not complete the request. Check the local folder and refresh settings."
+      "error": "Could not complete the request. Check the server path and permissions, then refresh settings."
     },
     "workspaces": "Workspaces",
     "needsHomeFolder": "Choose a Home folder first to use these settings."

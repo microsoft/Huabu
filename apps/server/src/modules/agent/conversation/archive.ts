@@ -40,8 +40,7 @@ export function directoryId(directory: string) {
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
 }
 
-export function authorizeArchive(selected: string, workspace: string) {
-  const directory = realpathSync(selected);
+function checkArchiveLocation(directory: string, workspace: string) {
   const home = realpathSync(workspace);
   const inside = (base: string, candidate: string) => {
     const relative = path.relative(base, candidate);
@@ -56,6 +55,44 @@ export function authorizeArchive(selected: string, workspace: string) {
     inside(resolveDirectChildPath(directory, 'HuabuArchives'), home)
   )
     throw new Error('Archive directory must be outside the Workspace');
+}
+
+/** A typed path is resolved on the Server, never on the browser's machine. */
+export function createArchiveDirectory(selected: string, workspace: string) {
+  const root = path.parse(selected).root;
+  if (
+    !path.isAbsolute(selected) ||
+    (process.platform === 'win32' && !/^[a-z]:[\\/]$/i.test(root)) ||
+    /[\0\r\n]/.test(selected)
+  )
+    throw new Error('Expected a local absolute archive path');
+  const parts = selected
+    .slice(root.length)
+    .split(process.platform === 'win32' ? /[\\/]/ : '/')
+    .filter(Boolean);
+  if (
+    !parts.length ||
+    parts.some((part) => part === '.' || part === '..' || /[\\:]/.test(part))
+  )
+    throw new Error('Invalid archive path');
+  const directory = path.resolve(selected);
+  checkArchiveLocation(directory, workspace);
+  let parent = path.resolve(root);
+  for (const part of parts) {
+    const child = resolveDirectChildPath(parent, part);
+    if (!lstatSync(child, { throwIfNoEntry: false })) {
+      mkdirSync(child, { mode: 0o700 });
+      syncDirectory(parent);
+    }
+    directoryId(child);
+    parent = child;
+  }
+  return authorizeArchive(parent, workspace);
+}
+
+export function authorizeArchive(selected: string, workspace: string) {
+  const directory = realpathSync(selected);
+  checkArchiveLocation(directory, workspace);
   return { directory, directoryId: directoryId(directory) };
 }
 

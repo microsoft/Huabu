@@ -42,6 +42,11 @@ export const historySettingsSchema = z.object({
 });
 export type HistorySettings = z.infer<typeof historySettingsSchema>;
 export const historyActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('directory'),
+    path: z.string().min(1).max(4096),
+    revision: z.string(),
+  }),
   z.strictObject({ action: z.literal('pick'), revision: z.string() }),
   z.strictObject({ action: z.literal('run'), revision: z.string() }),
   z.strictObject({ action: z.literal('archive'), revision: z.string() }),
@@ -67,6 +72,8 @@ export const workspaceCapabilitiesSchema = z.object({
   canChangeWorkspace: z.boolean(),
   /** Whether the server can show a native folder picker. */
   nativePicker: z.boolean(),
+  /** The owner can maintain Disk history even when the Workspace is locked. */
+  conversationMaintenance: z.boolean().optional(),
   /**
    * Whether Workspaces are switched and created by name rather than by
    * folder: each signed-in person has their own (Bubble mode). Absent from

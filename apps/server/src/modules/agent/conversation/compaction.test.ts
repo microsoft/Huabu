@@ -5,6 +5,8 @@ import {
   linkSync,
   unlinkSync,
   mkdtempSync,
+  realpathSync,
+  symlinkSync,
   rmSync,
   readFileSync,
   readdirSync,
@@ -31,12 +33,16 @@ import {
   retainExportHistory,
 } from './writer-guard.js';
 import { safeJoin } from '../../../utils/fs.js';
+import { createLocalIdentityService } from '../../identity/local.js';
+import { setRequestIdentity } from '../../identity/request.js';
 import { withSpaceDirHandlesReleased } from '../../storage/index.js';
 import {
   mountTestWorkspace,
   type MountedTestStorage,
 } from '../../storage/testing.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
+import * as workspace from '../../workspace.js';
+import workspaceRoutes from '../../workspace.route.js';
 import {
   conversationEventLogStore as events,
   conversationTurnStore as turns,
@@ -70,6 +76,89 @@ async function setup() {
     .create({ canvasId, title: 'Maintenance' });
   return canvasAcpNamespace(canvasId);
 }
+
+it('accepts a server path only for an authenticated managed owner and keeps the last valid archive on failure', async () => {
+  await setup();
+  vi.spyOn(workspace, 'isManagedMode').mockReturnValue(true);
+  vi.stubEnv('HUABU_BASIC_AUTH_USER', 'test');
+  vi.stubEnv('HUABU_BASIC_AUTH_PASS', 'test');
+  const app = fastify();
+  const service = createLocalIdentityService({
+    username: 'test',
+    password: 'test',
+  });
+  let owner = true;
+  app.addHook('onRequest', async (request) => {
+    const identity = await service.authenticate({
+      authorization: request.headers.authorization,
+      loopback: false,
+    });
+    if (identity) setRequestIdentity(request, { ...identity, owner });
+  });
+  await app.register(workspaceRoutes, { prefix: '/workspace' });
+  const request = {
+    remoteAddress: '192.0.2.1',
+    headers: {
+      authorization: `Basic ${Buffer.from('test:test').toString('base64')}`,
+    },
+  };
+  const url = '/workspace/conversation-maintenance';
+  try {
+    const info = await app.inject({ ...request, url: '/workspace' });
+    expect(info.json().capabilities).toMatchObject({
+      conversationMaintenance: true,
+      nativePicker: false,
+      canChangeWorkspace: false,
+    });
+    const initial = await app.inject({ ...request, url });
+    expect(initial.statusCode).toBe(200);
+    const directory = join(realpathSync(temp), 'new', 'archive');
+    const save = (path: string, revision: string) =>
+      app.inject({
+        ...request,
+        url,
+        method: 'POST',
+        payload: { action: 'directory', path, revision },
+      });
+    owner = false;
+    expect((await save(directory, initial.json().revision)).statusCode).toBe(
+      403,
+    );
+    expect(existsSync(directory)).toBe(false);
+    owner = true;
+    const saved = await save(directory, initial.json().revision);
+    expect(saved.json()).toMatchObject({
+      directory,
+      mode: 'archive',
+      enabled: false,
+    });
+    expect(existsSync(directory)).toBe(true);
+    const link = join(realpathSync(temp), 'alias');
+    symlinkSync(mounted.workspacePath, link, 'junction');
+    for (const path of [
+      'relative',
+      join(mounted.workspacePath, 'child'),
+      join(link, 'child'),
+      `${directory}/../child`,
+    ]) {
+      expect((await save(path, saved.json().revision)).statusCode).toBe(409);
+    }
+    expect(existsSync(join(mounted.workspacePath, 'child'))).toBe(false);
+    expect((await app.inject({ ...request, url })).json()).toEqual(
+      saved.json(),
+    );
+    vi.stubEnv('HUABU_BASIC_AUTH_USER', undefined);
+    vi.stubEnv('HUABU_BASIC_AUTH_PASS', undefined);
+    vi.stubEnv('HUABU_AUTH_MODE', 'none');
+    expect((await app.inject({ ...request, url })).statusCode).toBe(403);
+    expect(
+      (await app.inject({ ...request, url: '/workspace' })).json().capabilities
+        .conversationMaintenance,
+    ).toBeUndefined();
+  } finally {
+    await app.close();
+  }
+});
 
 it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
   const ns = await setup();

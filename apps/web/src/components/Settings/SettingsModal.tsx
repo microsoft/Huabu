@@ -25,6 +25,7 @@ import {
 } from './agent-profiles/ExternalAgentsSettings';
 import { DeploymentReadinessNotice } from './DeploymentReadinessNotice';
 import { AgentBehaviorSettings } from './sections/AgentBehaviorSettings';
+import { ConversationMaintenance } from './sections/ConversationMaintenance';
 import { ExternalAgentRuntimeSettings } from './sections/ExternalAgentRuntimeSettings';
 import { GeneralSettings } from './sections/GeneralSettings';
 import { HomeFolderSettings } from './sections/HomeFolderSettings';
@@ -112,6 +113,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const canChangeWorkspace = useWorkspaceStore(
     (s) => s.capabilities?.canChangeWorkspace === true,
   );
+  const maintenanceOnly =
+    useWorkspaceStore(
+      (s) => s.capabilities?.conversationMaintenance === true,
+    ) &&
+    admin &&
+    !canChangeWorkspace;
+  const showWorkspace = canChangeWorkspace || maintenanceOnly;
   const namedWorkspaces = useWorkspaceStore(
     (s) => s.capabilities?.namedWorkspaces === true,
   );
@@ -124,8 +132,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     getElectronBridge()?.tabs?.context.role === 'space';
   const tabs = [
     ...TABS,
-    ...(canChangeWorkspace
-      ? [namedWorkspaces ? WORKSPACES_TAB : HOME_FOLDER_TAB]
+    ...(showWorkspace
+      ? [namedWorkspaces && !maintenanceOnly ? WORKSPACES_TAB : HOME_FOLDER_TAB]
       : []),
     ...(identity?.provider === 'bubble' && admin ? [PEOPLE_TAB] : []),
   ];
@@ -138,7 +146,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const targetTab = (isOpen && requestedTab) || selectedTab;
   const activeTab =
     (!admin && targetTab === 'people') ||
-    (targetTab === 'workspace' && (!canChangeWorkspace || forwardsWorkspaceTab))
+    (targetTab === 'workspace' && (!showWorkspace || forwardsWorkspaceTab))
       ? 'agentSettings'
       : targetTab;
   const isAgentTab = activeTab === 'agentSettings' || activeTab === 'builtIn';
@@ -374,7 +382,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onNavigationChange={handleExternalAgentsNavigationChange}
                 />
               )}
-              {activeTab === 'workspace' && <HomeFolderSettings />}
+              {activeTab === 'workspace' &&
+                (maintenanceOnly ? (
+                  <ConversationMaintenance managed />
+                ) : (
+                  <HomeFolderSettings />
+                ))}
               {activeTab === 'people' && identity?.owner && !needsWorkspace && (
                 <PeopleSettings />
               )}

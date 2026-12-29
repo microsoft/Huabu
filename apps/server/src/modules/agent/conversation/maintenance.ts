@@ -4,7 +4,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 
-import { authorizeArchive, directoryId } from './archive.js';
+import {
+  authorizeArchive,
+  createArchiveDirectory,
+  directoryId,
+} from './archive.js';
 import { compactConversations } from './compaction.js';
 import { leaveConversationWriters } from './writer-guard.js';
 import { getDeploymentEnvironment } from '../../../security/deployment-settings.js';
@@ -28,23 +32,31 @@ import type { FastifyInstance } from 'fastify';
 const key = { owner: null, name: 'conversation-maintenance' } as const;
 type Settings = ReturnType<typeof maintenanceRecords.parse>[string];
 
+export function supportsManagedMaintenance() {
+  const identity = resolveIdentityConfig(getDeploymentEnvironment());
+  if (identity.provider === 'bubble')
+    return (
+      identity.authenticators.length > 0 &&
+      identity.authenticators.every((entry) => entry.driver !== 'default')
+    );
+  return !identity.open && Boolean(identity.username || identity.launchToken);
+}
+
 function workspace() {
   const root = getWorkspaceDirectory();
   const handle = getWorkspaceHandle();
-  if (
-    !root ||
-    !handle ||
-    isManagedMode() ||
-    getStructuredStore().kind !== 'disk'
-  )
-    return null;
-  const deployment = resolveDeploymentConfig();
-  if (
-    deployment.bindScope !== 'loopback' ||
-    deployment.allowedHostsConfigured ||
-    resolveIdentityConfig(getDeploymentEnvironment()).provider !== 'local'
-  )
-    return null;
+  if (!root || !handle || getStructuredStore().kind !== 'disk') return null;
+  if (isManagedMode()) {
+    if (!supportsManagedMaintenance()) return null;
+  } else {
+    const deployment = resolveDeploymentConfig();
+    if (
+      deployment.bindScope !== 'loopback' ||
+      deployment.allowedHostsConfigured ||
+      resolveIdentityConfig(getDeploymentEnvironment()).provider !== 'local'
+    )
+      return null;
+  }
   const id = createHash('sha256')
     .update(
       JSON.stringify([
@@ -226,6 +238,11 @@ export function startMaintenance(app: FastifyInstance) {
       switch (action.action) {
         case 'run':
           return await start(id, state);
+        case 'directory':
+          if (state.mode !== 'archive')
+            throw new Error('Select archive mode first');
+          Object.assign(state, createArchiveDirectory(action.path, root));
+          break;
         case 'pick': {
           const result = await pick();
           if (!result.ok) {

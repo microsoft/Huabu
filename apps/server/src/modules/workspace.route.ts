@@ -12,8 +12,15 @@ import {
   workspacePathSchema,
 } from '@huabu/shared';
 
-import { startMaintenance } from './agent/conversation/maintenance.js';
-import { getRequestWorkspaceChooser } from './identity/request.js';
+import {
+  startMaintenance,
+  supportsManagedMaintenance,
+} from './agent/conversation/maintenance.js';
+import {
+  arrivedWithAgentCredential,
+  getRequestWorkspaceChooser,
+  requireRequestIdentity,
+} from './identity/request.js';
 import { resetPreprocessDispatcher } from './preprocessing/index.js';
 import { isOwnerRequest } from './security/owner.js';
 import { isLoopbackRequest } from './security/peer.js';
@@ -250,26 +257,46 @@ async function buildWorkspaceState(
   };
 }
 
+async function canMaintainHistory(request: FastifyRequest) {
+  if (
+    !isOwnerRequest(request) ||
+    arrivedWithAgentCredential(request) ||
+    requireRequestIdentity(request).principal.kind !== 'user'
+  )
+    return false;
+  if (isManagedMode())
+    return (
+      supportsManagedMaintenance() &&
+      materializesWorkspaces() &&
+      !!getWorkspaceHandle() &&
+      canWriteWorkspace(request)
+    );
+  return (
+    isLoopbackRequest(request) &&
+    !isRestrictedRequest(request) &&
+    canShowNativePicker()
+  );
+}
+
 const workspaceRoutes: FastifyPluginAsync = async (app) => {
   const maintenance = startMaintenance(app);
   app.route<{ Reply: ApiResult<HistorySettings> }>({
     method: ['GET', 'POST'],
     url: '/conversation-maintenance',
     async handler(request, reply) {
-      if (
-        !isLoopbackRequest(request) ||
-        !isOwnerRequest(request) ||
-        isManagedMode() ||
-        isRestrictedRequest(request) ||
-        !canShowNativePicker()
-      )
-        return sendError(reply, 403, 'Local Workspace required');
+      if (!(await canMaintainHistory(request)))
+        return sendError(reply, 403, 'Workspace owner required');
       const parsed =
         request.method === 'POST'
           ? historyActionSchema.safeParse(request.body)
           : null;
       if (parsed && !parsed.success)
         return sendError(reply, 400, 'Invalid maintenance action');
+      if (
+        (parsed?.data.action === 'pick' && isManagedMode()) ||
+        (parsed?.data.action === 'directory' && !isManagedMode())
+      )
+        return sendError(reply, 403, 'Folder selection unavailable');
       try {
         return await maintenance(() => pickFolderNative(true), parsed?.data);
       } catch {
@@ -301,7 +328,10 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
   // Always available (clients need to know the mode).
   // ────────────────────────────────────────────────────────────────
   app.get<{ Reply: ApiResult<WorkspaceInfo> }>('/', async (request) => {
-    return buildWorkspaceState(await personalCaller(request));
+    const state = await buildWorkspaceState(await personalCaller(request));
+    if (isManagedMode() && (await canMaintainHistory(request)))
+      state.capabilities.conversationMaintenance = true;
+    return state;
   });
 
   // ────────────────────────────────────────────────────────────
