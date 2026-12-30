@@ -152,9 +152,7 @@ export function ChatPanel(props: ChatPanelProps) {
     );
   });
   const Panel =
-    recent &&
-    session.canvasId === session.ownerCanvasId &&
-    !props.ownerUnavailable
+    recent && session.canvasId === session.ownerCanvasId
       ? RecentChatPanel
       : StandaloneChatPanel;
   return <Panel {...props} hasReadIntent={hasReadIntent} />;
@@ -163,7 +161,11 @@ export function ChatPanel(props: ChatPanelProps) {
 type PresentedChat = ChatPanelProps & { hasReadIntent: boolean };
 
 function RecentChatPanel(props: PresentedChat) {
-  const history = useRecentChatHistory(props.session, props.previewTabId);
+  const history = useRecentChatHistory(
+    props.session,
+    props.previewTabId,
+    props.ownerUnavailable,
+  );
   return <ChatPanelBody {...props} historyWindow={history} />;
 }
 
@@ -406,8 +408,7 @@ const ChatPanelBody = ({
     () =>
       verifying
         ? messages.filter(
-            (message) =>
-              message.role === 'user' && message.delivery === 'undelivered',
+            (message) => message.role === 'user' && message.delivery,
           )
         : messages,
     [messages, verifying],
@@ -1241,7 +1242,7 @@ const ChatPanelBody = ({
             isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
             olderHistoryError={historyPage.olderHistoryError ?? undefined}
             onLoadOlderHistory={loadOlderHistory}
-            viewKey={messageListViewKey(ownerCanvasId, threadId)}
+            viewKey={messageListViewKey(ownerCanvasId, threadId, previewTabId)}
             isActive={isActive && !isCollapsed}
             openPosition={
               pendingPermission

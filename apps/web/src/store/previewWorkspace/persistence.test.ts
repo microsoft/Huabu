@@ -24,6 +24,9 @@ import {
   messageListViewKey,
   nodePreviewViewKey,
   readChatViewport,
+  readMessageListScrollBookmark,
+  rememberMessageListScrollAnchor,
+  remapMessageListScrollAnchor,
   previewTargetKey,
   readPdfPreviewView,
   reconcilePreviewScrollTargets,
@@ -99,6 +102,46 @@ describe('workspace round trip', () => {
     reconcilePreviewScrollTargets('studio:default', []);
 
     expect(restoreMessageListScrollPosition(container, viewKey)).toBe(false);
+  });
+
+  it('keeps split reading offsets independent while remapping both aliases on completion', () => {
+    const conversation = messageListViewKey('space', 'thread');
+    const left = messageListViewKey('space', 'thread', 'left');
+    const right = messageListViewKey('space', 'thread', 'right');
+    reconcilePreviewScrollTargets('split', [
+      { target: node('question', 'space'), viewKey: left },
+      {
+        target: { kind: 'chat', canvasId: 'space', threadId: 'thread' },
+        viewKey: right,
+      },
+    ]);
+    for (const [key, offsetTop] of [
+      [left, -90],
+      [right, -400],
+    ] as const) {
+      rememberChatViewport(key, {
+        scrollTop: -offsetTop,
+        atBottom: key === right,
+      });
+      rememberMessageListScrollAnchor(document.createElement('div'), key, {
+        messageId: 'live',
+        offsetTop,
+      });
+    }
+    remapMessageListScrollAnchor(conversation, new Map([['live', 'saved']]));
+    expect(readChatViewport(left)?.atBottom).toBe(false);
+    expect(readChatViewport(right)?.atBottom).toBe(true);
+    expect(readMessageListScrollBookmark(left)).toEqual({
+      messageId: 'saved',
+      offsetTop: -90,
+    });
+    expect(readMessageListScrollBookmark(right)).toEqual({
+      messageId: 'saved',
+      offsetTop: -400,
+    });
+    reconcilePreviewScrollTargets('split', []);
+    expect(readChatViewport(left)).toBeUndefined();
+    expect(readChatViewport(right)).toBeUndefined();
   });
 
   it('releases Studio-owned PDF/chat snapshots only after the last layout drops them', () => {

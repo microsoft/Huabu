@@ -5,6 +5,7 @@ import deepEqual from 'fast-deep-equal';
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { ApiError } from '@/api/_client';
 import { agentApi } from '@/api/agent';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
+import { observesHistory } from '@/store/canvasSyncSubscription';
 import {
   HISTORY_PAGE_TURNS,
   keepUnsentMessages,
@@ -508,6 +510,7 @@ export function useChatHistory(
   source: 'panel' | 'space' | 'reconnecting' = 'panel',
 ): ChatHistoryWindow {
   const { threadId, canvasId } = session;
+  const currentTab = useEffectEvent(() => previewTabId);
   const [historyViewId] = useState(() => createId('history-view'));
   const updateHistoryViewport = useCallback(
     (ids: string[]) => {
@@ -596,10 +599,11 @@ export function useChatHistory(
         message.receivedInboxCanvasId === ownerCanvasId,
     )?.id;
   });
+  const standalone = source === 'panel';
   useLayoutEffect(() => {
-    if (!threadId || !ownerCanvasId) return;
+    if (!standalone || !threadId || !ownerCanvasId) return;
     return useChatStore.getState().retainHistoryView(threadId, historyViewId);
-  }, [threadId, ownerCanvasId, historyViewId]);
+  }, [threadId, ownerCanvasId, historyViewId, standalone]);
   const [attachAttempt, setAttachAttempt] = useState(0);
   const attachRetryAt = useRef(0);
   /** When the user last asked for a failed initial load to run again. */
@@ -689,8 +693,9 @@ export function useChatHistory(
           });
         } catch (error) {
           if (error instanceof ConversationIntegrityError) {
-            if (previewTabId && canvasId === ownerCanvasId) {
-              usePreviewWorkspaceStore.getState().closeTab(previewTabId);
+            const tab = currentTab();
+            if (tab && canvasId === ownerCanvasId) {
+              usePreviewWorkspaceStore.getState().closeTab(tab);
               return;
             }
           }
@@ -732,8 +737,9 @@ export function useChatHistory(
         const overrideTid =
           res.threadId && res.threadId !== tid ? res.threadId : null;
         const finalTid = overrideTid ?? tid;
-        if (overrideTid && !effectiveConversationView && previewTabId) {
-          usePreviewWorkspaceStore.getState().replaceTabTarget(previewTabId, {
+        const tab = currentTab();
+        if (overrideTid && !effectiveConversationView && tab) {
+          usePreviewWorkspaceStore.getState().replaceTabTarget(tab, {
             kind: 'chat',
             canvasId,
             threadId: overrideTid,
@@ -780,7 +786,6 @@ export function useChatHistory(
     threadId,
     ownerCanvasId,
     effectiveConversationView,
-    previewTabId,
     canvasId,
     historyError,
     isHistoryLoaded,
@@ -1049,8 +1054,13 @@ export function useChatHistory(
       ownerCanvasId,
       threadId,
     );
+    const confirmedIdle =
+      serverRunning === false &&
+      !standalone &&
+      observesHistory(ownerCanvasId, threadId);
     if (
-      !(serverRunning ?? ownerStatus === 'running') &&
+      !serverRunning &&
+      (ownerStatus !== 'running' || confirmedIdle) &&
       !historyLooksIncomplete &&
       !hasOutstandingRequest
     )
@@ -1074,8 +1084,9 @@ export function useChatHistory(
           await validateConversationView(ownerView, { allowObserved: true });
         } catch (error) {
           if (error instanceof ConversationIntegrityError) {
-            if (previewTabId) {
-              usePreviewWorkspaceStore.getState().closeTab(previewTabId);
+            const tab = currentTab();
+            if (tab) {
+              usePreviewWorkspaceStore.getState().closeTab(tab);
             }
             return;
           }
@@ -1307,11 +1318,11 @@ export function useChatHistory(
     ownerStatus,
     ownerInvocationToken,
     effectiveConversationView,
-    previewTabId,
     addMessage,
     setIsLoading,
     attachAttempt,
     serverRunning,
+    standalone,
     ownerUnavailable,
   ]);
 

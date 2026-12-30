@@ -8,11 +8,12 @@ import { presenceSpaceKey } from '../canvas/presence-space-key.js';
 import type { HistoryChange, HistoryPosition } from '@huabu/shared';
 
 type Listener = (change: HistoryChange) => void;
+type PendingRead = { threadId: string; changed: boolean };
 const feeds = new Map<
   string,
   HistoryPosition & {
     listeners: Set<Listener>;
-    lastChange: Map<string, number>;
+    pending: Set<PendingRead>;
   }
 >();
 
@@ -23,7 +24,7 @@ export function subscribeHistoryChanges(canvasId: string, receive: Listener) {
   const feed = feeds.get(key) ?? {
     epoch: randomUUID(),
     revision: 0,
-    lastChange: new Map<string, number>(),
+    pending: new Set<PendingRead>(),
     listeners: new Set<Listener>(),
   };
   feeds.set(key, feed);
@@ -38,21 +39,33 @@ export function subscribeHistoryChanges(canvasId: string, receive: Listener) {
   };
 }
 
-export function historyPosition(canvasId: string): HistoryPosition | undefined {
-  const feed = feeds.get(presenceSpaceKey(canvasId));
-  if (feed) return { epoch: feed.epoch, revision: feed.revision };
-}
-
-export function isHistoryPositionCurrent(
+/** Only reads in flight need a turn-change fence; an idle Space retains no thread IDs. */
+export async function readObservedHistory<T>(
   canvasId: string,
   threadId: string,
-  position: HistoryPosition,
+  read: () => Promise<T>,
+  running: () => boolean,
 ) {
-  const feed = feeds.get(presenceSpaceKey(canvasId));
-  return (
-    feed?.epoch === position.epoch &&
-    (feed.lastChange.get(threadId) ?? 0) <= position.revision
-  );
+  const key = presenceSpaceKey(canvasId);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const feed = feeds.get(key);
+    if (!feed) return { page: await read(), checkpoint: undefined };
+    const pending = { threadId, changed: false };
+    feed.pending.add(pending);
+    try {
+      const checkpoint = {
+        epoch: feed.epoch,
+        revision: feed.revision,
+        running: running(),
+      };
+      const page = await read();
+      if (feeds.get(key) === feed && !pending.changed)
+        return { page, checkpoint };
+    } finally {
+      feed.pending.delete(pending);
+    }
+  }
+  throw new Error('History changed repeatedly during read');
 }
 
 export function publishHistoryChange(
@@ -69,6 +82,7 @@ export function publishHistoryChange(
     threadId,
     running,
   };
-  feed.lastChange.set(threadId, data.revision);
+  for (const pending of feed.pending)
+    if (pending.threadId === threadId) pending.changed = true;
   for (const receive of feed.listeners) receive({ type: 'history', data });
 }

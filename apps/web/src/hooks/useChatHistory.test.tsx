@@ -318,7 +318,11 @@ it('keeps four distinct readers, reuses a live attachment and releases the displ
   }));
   apiMocks.reconnectStream.mockImplementation(() => new Promise(() => {}));
   function View({ id, tabId = id }: { id: string; tabId?: string }) {
-    useRecentChatHistory({ ...SESSION, threadId: id }, tabId);
+    const update = useRecentChatHistory(
+      { ...SESSION, threadId: id },
+      tabId,
+    )?.updateHistoryViewport;
+    useEffect(() => update?.([`${tabId}:visible`]), [tabId, update]);
     return null;
   }
   let workspace = createEmptyWorkspace('group');
@@ -379,16 +383,24 @@ it('keeps four distinct readers, reuses a live attachment and releases the displ
         </RecentChatHistories>,
       );
     });
-    workspace = closeTab(workspace, 'alias');
+    expect(useChatStore.getState().threadsById.a.historyViewports).toEqual({
+      a: ['a:visible'],
+      alias: ['alias:visible'],
+    });
+    workspace = closeTab(workspace, 'a');
     await act(async () => {
       usePreviewWorkspaceStore.setState({ workspace });
       root?.render(
         <RecentChatHistories>
-          <View key="a" id="a" />
+          <View key="alias" id="a" tabId="alias" />
         </RecentChatHistories>,
       );
     });
     expect(hasAgentStreamClaim(CANVAS_ID, 'a')).toBe(true);
+    expect(apiMocks.reconnectStream).toHaveBeenCalledTimes(2);
+    expect(useChatStore.getState().threadsById.a.historyViewports).toEqual({
+      alias: ['alias:visible'],
+    });
     expect(subscribe.mock.calls.filter(([, id]) => id === 'a')).toHaveLength(2);
   } finally {
     act(() => root?.unmount());
@@ -1856,6 +1868,15 @@ describe('useChatHistory paging', () => {
   it('retries an inactive attachment while the same owner invocation is still running', async () => {
     vi.useFakeTimers();
     seedStore(false);
+    useChatStore.setState((state) => ({
+      threadsById: {
+        [THREAD_ID]: {
+          ...state.threadsById[THREAD_ID],
+          messages: [{ role: 'assistant', id: 'past', segments: [] }],
+          historyCheckpoint: { epoch: 'past', revision: 1, running: false },
+        },
+      },
+    }));
     const session: ChatSession = {
       ...SESSION,
       ownerCanvasId: 'remote',

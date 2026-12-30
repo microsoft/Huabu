@@ -57,7 +57,6 @@ import agentRoutes from './agent.route.js';
 import {
   publishHistoryChange,
   subscribeHistoryChanges,
-  historyPosition,
 } from './history-changes.js';
 
 import type * as WorkspaceModule from '../workspace.js';
@@ -130,7 +129,11 @@ describe('GET /agent/history/:threadId/page', () => {
     } finally {
       close();
     }
-    expect(historyPosition('space')).toBeUndefined();
+    mocks.historyPage.mockResolvedValueOnce({ groups: [], hasMore: false });
+    const unobserved = await request(
+      '/agent/history/thread-a/page?canvasId=space&limit=3',
+    );
+    expect(unobserved.json().checkpoint).toBeUndefined();
   });
 
   it('does not certify cancelled preparation as running or retry for unrelated turns', async () => {

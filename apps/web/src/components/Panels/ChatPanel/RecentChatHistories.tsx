@@ -31,6 +31,7 @@ import type { ReactNode } from 'react';
 interface Reader {
   session: ChatSession;
   tabId: string;
+  unavailable: boolean;
   shared: SharedHistory;
 }
 
@@ -59,7 +60,7 @@ export function useRecentChatTabs() {
 
 function invalidate(reader: Reader) {
   const { threadId, ownerCanvasId } = reader.session;
-  if (ownsAgentPost(ownerCanvasId, threadId)) return;
+  if (reader.unavailable || ownsAgentPost(ownerCanvasId, threadId)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[threadId];
     if (!thread) return state;
@@ -90,7 +91,7 @@ function HistoryReader({ reader }: { reader: Reader }) {
     reader.session,
     useChatStore.getState().setThreadLoading,
     reader.tabId,
-    false,
+    reader.unavailable,
     reconnecting ? 'reconnecting' : 'space',
   );
   useLayoutEffect(() => {
@@ -159,6 +160,18 @@ function retainedReaders(
   });
 }
 
+function ViewportPin({ reader }: { reader: Reader }) {
+  const {
+    session: { threadId },
+    tabId,
+  } = reader;
+  useLayoutEffect(
+    () => useChatStore.getState().retainHistoryView(threadId, tabId),
+    [threadId, tabId],
+  );
+  return null;
+}
+
 function Readers({ store }: { store: ReturnType<typeof createReaders> }) {
   const readers = useStore(store);
   const workspace = usePreviewWorkspaceStore((state) => state.workspace);
@@ -167,20 +180,28 @@ function Readers({ store }: { store: ReturnType<typeof createReaders> }) {
     const open = retainedReaders(current, workspace);
     if (open.length !== current.length) store.setState(open, true);
   }, [store, workspace]);
-  return readers
-    .filter(
-      (reader, index) =>
-        readers.findIndex((item) => item.shared === reader.shared) === index,
-    )
-    .map((reader) => (
-      <HistoryReader
-        key={JSON.stringify([
-          reader.session.ownerCanvasId,
-          reader.session.threadId,
-        ])}
-        reader={reader}
-      />
-    ));
+  const owners = new Map<SharedHistory, Reader>();
+  for (const reader of readers) {
+    const current = owners.get(reader.shared);
+    if (!current || (current.unavailable && !reader.unavailable))
+      owners.set(reader.shared, reader);
+  }
+  return (
+    <>
+      {readers.map((reader) => (
+        <ViewportPin key={reader.tabId} reader={reader} />
+      ))}
+      {[...owners.values()].map((reader) => (
+        <HistoryReader
+          key={JSON.stringify([
+            reader.session.ownerCanvasId,
+            reader.session.threadId,
+          ])}
+          reader={reader}
+        />
+      ))}
+    </>
+  );
 }
 
 export function RecentChatHistories({ children }: { children: ReactNode }) {
@@ -193,7 +214,11 @@ export function RecentChatHistories({ children }: { children: ReactNode }) {
   );
 }
 
-export function useRecentChatHistory(session: ChatSession, tabId: string) {
+export function useRecentChatHistory(
+  session: ChatSession,
+  tabId: string,
+  unavailable = false,
+) {
   const store = use(RecentHistories);
   if (!store) throw new Error('Missing RecentChatHistories provider');
   const { threadId, ownerCanvasId } = session;
@@ -203,8 +228,15 @@ export function useRecentChatHistory(session: ChatSession, tabId: string) {
       reader.session.ownerCanvasId === ownerCanvasId,
     [threadId, ownerCanvasId],
   );
-  const reader = useStore(store, (readers) => readers.find(match));
+  const reader = useStore(store, (readers) =>
+    readers.find((item) => item.tabId === tabId && match(item)),
+  );
   const history = useStore(reader?.shared.window ?? noHistory);
+  const updateHistoryViewport = useCallback(
+    (ids: string[]) =>
+      useChatStore.getState().trimHistoryCache(threadId, ids, tabId),
+    [threadId, tabId],
+  );
   const nodeId = session.conversationView?.conversationOwner.nodeId;
   const currentSession = useEffectEvent(() => session);
   useLayoutEffect(() => {
@@ -212,12 +244,14 @@ export function useRecentChatHistory(session: ChatSession, tabId: string) {
     const previous = current.find(
       (item) =>
         item.tabId === tabId &&
+        item.unavailable === unavailable &&
         match(item) &&
         item.session.conversationView?.conversationOwner.nodeId === nodeId,
     );
     const next = previous ?? {
       session: currentSession(),
       tabId,
+      unavailable,
       shared: current.find(match)?.shared ?? {
         window: createStore<ChatHistoryWindow | null>(() => null),
       },
@@ -231,6 +265,6 @@ export function useRecentChatHistory(session: ChatSession, tabId: string) {
       ),
       true,
     );
-  }, [store, tabId, match, nodeId]);
-  return history;
+  }, [store, tabId, match, nodeId, unavailable]);
+  return history && { ...history, updateHistoryViewport };
 }

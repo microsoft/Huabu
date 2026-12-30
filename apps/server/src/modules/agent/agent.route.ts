@@ -31,10 +31,7 @@ import {
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import conversationOwnerRoutes from './conversation-owner.route.js';
 import conversationTitleRoutes from './conversation-title.route.js';
-import {
-  historyPosition,
-  isHistoryPositionCurrent,
-} from './history-changes.js';
+import { readObservedHistory } from './history-changes.js';
 import { InkAgentModeError } from './ink-response.js';
 import { ExternalAgentRealizationError } from '../agent/acp/external-agent-realization.js';
 import {
@@ -314,22 +311,12 @@ const agentRoutes: FastifyPluginAsync = async (
           ...(before ? { before } : {}),
           withTail: before === undefined,
         });
-      let position =
-        before === undefined ? historyPosition(canvasId) : undefined;
-      let running =
-        position && agentThreadService.hasStartedTurn(threadId, canvasId);
-      let page = await readPage();
-      // A turn can commit while the folded page and live tail are being read.
-      // Never certify that mixed snapshot, even if the notification is delayed.
-      for (let attempt = 0; position; attempt++) {
-        if (isHistoryPositionCurrent(canvasId, threadId, position)) break;
-        if (attempt === 2)
-          throw new Error('History changed repeatedly during read');
-        position = historyPosition(canvasId);
-        running =
-          position && agentThreadService.hasStartedTurn(threadId, canvasId);
-        page = await readPage();
-      }
+      const { page, checkpoint } =
+        before === undefined
+          ? await readObservedHistory(canvasId, threadId, readPage, () =>
+              agentThreadService.hasStartedTurn(threadId, canvasId),
+            )
+          : { page: await readPage(), checkpoint: undefined };
       const record = await agenetes.record(namespace, threadId);
       const recoverInternalToolNames =
         (record?.spec as { kind?: unknown } | undefined)?.kind === 'internal';
@@ -353,7 +340,8 @@ const agentRoutes: FastifyPluginAsync = async (
               ? { detailLevel, turnRef: group.turnRefs?.[index] }
               : {}),
             ...(index === group.activeTurnIndex &&
-            (running ?? agentThreadService.isActive(threadId, canvasId))
+            (checkpoint?.running ??
+              agentThreadService.isActive(threadId, canvasId))
               ? { activeTurnIndex: 0 }
               : {}),
           });
@@ -369,7 +357,7 @@ const agentRoutes: FastifyPluginAsync = async (
       return reply.send({
         threadId,
         turns,
-        ...(position && { checkpoint: { ...position, running: !!running } }),
+        ...(checkpoint && { checkpoint }),
         ...(page.before ? { before: page.before } : {}),
         hasMore: page.hasMore,
       });
