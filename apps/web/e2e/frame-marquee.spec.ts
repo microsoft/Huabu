@@ -373,7 +373,7 @@ for (const destination of ['canvas', 'another Frame']) {
 
 test('a partial Hug Frame exit keeps both dragged children aligned', async ({
   page,
-}) => {
+}, testInfo) => {
   const ids = await seed(page, 1, 'hug');
   await execute(page, [
     {
@@ -415,15 +415,31 @@ test('a partial Hug Frame exit keeps both dragged children aligned', async ({
       return live.second.x - live.first.x;
     })
     .toBe(before.second.x - before.first.x);
+  // The first 8px start the drag. Moving 237px more leaves 3px for
+  // snapping the first card to the stationary sibling's left edge.
+  await page.mouse.move(start.x + 245, start.y);
+  const positions = async () => {
+    const { first, second } = await rects(page, ids);
+    return [first.x, second.x];
+  };
+  const snapped = [
+    before.second.x,
+    before.second.x + (before.second.x - before.first.x),
+  ];
+  await expect.poll(positions).toEqual(snapped);
+  await capture(page, testInfo, 'partial-exit-preview');
   await page.mouse.up();
+  await expect.poll(positions).toEqual(snapped);
+  await capture(page, testInfo, 'partial-exit-release');
   await expect
     .poll(async () => {
       const { nodes } = await persisted(page);
-      return [ids.first, ids.second].map(
-        (id) => nodes.find((n) => n.id === id)?.parentId,
-      );
+      return [ids.first, ids.second].map((id) => {
+        const child = nodes.find((n) => n.id === id);
+        return child && (child.parentId ?? null);
+      });
     })
-    .toEqual([ids.frame, undefined]);
+    .toEqual([ids.frame, null]);
 });
 
 test('inactive inferred Frame press preserves child double-click routing', async ({

@@ -52,6 +52,7 @@ import {
   FRAME_POINTER_CAPTURE_MARGIN,
   getAbsolutePosition as getFrameAbsolutePosition,
   getFrameSizing,
+  indexById,
   isAlwaysAutoHeightNodeType,
   wouldUnframe,
   wouldStickToStructuredFrame,
@@ -5394,14 +5395,16 @@ const useCanvasStore = create<RFState>()(
           [...leavingByFrame.values()].flatMap((ids) => [...ids]),
           edges,
         );
-        const liveById = new Map(liveNodes.map((node) => [node.id, node]));
+        // Membership uses the raw pointer above. Render from the positions
+        // already snapped by onNodesChange, including the dragged children.
+        const snappedById = indexById(nodes);
         const publishGeometryProjection = (projection: NestableNode[]) => {
           const compensate =
             projection === liveNodes
               ? null
-              : createDragPositionCompensator(liveById, projection);
+              : createDragPositionCompensator(snappedById, projection);
           const geometryPreviews = projection.flatMap((node) => {
-            const current = liveById.get(node.id);
+            const current = snappedById.get(node.id);
             if (!current) return [];
             if (draggedIds.has(node.id)) {
               const position = compensate?.(current);
