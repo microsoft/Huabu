@@ -749,25 +749,21 @@ export function useChatHistory(
   ]);
 
   const loadOlderHistory = useCallback(() => {
-    if (!ownerCanvasId) return;
+    const thread = useChatStore.getState().threadsById[threadId];
+    if (!ownerCanvasId || !thread?.historyLoaded) return;
     if (staleCursor.current === threadId) {
       reloadHistory();
       return;
     }
-    const pageState = selectThreadHistoryPageState(
-      useChatStore.getState(),
-      threadId,
-    );
     if (
-      pageState.isLoadingOlderHistory ||
-      !pageState.hasOlderHistory ||
-      !pageState.historyBefore
+      thread.isLoadingOlderHistory ||
+      !thread.hasOlderHistory ||
+      !thread.historyBefore
     ) {
       return;
     }
-    const requestedBefore = pageState.historyBefore;
-    const revision =
-      useChatStore.getState().threadsById[threadId]?.historyRevision;
+    const requestedBefore = thread.historyBefore;
+    const revision = thread.historyRevision;
     useChatStore.getState().setHistoryPageState(threadId, {
       before: requestedBefore,
       hasOlder: true,

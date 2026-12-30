@@ -443,6 +443,15 @@ function normalizeThreadSettings(value: unknown): ChatThreadState['settings'] {
   };
 }
 
+/** Obsolete page requests cannot clear their loading flag after the revision changes. */
+export function invalidatedHistory(thread: ChatThreadState) {
+  return {
+    historyLoaded: false,
+    historyRevision: (thread.historyRevision ?? 0) + 1,
+    isLoadingOlderHistory: false,
+  };
+}
+
 /** Immutably patches one thread entry, creating it when absent. */
 export function patchThread(
   state: ChatState,
@@ -702,15 +711,11 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const thread = threadOf(state, threadId);
           if (thread.historyLoaded === loaded) return {};
-          return patchThread(state, threadId, {
-            historyLoaded: loaded,
-            ...(!loaded
-              ? {
-                  historyRevision:
-                    (threadOf(state, threadId).historyRevision ?? 0) + 1,
-                }
-              : {}),
-          });
+          return patchThread(
+            state,
+            threadId,
+            loaded ? { historyLoaded: true } : invalidatedHistory(thread),
+          );
         }),
 
       setHistoryError: (threadId, historyError) =>
@@ -1122,8 +1127,7 @@ export const useChatStore = create<ChatState>()(
                 ...thread,
                 records: new Map(),
                 messages: [],
-                historyLoaded: false,
-                historyRevision: (thread.historyRevision ?? 0) + 1,
+                ...invalidatedHistory(thread),
                 historyPages: thread.historyPages.map((page) => ({
                   ...page,
                   loaded: false,
