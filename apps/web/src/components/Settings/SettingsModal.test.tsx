@@ -42,7 +42,15 @@ const mocks = vi.hoisted(() => ({
     time: '03:00',
     zone: 'UTC',
     running: false,
-    last: null,
+    last: {
+      at: 1,
+      mode: 'archive',
+      completed: 0,
+      skipped: 0,
+      failed: 1,
+      bytes: 0,
+      failureReason: 'archiveLink',
+    },
   })),
 }));
 
@@ -773,6 +781,7 @@ describe('the Home folder page', () => {
     expect(container.textContent).not.toContain('settings.history.pick');
     expect(container.textContent).toContain('/tmp/huabu/archive');
     expect(container.textContent).toContain('settings.history.directoryHint');
+    expect(container.textContent).toContain('settings.history.archiveLink');
     expect(container.querySelector('input[type=text]')).toBeNull();
   });
 

@@ -172,6 +172,11 @@ export function ConversationMaintenance() {
               })
             : t('settings.history.never')}
         </div>
+        {last?.failureReason && (
+          <p role="alert" className="text-danger text-xs">
+            {t(`settings.history.${last.failureReason}`)}
+          </p>
+        )}
         {(failed || offline) && (
           <p role="alert" className="text-danger text-xs">
             {t('settings.history.error')}

@@ -26,6 +26,9 @@ export const historyResultSchema = z.object({
   completed: z.number(),
   skipped: z.number(),
   failed: z.number(),
+  failureReason: z
+    .enum(['archiveLink', 'archiveDirectory', 'interrupted'])
+    .optional(),
   bytes: z.number(),
 });
 export type HistoryResult = z.infer<typeof historyResultSchema>;

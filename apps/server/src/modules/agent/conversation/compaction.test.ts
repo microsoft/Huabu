@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import {
+  type StatOptions,
   chmodSync,
   mkdirSync,
   linkSync,
@@ -57,10 +58,29 @@ import { InboxStore } from '../inbox-store.js';
 import * as recent from '../recent-conversation.js';
 import { acquireAgentTurn } from '../turn-lease.js';
 
+import type * as FsModule from 'node:fs';
+
+// Simulate root-owned links without requiring privileges or changing real ownership.
+const linkOwners = vi.hoisted(() => new Map<string, number>());
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsModule>();
+  return {
+    ...fs,
+    lstatSync(file: string, options?: StatOptions) {
+      const stat = fs.lstatSync(file, options);
+      const uid = linkOwners.get(file);
+      if (uid !== undefined && stat?.isSymbolicLink())
+        Object.assign(stat, { uid: options?.bigint ? BigInt(uid) : uid });
+      return stat;
+    },
+  };
+});
+
 let mounted: MountedTestStorage;
 let temp: string;
 const canvasId = 'canvas-maintenance';
 afterEach(async () => {
+  linkOwners.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   leaveConversationWriters();
@@ -173,6 +193,39 @@ it('refuses unsafe temporary parents and reuses an existing private archive', as
   expect(prepare()).toEqual(first);
 });
 
+it.skipIf(process.platform === 'win32')(
+  'accepts a root-owned redirect chain but not unsafe intermediate links, writable ancestors or a linked archive',
+  async () => {
+    await setup();
+    const entry = join(temp, 'huabu');
+    const alias = join(temp, 'nvme');
+    const volume = join(temp, 'volume');
+    const parent = join(volume, 'huabu');
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    symlinkSync(join(alias, 'huabu'), entry);
+    symlinkSync(volume, alias);
+    linkOwners.set(entry, 0);
+    linkOwners.set(alias, 12345);
+    const prepare = () =>
+      archive.prepareTemporaryArchive(temp, mounted.workspacePath);
+    expect(prepare).toThrow(archive.ArchiveLinkError);
+    linkOwners.set(alias, 0);
+    chmodSync(volume, 0o777);
+    expect(prepare).toThrow(archive.ArchiveLinkError);
+    chmodSync(volume, 0o700);
+    expect(() => archive.prepareTemporaryArchive(temp, volume)).toThrow();
+    const destination = join(parent, 'archive');
+    expect(existsSync(destination)).toBe(false);
+    symlinkSync(temp, destination);
+    linkOwners.set(destination, 0);
+    expect(prepare).toThrow(archive.ArchiveLinkError);
+    unlinkSync(destination);
+    const target = prepare();
+    expect(target.directory).toBe(destination);
+    expect(prepare()).toEqual(target);
+  },
+);
+
 it('does not transfer a legacy schedule to temporary storage and retains events on an unsafe target', async () => {
   const ns = await setup();
   const app = fastify();
@@ -203,9 +256,13 @@ it('does not transfer a legacy schedule to temporary storage and retains events 
     });
     await events.appendTurnStart(ns, 'unsafe', null);
     symlinkSync(mounted.workspacePath, join(temp, 'huabu'), 'junction');
+    linkOwners.set(join(temp, 'huabu'), 12345);
     await maintenance({ action: 'run', revision: 'legacy' });
     await vi.waitFor(async () =>
-      expect((await maintenance()).last?.failed).toBe(1),
+      expect((await maintenance()).last).toMatchObject({
+        failed: 1,
+        failureReason: 'archiveLink',
+      }),
     );
     expect(await events.readRecords(ns, 'unsafe')).toHaveLength(1);
   } finally {

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 
 import {
+  ArchiveLinkError,
   archivePath,
   archiveTempRoot,
   prepareTemporaryArchive,
@@ -23,7 +24,11 @@ import {
   isManagedMode,
 } from '../../workspace.js';
 
-import type { HistoryAction, HistorySettings } from '@huabu/shared';
+import type {
+  HistoryAction,
+  HistoryResult,
+  HistorySettings,
+} from '@huabu/shared';
 import type { FastifyInstance } from 'fastify';
 
 const key = { owner: null, name: 'conversation-maintenance' } as const;
@@ -138,6 +143,7 @@ export function startMaintenance(app: FastifyInstance) {
     const active = workspace();
     if (stop.signal.aborted || active?.id !== id)
       throw new Error('Workspace changed');
+    let preparingArchive = state.mode === 'archive';
     async function execute(root: string) {
       if (state.mode === 'delete')
         return compactConversations(stop.signal, {
@@ -147,15 +153,24 @@ export function startMaintenance(app: FastifyInstance) {
       const temp = archiveTempRoot();
       if (!temp || archivePath(temp) !== state.directory)
         throw new Error('Archive unavailable');
+      const target = { workspace: id, ...prepareTemporaryArchive(temp, root) };
+      preparingArchive = false;
       return compactConversations(stop.signal, {
         mode: 'archive',
-        target: { workspace: id, ...prepareTemporaryArchive(temp, root) },
+        target,
       });
     }
     running = execute(active.root)
-      .catch(() => {
-        app.log.warn('Conversation maintenance interrupted');
+      .catch((error: unknown): HistoryResult => {
+        const failureReason =
+          error instanceof ArchiveLinkError
+            ? 'archiveLink'
+            : preparingArchive
+              ? 'archiveDirectory'
+              : 'interrupted';
+        app.log.warn({ failureReason }, 'Conversation maintenance interrupted');
         return {
+          failureReason,
           at: Date.now(),
           mode: state.mode,
           completed: 0,

@@ -9,6 +9,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readlinkSync,
   readSync,
   realpathSync,
   unlinkSync,
@@ -51,10 +52,7 @@ function checkArchiveLocation(directory: string, workspace: string) {
       !relative.startsWith(`..${path.sep}`)
     );
   };
-  if (
-    inside(home, directory) ||
-    inside(resolveDirectChildPath(directory, 'HuabuArchives'), home)
-  )
+  if (inside(home, directory) || inside(directory, home))
     throw new Error('Archive directory must be outside the Workspace');
 }
 
@@ -73,13 +71,63 @@ export function archivePath(root: string) {
 
 function privateChild(parent: string, name: string) {
   const child = resolveDirectChildPath(parent, name);
-  if (!lstatSync(child, { throwIfNoEntry: false })) {
+  const existing = lstatSync(child, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) throw new ArchiveLinkError();
+  if (!existing) {
     mkdirSync(child, { mode: 0o700 });
   }
   assertPrivatePath(child, true);
   directoryId(child);
   syncDirectory(parent);
   return child;
+}
+
+export class ArchiveLinkError extends Error {
+  constructor() {
+    super('Untrusted archive link');
+  }
+}
+
+// realpath alone hides intermediate links and their owners. Only the Unix
+// huabu parent may be redirected, never archive or anything below it.
+function resolveArchiveParent(temp: string) {
+  const entry = resolveDirectChildPath(temp, 'huabu');
+  if (
+    process.platform === 'win32' ||
+    !lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()
+  )
+    return privateChild(temp, 'huabu');
+
+  let parent = temp;
+  let pending = ['huabu'];
+  let links = 0;
+  while (pending.length) {
+    const name = pending.shift();
+    if (!name) throw new ArchiveLinkError();
+    const child = resolveDirectChildPath(parent, name);
+    const stat = lstatSync(child, { throwIfNoEntry: false });
+    if (!stat) throw new ArchiveLinkError();
+    if (stat.isSymbolicLink()) {
+      if (stat.uid !== 0 || ++links > 16) throw new ArchiveLinkError();
+      const target = readlinkSync(child);
+      if (!path.isAbsolute(target) || path.resolve(target) !== target)
+        throw new ArchiveLinkError();
+      pending = [...target.slice(1).split('/'), ...pending];
+      parent = '/';
+      continue;
+    }
+    if (
+      !stat.isDirectory() ||
+      (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
+      ((stat.mode & 0o022) !== 0 && !(stat.uid === 0 && stat.mode & 0o1000))
+    )
+      throw new ArchiveLinkError();
+    parent = child;
+  }
+  assertPrivatePath(parent, true);
+  if (directoryId(parent) !== directoryId(realpathSync(entry)))
+    throw new ArchiveLinkError();
+  return parent;
 }
 
 export function prepareTemporaryArchive(root: string, workspace: string) {
@@ -106,7 +154,8 @@ export function prepareTemporaryArchive(root: string, workspace: string) {
       throw new Error('Untrusted temporary directory');
   }
   checkArchiveLocation(archivePath(canonical), workspace);
-  const parent = privateChild(canonical, 'huabu');
+  const parent = resolveArchiveParent(canonical);
+  checkArchiveLocation(resolveDirectChildPath(parent, 'archive'), workspace);
   const directory = privateChild(parent, 'archive');
   return authorizeArchive(directory, workspace);
 }
