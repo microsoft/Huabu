@@ -21,6 +21,7 @@ import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
+import { canSteerInboxTurn } from '@/store/chatDelivery';
 import {
   patchThread,
   selectThreadBinding,
@@ -1779,7 +1780,7 @@ export async function steerAgentTurn(
     let queued = false;
     let injected = false;
     try {
-      if (!turn) return;
+      if (!turn || !canSteerInboxTurn(turn)) return;
       if (!turn.serverOwned)
         await submitQueuedAgentTurn(turn.prepared, turnId, false);
       if (attempt.aborted) return;

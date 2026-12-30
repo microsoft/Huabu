@@ -196,6 +196,7 @@ async function syncServerInbox(
         return {
           id: message.id,
           serverOwned: true,
+          inbox: { sequence: message.sequence, status: message.status },
           steer:
             previous?.steer &&
             !snapshot.paused &&

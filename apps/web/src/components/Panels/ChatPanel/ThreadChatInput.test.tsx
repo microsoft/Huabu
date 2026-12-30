@@ -82,6 +82,53 @@ afterEach(() => {
 });
 
 describe('ThreadChatInput', () => {
+  it.each([
+    ['failed', true, 'chat.queueBlockedFailed'],
+    ['uncertain', false, 'chat.queueBlockedUncertain'],
+  ] as const)(
+    'explains a %s head instead of offering Resume or reporting pending',
+    async (status, paused, label) => {
+      const session = {
+        threadId: 'thread-test',
+        canvasId: 'canvas-test',
+        ownerCanvasId: 'canvas-test',
+        conversationView: null,
+      };
+      useChatStore.getState().setHistoryLoaded(session.threadId, true);
+      vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+        revision: 1,
+        paused,
+        messages: ['first', 'next'].map((id, sequence) => ({
+          id,
+          sequence,
+          threadId: session.threadId,
+          source: 'rfs',
+          status: sequence === 0 ? status : 'pending',
+          createdAt: 1,
+          content: id,
+        })),
+      });
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          <ChatSessionProvider value={session}>
+            <ThreadChatInput
+              onSubmit={vi.fn()}
+              onStop={vi.fn()}
+              mode="operate"
+            />
+          </ChatSessionProvider>,
+        );
+      });
+      expect(container.textContent).toContain(label);
+      expect(container.textContent).not.toContain('chat.resumeQueue');
+      expect(container.textContent).not.toContain('chat.queuePending');
+      expect(container.textContent).toContain('next');
+    },
+  );
+
   it('renders queued snapshots as user messages with their full context without a reload warning', () => {
     const session = {
       threadId: 'thread-test',

@@ -10,6 +10,7 @@ import { createId } from '@huabu/shared';
 import { desktopSpaceStorage } from '@/utils/desktopStorage';
 
 import { getDefaultAgentBinding } from './acpProfilesStore';
+import { canSteerInboxTurn } from './chatDelivery';
 import {
   historyMessageIds,
   isProtectedHistoryMessage,
@@ -31,6 +32,7 @@ import type {
   AgentMode,
   AssistantToolPart,
   ChatAttachment,
+  InboxMessage,
   QuotedComment,
 } from '@huabu/shared';
 
@@ -66,6 +68,8 @@ export interface QueuedAgentTurn {
   status: 'pending' | 'sending';
   /** Projection of the server Inbox, never consumed by the browser. */
   serverOwned?: boolean;
+  /** Server order is independent of local Steer promotion and presentation. */
+  inbox?: Pick<InboxMessage, 'sequence' | 'status'>;
   /** Only definitively failed Chat submissions can be replaced on Retry. */
   inboxFailure?: 'retryable' | 'removeOnly';
   /** A failed row's removal still reports the pause that Retry will lift. */
@@ -1048,7 +1052,8 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const queued = threadOf(state, threadId).queuedTurns;
           const turn = queued.find((item) => item.id === id);
-          if (!turn || turn.status !== 'pending') return state;
+          if (!turn || turn.status !== 'pending' || !canSteerInboxTurn(turn))
+            return state;
           return patchThread(state, threadId, {
             queuedTurns: [
               { ...turn, steer: true },
@@ -1059,11 +1064,16 @@ export const useChatStore = create<ChatState>()(
 
       clearQueuedTurnSteer: (threadId, id) =>
         set((state) =>
-          patchThread(state, threadId, {
-            queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
-              turn.id === id && turn.steer ? { ...turn, steer: false } : turn,
-            ),
-          }),
+          patchThread(
+            state,
+            threadId,
+            {
+              queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
+                turn.id === id && turn.steer ? { ...turn, steer: false } : turn,
+              ),
+            },
+            { clearSteer: id },
+          ),
         ),
 
       markQueuedTurnSteerAmbiguous: (threadId, id) =>

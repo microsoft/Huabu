@@ -6,7 +6,7 @@ import { createId } from '@huabu/shared';
 import { ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import { i18n } from '@/i18n';
-import { canRetryQueuedTurn } from '@/store/chatDelivery';
+import { canRetryQueuedTurn, queueBlocker } from '@/store/chatDelivery';
 import { replacedRequest } from '@/store/chatRecords';
 import {
   selectThreadQueuedTurns,
@@ -189,6 +189,13 @@ export function settleAgentTurnQueue(
 export function resumeAgentTurnQueue(session: ChatSession): void {
   if (hasServerInbox(session)) {
     const chat = useChatStore.getState();
+    if (
+      queueBlocker(
+        selectThreadQueuedTurns(chat, session.threadId),
+        session.ownerCanvasId,
+      )
+    )
+      return;
     chat.setQueuePaused(
       session.threadId,
       chat.threadsById[session.threadId]?.queuePaused ?? false,

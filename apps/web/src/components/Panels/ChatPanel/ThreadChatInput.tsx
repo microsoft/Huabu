@@ -30,7 +30,11 @@ import {
   removeInboxTurn,
 } from '@/hooks/serverInbox';
 import { useChatSession } from '@/hooks/useChatSession';
-import { queueActions, visibleQueue } from '@/store/chatDelivery';
+import {
+  queueActions,
+  queuePresentation,
+  visibleQueue,
+} from '@/store/chatDelivery';
 import {
   selectThreadDraft,
   selectThreadIsStopping,
@@ -173,6 +177,11 @@ export function ThreadChatInput({
   const paused = useChatStore((state) =>
     selectThreadQueuePaused(state, threadId),
   );
+  const queue = queuePresentation(queuedTurns, visible, session.ownerCanvasId, {
+    paused,
+    stopping,
+    disabled,
+  });
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
   const promoteQueuedTurnToSteer = useChatStore(
     (state) => state.promoteQueuedTurnToSteer,
@@ -203,7 +212,13 @@ export function ThreadChatInput({
           aria-label={t('chat.queuedMessages')}
         >
           <div className="flex items-center justify-between gap-2">
-            {paused && queuedTurns.length > 0 ? (
+            {queue.blocked ? (
+              <div className="text-fg-muted mb-1" role="status">
+                {queue.blocked === 'uncertain'
+                  ? t('chat.queueBlockedUncertain')
+                  : t('chat.queueBlockedFailed')}
+              </div>
+            ) : queue.paused ? (
               <div className="mb-1 flex items-center justify-between gap-2">
                 <span className="text-fg-muted" role="status">
                   {t('chat.queuePaused', { count: queuedMessages.length })}
@@ -211,14 +226,7 @@ export function ThreadChatInput({
                 <Button
                   variant="ghost"
                   size="sm"
-                  // Resuming while a turn runs only lifts the pause: the queue
-                  // sends once that turn has ended.
-                  disabled={
-                    stopping ||
-                    props.disabled ||
-                    props.submitDisabled ||
-                    queuedTurns[0].status !== 'pending'
-                  }
+                  disabled={!queue.canResume}
                   onClick={() => resumeAgentTurnQueue(session)}
                 >
                   {t('chat.resumeQueue')}
@@ -226,11 +234,7 @@ export function ThreadChatInput({
               </div>
             ) : null}
             {/* One heading for the whole list, not one status per message. */}
-            {!paused &&
-            !stopping &&
-            queuedMessages.some(
-              (turn) => !turn.steer && !turn.steerAmbiguous && !turn.inboxError,
-            ) ? (
+            {queue.pending ? (
               <div className="text-fg-muted flex items-center" role="status">
                 {t('chat.queuePending')}
               </div>
@@ -265,9 +269,12 @@ export function ThreadChatInput({
                     className="text-fg-muted mb-1 flex min-h-6 items-center"
                     role="status"
                   >
-                    {turn.steerAmbiguous
-                      ? t('chat.waitingForAI')
-                      : t('chat.queueSending')}
+                    {turn.steerAmbiguous &&
+                    turn.message.placement === 'awaitingSteer'
+                      ? t('chat.queueUncertain')
+                      : turn.steerAmbiguous
+                        ? t('chat.waitingForAI')
+                        : t('chat.queueSending')}
                   </div>
                 ) : null}
                 <div className="group/queued-message relative min-w-0">
@@ -325,13 +332,19 @@ export function ThreadChatInput({
                   ) : (
                     <UserMessage {...turn.message} isFirst />
                   )}
-                  {turn.inboxError ? (
+                  {turn.inboxError || turn.actions.issue ? (
                     <StatusMessage
                       status="error"
                       detail={
-                        !turn.actions.retryable
-                          ? turn.inboxError
-                          : t('chat.sendRejected', { reason: turn.inboxError })
+                        !turn.inboxError
+                          ? turn.actions.issue === 'uncertain'
+                            ? t('chat.queueUncertain')
+                            : t('chat.queueFailed')
+                          : !turn.actions.retryable
+                            ? turn.inboxError
+                            : t('chat.sendRejected', {
+                                reason: turn.inboxError,
+                              })
                       }
                       onRetry={
                         !turn.actions.retry
@@ -353,7 +366,7 @@ export function ThreadChatInput({
                   ) : null}
                   {/* A steer being delivered has nothing to offer: it cannot
                       be sent again, and taking it back is no longer possible. */}
-                  {!turn.steer ? (
+                  {!turn.steer && turn.message.placement === 'queue' ? (
                     <div className="pointer-events-none absolute top-0 right-0 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                       {/* One capsule: send it now, or take it out of the queue. */}
                       <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">

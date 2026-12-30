@@ -14,7 +14,10 @@ export type UserRecord = User & {
   readonly placement: 'queue' | 'transcript' | 'awaitingSteer';
 };
 
-export type AttemptChange = { from: string; to: string } | { remove: string };
+export type AttemptChange =
+  | { from: string; to: string }
+  | { remove: string }
+  | { clearSteer: string };
 
 export function requestIndex(thread?: ChatThreadState) {
   const requests = new Map<string, UserRecord>();
@@ -165,6 +168,19 @@ export function reconcileRecords(
         continue;
       if (change && 'remove' in change && change.remove === attempt.id)
         continue;
+      // Polling may have removed the FIFO entry before the Steer reply was lost.
+      if (
+        record.placement === 'awaitingSteer' &&
+        change &&
+        'clearSteer' in change &&
+        change.clearSteer === attempt.id
+      ) {
+        records.set(id, {
+          ...record,
+          attempt: { ...attempt, steer: false, steerAmbiguous: true },
+        });
+        continue;
+      }
       if (
         record.placement === 'awaitingSteer' ||
         (attempt.steer && patch.serverInboxPollRevision !== undefined)

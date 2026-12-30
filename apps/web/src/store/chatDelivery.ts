@@ -50,11 +50,60 @@ export function transcriptDelivery(
   };
 }
 
+function blockingStatus(inbox: QueuedAgentTurn['inbox']) {
+  return inbox?.status === 'failed' || inbox?.status === 'uncertain'
+    ? inbox.status
+    : undefined;
+}
+
+export function queueBlocker(turns: readonly QueuedAgentTurn[], owner: string) {
+  let head: QueuedAgentTurn['inbox'];
+  for (const turn of turns) {
+    if (turn.prepared.session.ownerCanvasId !== owner || !turn.inbox) continue;
+    if (!head || turn.inbox.sequence < head.sequence) head = turn.inbox;
+  }
+  return blockingStatus(head);
+}
+
+export function canSteerInboxTurn(turn: QueuedAgentTurn) {
+  return !turn.inbox || turn.inbox.status === 'pending';
+}
+
+export function queuePresentation(
+  turns: readonly QueuedAgentTurn[],
+  visible: readonly QueueRecord[],
+  owner: string,
+  controls: { paused: boolean; stopping: boolean; disabled: boolean },
+) {
+  const blocked = queueBlocker(turns, owner);
+  const paused = controls.paused && turns.length > 0;
+  return {
+    blocked,
+    paused,
+    canResume:
+      paused &&
+      !blocked &&
+      !controls.stopping &&
+      !controls.disabled &&
+      turns[0].status === 'pending',
+    pending:
+      !controls.paused &&
+      !blocked &&
+      !controls.stopping &&
+      visible.some(
+        ({ attempt }) =>
+          !attempt.steer &&
+          !attempt.steerAmbiguous &&
+          !attempt.inboxError &&
+          !blockingStatus(attempt.inbox),
+      ),
+  };
+}
+
 export function canRetryQueuedTurn(turn: QueuedAgentTurn) {
-  return (
-    !!turn.inboxError &&
-    (!turn.serverOwned || turn.inboxFailure === 'retryable')
-  );
+  return turn.serverOwned
+    ? turn.inboxFailure === 'retryable'
+    : !!turn.inboxError;
 }
 
 export function failedMessageActions(
@@ -78,10 +127,12 @@ export function queueActions(
   const pending = turn.status === 'pending' && !turn.steer;
   const retryable = canRetryQueuedTurn(turn);
   return {
+    issue: blockingStatus(turn.inbox),
     retryable,
     retry: !controls.stopping && !controls.disabled && retryable,
     steer:
       pending &&
+      canSteerInboxTurn(turn) &&
       !turn.steerAmbiguous &&
       !turn.inboxError &&
       controls.streaming &&
