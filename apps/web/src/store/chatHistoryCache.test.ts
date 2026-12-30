@@ -169,10 +169,17 @@ describe('cursor-backed history cache', () => {
     const threadId = store.createThread({ binding: { kind: 'internal' } });
     store.setMessages(threadId, messages);
     store.setHistoryPages(threadId, pages);
+    store.setHistoryPageState(threadId, {
+      before: 'cursor',
+      hasOlder: true,
+      loadingOlder: true,
+    });
     store.evictInactiveThreads(0);
     const thread = useChatStore.getState().threadsById[threadId];
     expect(thread?.messages).toEqual([]);
     expect(thread?.historyLoaded).toBe(false);
+    expect(thread?.isLoadingOlderHistory).toBe(false);
+    expect(thread?.historyBefore).toBe('cursor');
     expect(thread?.historyPages?.map((page) => page.before)).toEqual(
       pages.map((page) => page.before),
     );
