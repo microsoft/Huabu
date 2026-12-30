@@ -52,6 +52,7 @@ import {
   FRAME_POINTER_CAPTURE_MARGIN,
   getAbsolutePosition as getFrameAbsolutePosition,
   getFrameSizing,
+  indexById,
   isAlwaysAutoHeightNodeType,
   wouldUnframe,
   wouldStickToStructuredFrame,
@@ -81,7 +82,7 @@ import {
   type UiResolverState,
 } from '@/handler/canvasCommand/uiIntent';
 import {
-  compensateDetachedDragPosition,
+  createDragPositionCompensator,
   getDragPointerPosition,
   mergeLiveDragGeometry,
 } from '@/handler/liveDragGeometry';
@@ -5212,8 +5213,8 @@ const useCanvasStore = create<RFState>()(
         // gesture-preview store, never on `nodes`, so the pickers and
         // solvers above always see the real pre-drag geometry and no
         // mid-drag save / snapshot can capture a previewed position.
-        // Dragged nodes are filtered out: React Flow owns their position
-        // until release, so projecting one would fight the cursor.
+        // Dragged nodes keep their live world position even when the
+        // preview moves their parent.
         const draggedIds = new Set(draggedNodes.map((d) => d.id));
         // Space-held drag opts out of *parent membership changes* only.
         // The current parent's frame still refits around the child's
@@ -5394,17 +5395,20 @@ const useCanvasStore = create<RFState>()(
           [...leavingByFrame.values()].flatMap((ids) => [...ids]),
           edges,
         );
-        const liveById = new Map(liveNodes.map((node) => [node.id, node]));
+        // Membership uses the raw pointer above. Render from the positions
+        // already snapped by onNodesChange, including the dragged children.
+        const snappedById = indexById(nodes);
         const publishGeometryProjection = (projection: NestableNode[]) => {
+          const compensate =
+            projection === liveNodes
+              ? null
+              : createDragPositionCompensator(snappedById, projection);
           const geometryPreviews = projection.flatMap((node) => {
-            const current = liveById.get(node.id);
+            const current = snappedById.get(node.id);
             if (!current) return [];
             if (draggedIds.has(node.id)) {
-              const position = compensateDetachedDragPosition(
-                current,
-                projection,
-              );
-              return position ? [{ ...node, position }] : [];
+              const position = compensate?.(current);
+              return position ? [{ ...current, position }] : [];
             }
             const currentSize = getNodeSize(current);
             const nextSize = getNodeSize(node);

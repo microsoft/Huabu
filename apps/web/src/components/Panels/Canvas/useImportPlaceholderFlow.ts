@@ -23,6 +23,7 @@ import type {
   NodeChange,
   OnNodeDrag,
   OnNodesChange,
+  XYPosition,
 } from '@xyflow/react';
 
 interface StoreHandlers {
@@ -38,8 +39,8 @@ interface StoreHandlers {
  * React Flow receives the cards as nodes, so a click, a Ctrl/Cmd click and a
  * drag (alone or together with selected nodes) go through the same code as
  * for any node. What React Flow reports back is split here: changes and
- * drags of cards update the card store, everything else reaches the canvas
- * store unchanged, which therefore never sees a card.
+ * drags of cards update the card store. Stored nodes go to the canvas store
+ * in its own coordinate system, without any previewed Frame displacement.
  */
 export function useImportPlaceholderFlow<T extends Node>(
   canvasId: string | undefined,
@@ -58,6 +59,7 @@ export function useImportPlaceholderFlow<T extends Node>(
   // snapping while it lasts, and a second finger cannot take the canvas
   // over. A card that travels with nodes joins their session instead.
   const soloSnap = useRef<SoloSnap>(null);
+  const childDrags = useRef(new Map<string, ChildDrag>());
   useEffect(
     () => () => {
       if (soloSnap.current) endSnapSession();
@@ -73,7 +75,8 @@ export function useImportPlaceholderFlow<T extends Node>(
       const forStore: NodeChange[] = [];
       for (const change of changes) {
         const isCard = 'id' in change && isImportPlaceholderId(change.id);
-        (isCard ? forCards : forStore).push(change);
+        if (isCard) forCards.push(change);
+        else forStore.push(rebaseChildDrag(change, childDrags.current));
       }
       // Selecting a card deselects the nodes through React Flow's own
       // changes; an empty batch would only cost the store a render.
@@ -105,7 +108,19 @@ export function useImportPlaceholderFlow<T extends Node>(
   const handleDragStart = useCallback<OnNodeDrag>(
     (event, node, dragged) => {
       const real = dragged.filter((item) => !isImportPlaceholderId(item.id));
+      childDrags.current.clear();
       if (real.length) {
+        const { rfInstance } = useCanvasStore.getState();
+        for (const item of real) {
+          if (!item.parentId) continue;
+          const origin = rfInstance?.getInternalNode(item.parentId)?.internals
+            .positionAbsolute;
+          if (origin)
+            childDrags.current.set(item.id, {
+              parentId: item.parentId,
+              start: { ...origin },
+            });
+        }
         onNodeDragStart(event, primaryOf(node, real), real);
         return;
       }
@@ -123,13 +138,23 @@ export function useImportPlaceholderFlow<T extends Node>(
   const handleDrag = useCallback<OnNodeDrag>(
     (event, node, dragged) => {
       const real = dragged.filter((item) => !isImportPlaceholderId(item.id));
-      if (real.length) onNodeDrag(event, primaryOf(node, real), real);
+      if (!real.length) return;
+      // The preview callback receives the same raw coordinates as the change.
+      const rebase = (item: Node) => {
+        const position = childDrags.current.get(item.id)?.last;
+        return position ? { ...item, position } : item;
+      };
+      const primary = primaryOf(node, real);
+      if (childDrags.current.size)
+        onNodeDrag(event, rebase(primary), real.map(rebase));
+      else onNodeDrag(event, primary, real);
     },
     [onNodeDrag],
   );
 
   const handleDragStop = useCallback<OnNodeDrag>(
     (event, node, dragged) => {
+      childDrags.current.clear();
       if (soloSnap.current) {
         soloSnap.current = null;
         endSnapSession();
@@ -157,6 +182,43 @@ export function useImportPlaceholderFlow<T extends Node>(
  */
 const primaryOf = (node: Node, real: Node[]) =>
   isImportPlaceholderId(node.id) ? real[0] : node;
+
+interface ChildDrag {
+  parentId: string;
+  start: XYPosition;
+  last?: XYPosition;
+}
+
+/** XYFlow subtracts the rendered parent origin, while the store and snap
+ * session still use the origin from before the Frame fit preview. */
+function rebaseChildDrag(
+  change: NodeChange,
+  drags: ReadonlyMap<string, ChildDrag>,
+): NodeChange {
+  if (
+    change.type !== 'position' ||
+    !change.position ||
+    change.dragging === undefined
+  )
+    return change;
+  const drag = drags.get(change.id);
+  if (!drag) return change;
+
+  // Release replays the last move, not a fresh sample against the new preview.
+  if (change.dragging) {
+    const origin = useCanvasStore
+      .getState()
+      .rfInstance?.getInternalNode(drag.parentId)?.internals.positionAbsolute;
+    drag.last =
+      origin && (origin.x !== drag.start.x || origin.y !== drag.start.y)
+        ? {
+            x: change.position.x + (origin.x - drag.start.x),
+            y: change.position.y + (origin.y - drag.start.y),
+          }
+        : undefined;
+  }
+  return drag.last ? { ...change, position: drag.last } : change;
+}
 
 /**
  * How far the store moved a dragged node from where React Flow put it, which
