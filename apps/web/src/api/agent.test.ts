@@ -46,6 +46,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('does not present completion when a numbered reply skipped a delta', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(
+          `id: 1\n${frame('text_delta', { content: 'first' })}id: 3\n${frame('done', {})}`,
+        ),
+    ),
+  );
+  const receive = callbacks();
+  await expect(agentApi.reconnectStream('a', 'space', receive)).rejects.toThrow(
+    'sequence gap',
+  );
+  expect(receive.onEvent).toHaveBeenCalledOnce();
+  expect(receive.onComplete).not.toHaveBeenCalled();
+});
+
 it('keeps durable receipt separate from turn acceptance', async () => {
   const receipt = {
     threadId: 'thread-a',

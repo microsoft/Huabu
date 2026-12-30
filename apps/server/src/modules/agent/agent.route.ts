@@ -31,6 +31,7 @@ import {
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import conversationOwnerRoutes from './conversation-owner.route.js';
 import conversationTitleRoutes from './conversation-title.route.js';
+import { historyPosition } from './history-changes.js';
 import { InkAgentModeError } from './ink-response.js';
 import { ExternalAgentRealizationError } from '../agent/acp/external-agent-realization.js';
 import {
@@ -89,11 +90,13 @@ function getOrCreateThreadId(value: unknown): string {
   return createId('thread');
 }
 
-function writeSSE(
-  raw: NodeJS.WritableStream,
-  event: { type: string; data: unknown },
-): void {
-  raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
+function streamWriter(raw: NodeJS.WritableStream) {
+  let sequence = 0;
+  return (event: { type: string; data: unknown }) => {
+    raw.write(
+      `id: ${++sequence}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`,
+    );
+  };
 }
 
 // ==================== Route ====================
@@ -302,11 +305,31 @@ const agentRoutes: FastifyPluginAsync = async (
     }
 
     try {
-      const page = await agenetes.historyPage(namespace, threadId, {
-        limit,
-        ...(before ? { before } : {}),
-        withTail: before === undefined,
-      });
+      const readPage = () =>
+        agenetes.historyPage(namespace, threadId, {
+          limit,
+          ...(before ? { before } : {}),
+          withTail: before === undefined,
+        });
+      let position =
+        before === undefined ? historyPosition(canvasId) : undefined;
+      let running = position && agentThreadService.isActive(threadId, canvasId);
+      let page = await readPage();
+      // A turn can commit while the folded page and live tail are being read.
+      // Never certify that mixed snapshot, even if the notification is delayed.
+      for (let attempt = 0; position; attempt++) {
+        const latest = historyPosition(canvasId);
+        if (
+          latest?.epoch === position.epoch &&
+          latest.revision === position.revision
+        )
+          break;
+        if (attempt === 2)
+          throw new Error('History changed repeatedly during read');
+        position = latest;
+        running = position && agentThreadService.isActive(threadId, canvasId);
+        page = await readPage();
+      }
       const record = await agenetes.record(namespace, threadId);
       const recoverInternalToolNames =
         (record?.spec as { kind?: unknown } | undefined)?.kind === 'internal';
@@ -330,7 +353,7 @@ const agentRoutes: FastifyPluginAsync = async (
               ? { detailLevel, turnRef: group.turnRefs?.[index] }
               : {}),
             ...(index === group.activeTurnIndex &&
-            agentThreadService.isActive(threadId, canvasId)
+            (running ?? agentThreadService.isActive(threadId, canvasId))
               ? { activeTurnIndex: 0 }
               : {}),
           });
@@ -342,9 +365,11 @@ const agentRoutes: FastifyPluginAsync = async (
           ...(activeMessageStart !== undefined ? { activeMessageStart } : {}),
         };
       });
+      reply.header('Cache-Control', 'no-store');
       return reply.send({
         threadId,
         turns,
+        ...(position && { checkpoint: { ...position, running: !!running } }),
         ...(page.before ? { before: page.before } : {}),
         hasMore: page.hasMore,
       });
@@ -610,20 +635,29 @@ const agentRoutes: FastifyPluginAsync = async (
 
     // Stop pumping if the client goes away mid-stream.
     let clientGone = false;
+    const tail = agenetes.tail(canvasAcpNamespace(canvasId ?? ''), threadId);
+    const iterator = tail[Symbol.asyncIterator]();
     const onClose = () => {
+      if (clientGone) return;
       clientGone = true;
+      void iterator
+        .return?.()
+        .catch((error) =>
+          request.log.warn({ err: error }, 'Failed to release Agent tail'),
+        );
     };
     reply.raw.once('close', onClose);
     request.raw.socket?.once('close', onClose);
 
     try {
+      const writeSSE = streamWriter(reply.raw);
       // The host acceptance isn't part of the Agenetes event tail.
       const acceptance = agentThreadService.activeAcceptance(
         threadId,
         canvasId ?? '',
       );
       if (acceptance?.requestId)
-        writeSSE(reply.raw, {
+        writeSSE({
           type: AGENT_HOST_SSE_EVENTS.Accepted,
           data: acceptance,
         });
@@ -631,12 +665,9 @@ const agentRoutes: FastifyPluginAsync = async (
       // folded turn) and follow live appends. The tail self-terminates on
       // the run's terminal frame; the handles emit `done` / `error` (the
       // route synthesizes `end` outside L2), so we also break on those.
-      for await (const event of agenetes.tail(
-        canvasAcpNamespace(canvasId ?? ''),
-        threadId,
-      )) {
+      for await (const event of { [Symbol.asyncIterator]: () => iterator }) {
         if (clientGone) break;
-        writeSSE(reply.raw, event);
+        writeSSE(event);
         if (
           event.type === AGENT_SSE_EVENTS.Done ||
           event.type === AGENT_SSE_EVENTS.Error ||
@@ -1061,6 +1092,7 @@ const agentRoutes: FastifyPluginAsync = async (
       return reply.code(202).send(invocation.inboxReceipt);
     }
 
+    const writeSSE = streamWriter(reply.raw);
     try {
       // SSE streaming
       reply.hijack();
@@ -1079,9 +1111,9 @@ const agentRoutes: FastifyPluginAsync = async (
         type: AGENT_SSE_EVENTS.Meta,
         data: { threadId: resolvedThreadId, mode: effectiveMode },
       };
-      writeSSE(reply.raw, metaEvent);
+      writeSSE(metaEvent);
       if (invocation.inboxReceipt)
-        writeSSE(reply.raw, {
+        writeSSE({
           type: AGENT_HOST_SSE_EVENTS.Received,
           data: invocation.inboxReceipt,
         });
@@ -1095,7 +1127,7 @@ const agentRoutes: FastifyPluginAsync = async (
     // subscriber fan-out to maintain here.
     const emit = (event: AgentHostStreamEvent) => {
       if (clientConnected) {
-        writeSSE(reply.raw, event);
+        writeSSE(event);
       }
     };
 

@@ -10,6 +10,7 @@ import {
 } from '@/api/agent';
 import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
 
+import { observesHistory } from './canvasSyncSubscription';
 import { useChatStore } from './chatStore';
 import { invalidateConversationTitle } from './conversationTitleStore';
 import { useWorkspaceStore } from './workspaceStore';
@@ -356,7 +357,11 @@ export function subscribeConversationOwner(
           }
           publishOwner(key, snapshot.value.owner, workspaceId);
           if (currentObserver) currentObserver.validated = true;
-          if (calibrate && !hasAgentStreamClaim(canvasId, threadId)) {
+          if (
+            calibrate &&
+            !hasAgentStreamClaim(canvasId, threadId) &&
+            !observesHistory(canvasId, threadId)
+          ) {
             useChatStore.getState().setHistoryError(threadId, null);
             useChatStore.getState().setHistoryLoaded(threadId, false);
           }

@@ -4,7 +4,7 @@
 /**
  * One preview group: a tab strip over a bounded set of rendered panels.
  *
- * The active tab, one recent eligible warm tab, and up to
+ * The active tab, recent Chat viewports, one eligible warm tab, and up to
  * `MAX_INACTIVE_BROWSER_PDF_TABS` recent browser-mode PDF tabs retain their
  * component state. Older and resource-heavy tabs are unmounted (§4).
  */
@@ -32,6 +32,7 @@ import {
   canRetainPreviewNode,
   selectRetainedPreviewTabs,
 } from './retainedPreviewTabs';
+import { useRecentChatTabs } from '../ChatPanel/RecentChatHistories';
 
 import type { ChatConnectionChangeHandler } from './PreviewRenderer';
 import type { TabDropIndicator } from './tabDnd';
@@ -229,11 +230,13 @@ export function PreviewGroup({
       );
     }),
   );
+  const recentChatTabs = useRecentChatTabs();
   const retainedTabs = selectRetainedPreviewTabs(
     group,
     workspace,
     new Set(retainableTabIds),
     browserPdfTabIds,
+    recentChatTabs,
   );
 
   return (

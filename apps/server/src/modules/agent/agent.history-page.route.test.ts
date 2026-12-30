@@ -52,6 +52,11 @@ vi.mock('../workspace.js', async (importOriginal) => ({
 
 import { createChatSubmission } from './agenetes/handle.js';
 import agentRoutes from './agent.route.js';
+import {
+  publishHistoryChange,
+  subscribeHistoryChanges,
+  historyPosition,
+} from './history-changes.js';
 
 import type * as WorkspaceModule from '../workspace.js';
 
@@ -77,14 +82,19 @@ describe('GET /agent/stream/:threadId', () => {
       mocks.activeAcceptance.mockReturnValueOnce(
         accepted ? identity : undefined,
       );
-      mocks.tail.mockReturnValueOnce([
-        { type: 'done', data: { message: 'Done' } },
-      ]);
+      mocks.tail.mockReturnValueOnce(
+        (async function* () {
+          yield { type: 'done', data: { message: 'Done' } };
+        })(),
+      );
       const response = await request('/agent/stream/thread-a?canvasId=space');
       expect(response.statusCode).toBe(200);
       expect(mocks.activeAcceptance).toHaveBeenCalledWith('thread-a', 'space');
       expect(response.body.match(/^event: .+$/gm)).toEqual(
         accepted ? ['event: accepted', 'event: done'] : ['event: done'],
+      );
+      expect(response.body.match(/^id: .+$/gm)).toEqual(
+        accepted ? ['id: 1', 'id: 2'] : ['id: 1'],
       );
       if (accepted) expect(response.body).toContain(JSON.stringify(identity));
     },
@@ -92,6 +102,35 @@ describe('GET /agent/stream/:threadId', () => {
 });
 
 describe('GET /agent/history/:threadId/page', () => {
+  it('restarts a newest-page read across a turn boundary and releases its epoch', async () => {
+    const receive = vi.fn();
+    const close = subscribeHistoryChanges('space', receive);
+    try {
+      mocks.historyPage
+        .mockImplementationOnce(() => {
+          mocks.isActive.mockReturnValue(true);
+          publishHistoryChange('space', 'thread-a', true);
+          return { groups: [], hasMore: true };
+        })
+        .mockResolvedValueOnce({ groups: [], hasMore: false });
+      const response = await request(
+        '/agent/history/thread-a/page?canvasId=space&limit=3',
+      );
+      expect(response.json()).toMatchObject({
+        hasMore: false,
+        checkpoint: {
+          epoch: receive.mock.calls[0][0].data.epoch,
+          revision: 1,
+          running: true,
+        },
+      });
+      expect(mocks.historyPage).toHaveBeenCalledTimes(2);
+    } finally {
+      close();
+    }
+    expect(historyPosition('space')).toBeUndefined();
+  });
+
   beforeEach(() => {
     mocks.history.mockReset();
     mocks.historyPage.mockReset();

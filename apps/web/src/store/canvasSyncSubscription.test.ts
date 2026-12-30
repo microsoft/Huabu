@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   subscribeCanvasPresence,
   subscribeCanvasSync,
+  subscribeHistoryChanges,
 } from './canvasSyncSubscription';
 
 vi.mock('@/api/canvasSync', () => ({
@@ -130,6 +131,46 @@ it('opens the stream as this page, hands presence to presence listeners only, an
     closeCanvas();
     closePresence();
     closeLate();
+  }
+});
+
+it('shares a history baseline, filters unrelated turns and revokes trust on a gap', async () => {
+  let push!: ReadableStreamDefaultController<Uint8Array>;
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = controller;
+          },
+        }),
+      ),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const receive = vi.fn();
+  const other = vi.fn();
+  const close = subscribeHistoryChanges('recent', 'a', receive);
+  const release = subscribeHistoryChanges('recent', 'b', other);
+  try {
+    for (const data of [
+      { epoch: 'e', revision: 0 },
+      { epoch: 'e', revision: 1, threadId: 'a', running: true },
+      { epoch: 'e', revision: 3, threadId: 'a', running: false },
+    ])
+      push.enqueue(
+        new TextEncoder().encode(
+          `event: history\ndata: ${JSON.stringify(data)}\n\n`,
+        ),
+      );
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(3));
+    expect(receive.mock.calls[1][0].running).toBe(true);
+    expect(receive.mock.calls[2]).toEqual([]);
+    expect(other.mock.calls).toEqual([[{ epoch: 'e', revision: 0 }], []]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  } finally {
+    close();
+    release();
   }
 });
 

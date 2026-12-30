@@ -26,6 +26,7 @@ import {
 import { runAgent } from './agent.service.js';
 import { envelopeHasImage } from './conversation/envelope.js';
 import { conversationTitleService } from './conversation-title.service.js';
+import { publishHistoryChange } from './history-changes.js';
 import { AgentInboxService } from './inbox.service.js';
 import { InkAgentModeError } from './ink-response.js';
 import { readWorkspaceMemory } from './memory/index.js';
@@ -699,6 +700,8 @@ export class AgentThreadService {
       if (active.turnStartState) return;
       active.turnStartState = state;
       resolveTurnStarted(state);
+      if (state.started)
+        publishHistoryChange(options.canvasId, options.threadId, true);
     };
     this.activeInvocations.set(key, active);
 
@@ -777,6 +780,8 @@ export class AgentThreadService {
         signal.removeEventListener('abort', onAbort);
         if (this.activeInvocations.get(key) === active) {
           this.activeInvocations.delete(key);
+          if (active.turnStartState?.started)
+            publishHistoryChange(options.canvasId, options.threadId, false);
         }
         releaseTurn();
       }

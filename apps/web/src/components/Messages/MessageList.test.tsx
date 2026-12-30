@@ -1575,6 +1575,52 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-loading]')).not.toBeNull();
   });
 
+  it('restores the latest end before paint when a background turn expands both page boundaries', async () => {
+    const { forgetPreviewScrollPosition, readChatViewport } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewKey = 'chat:canvas-1:background';
+    render({ viewKey }, 0);
+    const scroller = container.querySelector<HTMLElement>(
+      '[data-chat-thread-root]',
+    );
+    const row = scroller?.querySelector<HTMLElement>(
+      '[data-chat-message-id="assistant"]',
+    );
+    if (!scroller || !row) throw new Error('Missing message viewport');
+    row.getBoundingClientRect = () => new DOMRect(0, 0, 300, 300);
+    let height = 1000;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => height });
+    act(() => vi.advanceTimersByTime(600));
+    expect(readChatViewport(viewKey)?.atBottom).toBe(true);
+    const first = virtual.props.firstItemIndex;
+    render({ viewKey, isActive: false });
+    height = 1700;
+    scroller.scrollTop = 500;
+    render(
+      {
+        viewKey,
+        activationId: 2,
+        messages: [
+          { id: 'earlier', role: 'user', content: 'Earlier' },
+          ...messages,
+          { id: 'next', role: 'user', content: 'Next' },
+          {
+            id: 'reply',
+            role: 'assistant',
+            segments: [{ kind: 'text', text: 'New' }],
+          },
+        ],
+      },
+      0,
+    );
+    expect(virtual.props.firstItemIndex).toBe(first);
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 4, align: 'end' }),
+    );
+    expect(scroller.scrollTop).toBe(height);
+    forgetPreviewScrollPosition(viewKey);
+  });
+
   it('reconciles a remapped scroll anchor while hidden and never shows readingPositionUnavailable', async () => {
     const {
       forgetPreviewScrollPosition,
@@ -1624,7 +1670,16 @@ describe('manual virtual chat', () => {
       ],
     });
 
-    // Reactivate the tab: should restore turn-1:0 (index 0, align 'start') without showing any unavailable banner
+    const scroller = container.querySelector<HTMLElement>(
+      '[data-chat-thread-root]',
+    );
+    const row = scroller?.querySelector<HTMLElement>(
+      '[data-chat-message-id="turn-1:0"]',
+    );
+    if (!scroller || !row) throw new Error('Missing message viewport');
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 160 - scroller.scrollTop, 300, 100);
+    // Restore the remapped row at its original offset without an asynchronous index jump.
     render({
       viewKey,
       isActive: true,
@@ -1644,9 +1699,8 @@ describe('manual virtual chat', () => {
         },
       ],
     });
-    expect(virtual.jump).toHaveBeenCalledWith(
-      expect.objectContaining({ index: 0, align: 'start' }),
-    );
+    expect(row.getBoundingClientRect().top).toBe(24);
+    expect(virtual.jump).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain(
       'chat.readingPositionUnavailable',
     );

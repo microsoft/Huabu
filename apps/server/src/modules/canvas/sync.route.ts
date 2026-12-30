@@ -33,12 +33,14 @@ import { callerPrincipalId, eventForSubscriber } from './caller-principal.js';
 import { canvasPresence } from './canvas-presence.js';
 import { subscribeCanvasUpdates } from './canvas-sync.js';
 import { presenceSpaceKey } from './presence.route.js';
+import { subscribeHistoryChanges } from '../agent/history-changes.js';
 import { space } from '../storage/index.js';
 
 import type {
   CanvasContentChangesResponse,
   CanvasPresenceEvent,
   CanvasSyncEvent,
+  HistoryChange,
 } from '@huabu/shared';
 import type { FastifyPluginAsync } from 'fastify';
 
@@ -47,7 +49,7 @@ const POINTER_BACKLOG_BYTES = 256 * 1024;
 
 function writeSSE(
   raw: NodeJS.WritableStream,
-  event: CanvasSyncEvent | CanvasPresenceEvent,
+  event: CanvasSyncEvent | CanvasPresenceEvent | HistoryChange,
 ): void {
   raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
 }
@@ -125,6 +127,9 @@ const syncRoutes: FastifyPluginAsync = async (fastify): Promise<void> => {
           pages: canvasPresence.snapshot(presenceKey, pageId, principalId),
         },
       });
+      const unsubscribeHistory = subscribeHistoryChanges(canvasId, (event) => {
+        if (!closed) writeSSE(reply.raw, event);
+      });
       const heartbeat = setInterval(() => {
         reply.raw.write(': ping\n\n');
       }, 15_000);
@@ -134,6 +139,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify): Promise<void> => {
         clearInterval(heartbeat);
         unsubscribe();
         unsubscribePresence();
+        unsubscribeHistory();
       };
       reply.raw.once('close', cleanup);
 

@@ -31,6 +31,7 @@ import type {
   AgentMode,
   AssistantToolPart,
   ChatAttachment,
+  HistoryCheckpoint,
   QuotedComment,
 } from '@huabu/shared';
 
@@ -89,6 +90,7 @@ export interface ChatThreadState {
   historyPages?: ChatHistoryPage[];
   historyVisibleIds?: string[];
   historyRevision?: number;
+  historyCheckpoint?: HistoryCheckpoint;
   historyViewports?: Record<string, readonly string[]>;
   /** Free-form composer text; quoted comments are staged separately. */
   draft: string;
@@ -447,6 +449,7 @@ function normalizeThreadSettings(value: unknown): ChatThreadState['settings'] {
 export function invalidatedHistory(thread: ChatThreadState) {
   return {
     historyLoaded: false,
+    historyCheckpoint: undefined,
     historyRevision: (thread.historyRevision ?? 0) + 1,
     isLoadingOlderHistory: false,
   };
