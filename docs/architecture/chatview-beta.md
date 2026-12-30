@@ -18,6 +18,8 @@ Whitespace-only gaps between code fences do not mount a Milkdown card. Nonblank 
 
 For segments split around ordinary code fences, Canvas search checks the complete segment's source hash, then maps the matched slice through Milkdown's model or the code body independently. A rendered Mermaid diagram need not expose its source for adjacent matches. Preview Find excludes code toolbar labels and preserves line breaks. Backtick fence info strings cannot contain backticks; inline spans stay in Markdown. Only the first info token selects the language. Display and copy remove up to the opening fence's indentation from each line without changing raw source offsets. Copy becomes available when the fence closes or generation ends, including interruptions.
 
+Each draggable chat prose run owns a Milkdown block handle. In mouse mode the grip hides and stops accepting pointer events when the pointer leaves both the preview and its grip, even if Crepe finishes positioning it later. A pressed grip stays active so a fast drag can leave the preview. Touch and pen modes use their separate persistent grips.
+
 ## Turn completion probe
 
 With the same fixture build and config as below, run `-g 'completion probe' --repeat-each=2`. The history fixture drives the chat store and `useChatHistory` against intercepted history responses. A wheel gesture leaves the tail before more output arrives. The cases stop without refreshing, refresh with stable IDs, replace IDs, replace IDs with additional trailing text, or compare stable and replaced IDs in an answer containing a tool and multiple code fences. A separate case prepends an older page.
