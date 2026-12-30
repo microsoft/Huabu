@@ -15,6 +15,7 @@ import { Modal } from '@/components/Common/Modal';
 import { TextInput } from '@/components/Common/TextInput';
 import { toast } from '@/components/Common/Toast';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
+import { SettingSection } from '@/components/Settings/Common/SettingSection';
 
 import type { CanaryRedeployStatusResponse } from '@huabu/shared';
 
@@ -156,66 +157,68 @@ export function CanaryRedeploySettings() {
 
   return (
     <>
-      <SettingRow
-        title={t('settings.canaryRedeploy')}
-        description={description}
-      >
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            tone="neutral"
-            size="field"
-            onClick={() => void check(true)}
-            disabled={busy}
-          >
-            {checking
-              ? t('settings.canaryChecking')
-              : t('settings.canaryCheck')}
-          </Button>
-          <Button
-            variant="outline"
-            tone="warning"
-            size="field"
-            onClick={() => setConfirming(true)}
-            disabled={busy}
-          >
-            {t('settings.canaryRedeployAction', { branch: status.branch })}
-          </Button>
-        </div>
-      </SettingRow>
-      <SettingRow
-        title={t('settings.canaryBranch')}
-        description={t('settings.canaryBranchDescription')}
-        labelFor={branchInputId}
-        density="compact"
-      >
-        <div className="flex items-center gap-2">
-          <TextInput
-            size="field"
-            id={branchInputId}
-            mono
-            className="w-40"
-            value={branchDraft}
-            placeholder="alpha"
-            disabled={busy}
-            onChange={(event) => setBranchDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !busy) void saveBranch();
-            }}
-          />
-          <Button
-            variant="outline"
-            tone="neutral"
-            size="field"
-            onClick={() => void saveBranch()}
-            disabled={busy}
-          >
-            {saving
-              ? t('settings.canaryBranchSaving')
-              : t('settings.canaryBranchSave')}
-          </Button>
-        </div>
-      </SettingRow>
+      <SettingSection>
+        <SettingRow
+          title={t('settings.canaryRedeploy')}
+          description={description}
+        >
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              tone="neutral"
+              size="field"
+              onClick={() => void check(true)}
+              disabled={busy}
+            >
+              {checking
+                ? t('settings.canaryChecking')
+                : t('settings.canaryCheck')}
+            </Button>
+            <Button
+              variant="outline"
+              tone="warning"
+              size="field"
+              onClick={() => setConfirming(true)}
+              disabled={busy}
+            >
+              {t('settings.canaryRedeployAction', { branch: status.branch })}
+            </Button>
+          </div>
+        </SettingRow>
+        <SettingRow
+          title={t('settings.canaryBranch')}
+          description={t('settings.canaryBranchDescription')}
+          labelFor={branchInputId}
+          density="compact"
+        >
+          <div className="flex items-center gap-2">
+            <TextInput
+              size="field"
+              id={branchInputId}
+              mono
+              className="w-40"
+              value={branchDraft}
+              placeholder="alpha"
+              disabled={busy}
+              onChange={(event) => setBranchDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !busy) void saveBranch();
+              }}
+            />
+            <Button
+              variant="outline"
+              tone="neutral"
+              size="field"
+              onClick={() => void saveBranch()}
+              disabled={busy}
+            >
+              {saving
+                ? t('settings.canaryBranchSaving')
+                : t('settings.canaryBranchSave')}
+            </Button>
+          </div>
+        </SettingRow>
+      </SettingSection>
       <Modal
         isOpen={confirming}
         onClose={() => {

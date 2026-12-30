@@ -799,6 +799,12 @@ describe('storage cleanup', () => {
       zone,
     });
     expect(time()?.value).toBe('03:00');
+    expect(time()?.closest('.setting-row')).toBe(
+      buttonNamed('settings.history.zone')?.closest('.setting-row'),
+    );
+    expect(toggle()?.closest('section')).not.toBe(
+      buttonNamed('settings.history.run')?.closest('section'),
+    );
     const selected = zone === 'Asia/Tokyo' ? 'Europe/Paris' : 'Asia/Tokyo';
     mocks.maintenance.mockResolvedValueOnce({
       ...enabled,

@@ -111,7 +111,7 @@ function TimeZoneSelect({
     return Array.from(zones, (value) => ({ value, label: value }));
   }, [zone]);
   return (
-    <SettingControl>
+    <SettingControl className="w-44 grow">
       <Select
         ariaLabel={t('settings.history.zone')}
         appearance="field"
@@ -195,88 +195,93 @@ export function ConversationMaintenance() {
       revision,
     });
   return (
-    <SettingSection title={t('settings.history.title')}>
-      <SettingRow
-        title={t('settings.history.automatic')}
-        description={t(
-          state.attachmentsAvailable === false
-            ? 'settings.history.logsOnly'
-            : 'settings.history.scope',
+    <>
+      <SettingSection title={t('settings.history.title')}>
+        <SettingRow
+          title={t('settings.history.automatic')}
+          description={t(
+            state.attachmentsAvailable === false
+              ? 'settings.history.logsOnly'
+              : 'settings.history.scope',
+          )}
+        >
+          <Toggle
+            label={t('settings.history.automatic')}
+            checked={enabled}
+            disabled={disabled}
+            onChange={automatic}
+          />
+        </SettingRow>
+        {state.previousSchedule && (
+          <p className="text-fg-muted px-3.5 py-2 text-xs">
+            {t('settings.history.previousSchedule')}
+          </p>
         )}
-      >
-        <Toggle
-          label={t('settings.history.automatic')}
-          checked={enabled}
-          disabled={disabled}
-          onChange={automatic}
-        />
-      </SettingRow>
-      {state.previousSchedule && (
-        <p className="text-fg-muted px-3.5 py-2 text-xs">
-          {t('settings.history.previousSchedule')}
-        </p>
-      )}
-      {(legacySweep === 'on' || legacySweep === 'report') && (
-        <p className="text-warning px-3.5 py-2 text-xs">
-          {t('settings.history.legacy')}
-        </p>
-      )}
-      {enabled && (
-        <>
+        {(legacySweep === 'on' || legacySweep === 'report') && (
+          <p className="text-warning px-3.5 py-2 text-xs">
+            {t('settings.history.legacy')}
+          </p>
+        )}
+        {enabled && (
           <SettingRow
             title={t('settings.history.daily')}
             labelFor={timeId}
             density="compact"
+            className="gap-3"
           >
-            <Input
-              id={timeId}
-              type="time"
-              className={textInputClassName({ size: 'field' })}
-              disabled={disabled}
-              key={revision}
-              defaultValue={time}
-              onBlur={(event) => {
-                const input = event.currentTarget;
-                if (!input.value || !input.validity.valid) input.value = time;
-                if (input.value !== time) automatic(true, input.value);
-              }}
-            />
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              <Input
+                id={timeId}
+                type="time"
+                className={textInputClassName({ size: 'field' })}
+                disabled={disabled}
+                key={revision}
+                defaultValue={time}
+                onBlur={(event) => {
+                  const input = event.currentTarget;
+                  if (!input.value || !input.validity.valid) input.value = time;
+                  if (input.value !== time) automatic(true, input.value);
+                }}
+              />
+              <TimeZoneSelect
+                zone={zone}
+                disabled={disabled}
+                onChange={(value) => automatic(true, time, value)}
+              />
+            </div>
           </SettingRow>
-          <SettingRow title={t('settings.history.zone')} density="compact">
-            <TimeZoneSelect
-              zone={zone}
-              disabled={disabled}
-              onChange={(value) => automatic(true, time, value)}
-            />
-          </SettingRow>
-        </>
-      )}
-      <SettingRow
-        title={
-          <span role="status">
-            {running && stage
-              ? t(`settings.history.${stage}`)
-              : t('settings.history.manual')}
-          </span>
-        }
-      >
-        <Button
-          variant="outline"
-          disabled={disabled}
-          onClick={() => void update({ action: 'cleanup', revision })}
+        )}
+      </SettingSection>
+      <SettingSection>
+        <SettingRow
+          title={
+            <span role="status">
+              {running && stage
+                ? t(`settings.history.${stage}`)
+                : t('settings.history.manual')}
+            </span>
+          }
         >
-          {running ? t('settings.history.running') : t('settings.history.run')}
-        </Button>
-      </SettingRow>
-      <div className="text-fg-muted px-3.5 py-2 text-xs" role="status">
-        {last ? <Report last={last} /> : t('settings.history.never')}
-      </div>
-      {last?.failureReason && (
-        <p role="alert" className="text-danger px-3.5 py-2 text-xs">
-          {t(`settings.history.${last.failureReason}`)}
-        </p>
-      )}
-      {error}
-    </SettingSection>
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={() => void update({ action: 'cleanup', revision })}
+          >
+            {running
+              ? t('settings.history.running')
+              : t('settings.history.run')}
+          </Button>
+        </SettingRow>
+        <div className="text-fg-muted px-3.5 py-2 text-xs" role="status">
+          {last ? <Report last={last} /> : t('settings.history.never')}
+        </div>
+        {last?.failureReason && (
+          <p role="alert" className="text-danger px-3.5 py-2 text-xs">
+            {t(`settings.history.${last.failureReason}`)}
+          </p>
+        )}
+        {error}
+      </SettingSection>
+    </>
   );
 }

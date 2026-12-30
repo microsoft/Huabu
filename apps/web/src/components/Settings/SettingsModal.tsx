@@ -55,6 +55,8 @@ interface TabDef {
     | 'settings.canvasSettings';
 }
 
+const CARD_STACK = 'flex flex-col gap-3 [&_section]:mb-0';
+
 const TABS: TabDef[] = [
   { id: 'agent', labelKey: 'settings.devicesAndAgents' },
   { id: 'agentSettings', labelKey: 'settings.agentSettings' },
@@ -380,9 +382,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               )}
               {activeTab === 'general' && (
-                <>
-                  <SettingSection>
-                    {canChangeWorkspace && (
+                <div className={CARD_STACK}>
+                  {canChangeWorkspace && (
+                    <SettingSection>
                       <SettingRow
                         title={homeTitle}
                         description={
@@ -403,20 +405,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           {t('settings.manageHome')}
                         </Button>
                       </SettingRow>
-                    )}
-                    <GeneralSettings />
-                  </SettingSection>
+                    </SettingSection>
+                  )}
+                  <GeneralSettings />
                   {canMaintainHistory && (
                     <ConversationMaintenance
                       key={workspaceId ?? workspacePath}
                     />
                   )}
-                </>
+                </div>
               )}
               {activeTab === 'canvas' && (
-                <SettingSection>
+                <div className={CARD_STACK}>
                   <CanvasSettings />
-                </SettingSection>
+                </div>
               )}
               {activeTab === 'agent' && !needsWorkspace && (
                 <ExternalAgentsSettings
@@ -482,10 +484,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-fg-muted mb-4 px-1 text-xs">
                     {t('settings.servicesDescription')}
                   </p>
-                  <div
-                    className="flex flex-col gap-3 [&_section]:mb-0"
-                    data-testid="service-sections"
-                  >
+                  <div className={CARD_STACK} data-testid="service-sections">
                     <ServicesSettings />
                   </div>
                 </>
