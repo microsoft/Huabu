@@ -162,7 +162,16 @@ describe('ThreadChatInput', () => {
     );
     await act(async () => recheck?.click());
     expect(header?.textContent).toBe('chat.queueChecking');
-    expect(container.querySelector('li button')).toBeNull();
+    const disclosure = container.querySelector<HTMLButtonElement>(
+      'li button[aria-expanded]',
+    );
+    act(() => disclosure?.click());
+    expect(
+      container.querySelector('[data-chat-prompt-content]')?.textContent,
+    ).toBe('Queued task');
+    expect(
+      container.querySelector('li textarea, li button:not([aria-expanded])'),
+    ).toBeNull();
     await act(async () =>
       second.resolve({ ...identity, status: 'accepted', received: true }),
     );
@@ -969,6 +978,25 @@ describe('ThreadChatInput', () => {
           sequence: 1,
           createdAt: 1,
           content: 'Same text',
+          request: {
+            content: 'Same text',
+            quotedComments: [
+              {
+                quote: 'Original passage',
+                comment: 'Check this',
+                contextBefore: '',
+                contextAfter: '',
+              },
+            ],
+            attachments: [
+              {
+                type: 'image',
+                source: 'upload',
+                url: '/image.png',
+                label: 'Attached image',
+              },
+            ],
+          },
         },
       ],
     });
@@ -988,7 +1016,23 @@ describe('ThreadChatInput', () => {
       useChatStore.getState().threadsById[session.threadId].queuedTurns,
     ).toEqual([]);
     expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
-    expect(container.querySelector('li button')).toBeNull();
+    const preview = container.querySelector<HTMLButtonElement>(
+      'li button[aria-expanded]',
+    );
+    act(() => preview?.click());
+    expect(preview?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('li blockquote')?.textContent).toBe(
+      'Original passage',
+    );
+    expect(container.textContent).toContain('Check this');
+    expect(container.textContent).toContain('Attached image');
+    expect(
+      container.querySelector(
+        'li textarea, li [aria-label="chat.steerQueuedLabel"], li [title="chat.removeFromQueue"]',
+      ),
+    ).toBeNull();
+    act(() => preview?.click());
+    expect(container.querySelector('[data-chat-user-message]')).toBeNull();
     const user = {
       id: 'a:0',
       historyTurnId: 'a',

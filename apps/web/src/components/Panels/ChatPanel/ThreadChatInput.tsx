@@ -353,7 +353,9 @@ function MessageQueue({
       >
         {rows.map(({ message, turn, actions }, index) => {
           const expanded = open === message.id;
+          const waiting = message.placement === 'awaitingSteer';
           const editable =
+            !waiting &&
             turn.status === 'pending' &&
             !turn.steer &&
             !turn.steerAmbiguous &&
@@ -370,8 +372,7 @@ function MessageQueue({
             message.invokedSkills?.[0] ||
             message.selectedNodeIds?.[0] ||
             t('chat.queuedMessages');
-          const waiting = message.placement === 'awaitingSteer';
-          const savingEdit = saving.has(turn.id);
+          const savingEdit = !waiting && saving.has(turn.id);
           return (
             <li
               key={message.id}
@@ -402,48 +403,38 @@ function MessageQueue({
                 />
               ) : (
                 <>
-                  {waiting ? (
-                    <div className="flex h-10 items-center gap-2 pr-20 pl-3 [@media(hover:none)]:h-11">
-                      <span className="text-fg-muted w-4">{index + 1}</span>
-                      <span className="truncate">{summary}</span>
-                    </div>
-                  ) : (
-                    <Button
-                      ref={(button) => {
-                        if (button && restoreFocus.current === message.id) {
-                          restoreFocus.current = undefined;
-                          button.focus({ preventScroll: true });
-                        }
-                      }}
-                      variant="ghost"
-                      size="sm"
-                      className="text-fg-default h-10 w-full min-w-0 justify-start gap-2 rounded-xl pr-20 pl-3 text-left text-xs font-normal enabled:hover:bg-transparent [@media(hover:none)]:h-11 [@media(hover:none)]:pr-22"
-                      aria-expanded={expanded}
-                      aria-busy={savingEdit}
-                      aria-disabled={savingEdit}
-                      aria-label={`${t(
-                        editable
-                          ? 'chat.editQueued'
-                          : expanded
-                            ? 'chat.collapseQueuedMessage'
-                            : 'chat.expandQueuedMessage',
-                      )}: ${index + 1} · ${summary}`}
-                      onClick={() => {
-                        if (!savingEdit)
-                          setOpen(expanded ? undefined : message.id);
-                      }}
-                    >
-                      <span className="text-fg-muted w-4 shrink-0 tabular-nums">
-                        {index + 1}
-                      </span>
-                      <span
-                        data-queue-preview={message.id}
-                        className="truncate"
-                      >
-                        {summary}
-                      </span>
-                    </Button>
-                  )}
+                  <Button
+                    ref={(button) => {
+                      if (button && restoreFocus.current === message.id) {
+                        restoreFocus.current = undefined;
+                        button.focus({ preventScroll: true });
+                      }
+                    }}
+                    variant="ghost"
+                    size="sm"
+                    className="text-fg-default h-10 w-full min-w-0 justify-start gap-2 rounded-xl pr-20 pl-3 text-left text-xs font-normal enabled:hover:bg-transparent [@media(hover:none)]:h-11 [@media(hover:none)]:pr-22"
+                    aria-expanded={expanded}
+                    aria-busy={savingEdit}
+                    aria-disabled={savingEdit}
+                    aria-label={`${t(
+                      editable
+                        ? 'chat.editQueued'
+                        : expanded
+                          ? 'chat.collapseQueuedMessage'
+                          : 'chat.expandQueuedMessage',
+                    )}: ${index + 1} · ${summary}`}
+                    onClick={() => {
+                      if (!savingEdit)
+                        setOpen(expanded ? undefined : message.id);
+                    }}
+                  >
+                    <span className="text-fg-muted w-4 shrink-0 tabular-nums">
+                      {index + 1}
+                    </span>
+                    <span data-queue-preview={message.id} className="truncate">
+                      {summary}
+                    </span>
+                  </Button>
                   {expanded ? (
                     <div className="pb-2">
                       <UserMessage {...message} isFirst layout="queue" />
