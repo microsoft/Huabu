@@ -393,10 +393,6 @@ const ChatPanelBody = ({
       transcriptDelivery(state.threadsById[threadId], ownerCanvasId),
     ),
   );
-  const pendingPermission = useMemo(
-    () => findPendingPermissionRequest(messages),
-    [messages],
-  );
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
   );
@@ -412,6 +408,10 @@ const ChatPanelBody = ({
           )
         : messages,
     [messages, verifying],
+  );
+  const pendingPermission = useMemo(
+    () => findPendingPermissionRequest(visibleMessages),
+    [visibleMessages],
   );
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError,

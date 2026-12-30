@@ -688,6 +688,29 @@ describe('rendered conversation titles', () => {
     expect(vi.mocked(useChatHistory).mock.lastCall?.[3]).toBe(true);
   });
 
+  it('hides cached permission actions while verifying the transcript', async () => {
+    useChatStore.getState().setMessages('thread', [
+      {
+        id: 'assistant-1',
+        role: 'assistant',
+        segments: [
+          {
+            kind: 'permission',
+            requestId: 'permission-1',
+            toolCall: { toolCallId: 'tool-1', title: 'Run npm install' },
+            options: [],
+          },
+        ],
+      },
+    ]);
+    await renderPanel();
+    expect(container.textContent).toContain('Run npm install');
+    await act(async () =>
+      useChatStore.getState().setHistoryLoaded('thread', false),
+    );
+    expect(container.textContent).not.toContain('Run npm install');
+  });
+
   it('reports failed built-in selections without committing the tab', async () => {
     const failure = new Error('Rejected by server');
     const selectModel = vi.fn().mockRejectedValue(failure);
