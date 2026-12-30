@@ -194,7 +194,7 @@ it('refuses unsafe temporary parents and reuses an existing private archive', as
 });
 
 it.skipIf(process.platform === 'win32')(
-  'accepts a root-owned redirect chain but not unsafe intermediate links, writable ancestors or a linked archive',
+  'accepts root and server-owned redirects but not foreign links, writable ancestors or a linked archive',
   async () => {
     await setup();
     const entry = join(temp, 'huabu');
@@ -222,6 +222,9 @@ it.skipIf(process.platform === 'win32')(
     unlinkSync(destination);
     const target = prepare();
     expect(target.directory).toBe(destination);
+    linkOwners.delete(alias);
+    expect(prepare()).toEqual(target);
+    linkOwners.delete(entry);
     expect(prepare()).toEqual(target);
   },
 );

@@ -106,9 +106,10 @@ function resolveArchiveParent(temp: string) {
     if (!name) throw new ArchiveLinkError();
     const child = resolveDirectChildPath(parent, name);
     const stat = lstatSync(child, { throwIfNoEntry: false });
-    if (!stat) throw new ArchiveLinkError();
+    if (!stat || (stat.uid !== 0 && stat.uid !== process.getuid?.()))
+      throw new ArchiveLinkError();
     if (stat.isSymbolicLink()) {
-      if (stat.uid !== 0 || ++links > 16) throw new ArchiveLinkError();
+      if (++links > 16) throw new ArchiveLinkError();
       const target = readlinkSync(child);
       if (!path.isAbsolute(target) || path.resolve(target) !== target)
         throw new ArchiveLinkError();
@@ -118,7 +119,6 @@ function resolveArchiveParent(temp: string) {
     }
     if (
       !stat.isDirectory() ||
-      (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
       ((stat.mode & 0o022) !== 0 && !(stat.uid === 0 && stat.mode & 0o1000))
     )
       throw new ArchiveLinkError();
