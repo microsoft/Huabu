@@ -5,8 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 
 import {
-  authorizeArchive,
-  createArchiveDirectory,
+  archivePath,
+  archiveTempRoot,
+  prepareTemporaryArchive,
   directoryId,
 } from './archive.js';
 import { compactConversations } from './compaction.js';
@@ -22,11 +23,7 @@ import {
   isManagedMode,
 } from '../../workspace.js';
 
-import type {
-  HistoryAction,
-  HistorySettings,
-  PickFolderResult,
-} from '@huabu/shared';
+import type { HistoryAction, HistorySettings } from '@huabu/shared';
 import type { FastifyInstance } from 'fastify';
 
 const key = { owner: null, name: 'conversation-maintenance' } as const;
@@ -79,19 +76,26 @@ function localMinute(now: Date) {
 
 async function read(id: string): Promise<Settings> {
   const value = await getServerRecords().get(key);
-  return (
-    maintenanceRecords.parse(value ?? {})[id] ?? {
-      revision: id,
-      enabled: false,
-      time: '03:00',
-      mode: 'archive',
-      directory: null,
-      directoryId: null,
-      deleteConfirmed: false,
-      last: null,
-      scheduledDay: null,
-    }
-  );
+  const state: Settings = maintenanceRecords.parse(value ?? {})[id] ?? {
+    revision: id,
+    enabled: false,
+    time: '03:00',
+    mode: 'archive',
+    directory: null,
+    directoryId: null,
+    deleteConfirmed: false,
+    last: null,
+    scheduledDay: null,
+  };
+  const root = archiveTempRoot();
+  const directory = root && archivePath(root);
+  // A schedule approved for a durable destination cannot imply consent to temporary storage.
+  if (
+    state.mode === 'archive' &&
+    (!state.temporaryArchive || directory !== state.directory)
+  )
+    state.enabled = false;
+  return { ...state, directory, directoryId: null, temporaryArchive: true };
 }
 
 async function save(id: string, state: Settings) {
@@ -126,22 +130,8 @@ export function startMaintenance(app: FastifyInstance) {
   }
 
   async function start(id: string, state: Settings, day?: string) {
-    let policy: Parameters<typeof compactConversations>[1];
-    if (state.mode === 'archive') {
-      if (!state.directory || !state.directoryId)
-        throw new Error('Choose an archive directory');
-      policy = {
-        mode: 'archive',
-        target: {
-          workspace: id,
-          directory: state.directory,
-          directoryId: state.directoryId,
-        },
-      };
-    } else {
-      if (!state.deleteConfirmed) throw new Error('Deletion not confirmed');
-      policy = { mode: 'delete', confirmed: true };
-    }
+    if (state.mode === 'delete' && !state.deleteConfirmed)
+      throw new Error('Deletion not confirmed');
     const current = day
       ? await save(id, { ...state, scheduledDay: day })
       : state;
@@ -149,13 +139,18 @@ export function startMaintenance(app: FastifyInstance) {
     if (stop.signal.aborted || active?.id !== id)
       throw new Error('Workspace changed');
     async function execute(root: string) {
-      if (
-        policy.mode === 'archive' &&
-        authorizeArchive(policy.target.directory, root).directoryId !==
-          policy.target.directoryId
-      )
+      if (state.mode === 'delete')
+        return compactConversations(stop.signal, {
+          mode: 'delete',
+          confirmed: true,
+        });
+      const temp = archiveTempRoot();
+      if (!temp || archivePath(temp) !== state.directory)
         throw new Error('Archive unavailable');
-      return compactConversations(stop.signal, policy);
+      return compactConversations(stop.signal, {
+        mode: 'archive',
+        target: { workspace: id, ...prepareTemporaryArchive(temp, root) },
+      });
     }
     running = execute(active.root)
       .catch(() => {
@@ -220,14 +215,11 @@ export function startMaintenance(app: FastifyInstance) {
   });
   app.addHook('onClose', async () => leaveConversationWriters());
 
-  return async (
-    pick: () => Promise<PickFolderResult>,
-    action?: HistoryAction,
-  ) => {
+  return async (action?: HistoryAction) => {
     const active = workspace();
     if (!active || stop.signal.aborted)
       throw new Error('Maintenance unavailable');
-    const { id, root } = active;
+    const { id } = active;
     if (!action) return view(await read(id));
     if (changing || running) throw new Error('Maintenance busy');
     changing = true;
@@ -238,24 +230,6 @@ export function startMaintenance(app: FastifyInstance) {
       switch (action.action) {
         case 'run':
           return await start(id, state);
-        case 'directory':
-          if (state.mode !== 'archive')
-            throw new Error('Select archive mode first');
-          Object.assign(state, createArchiveDirectory(action.path, root));
-          break;
-        case 'pick': {
-          const result = await pick();
-          if (!result.ok) {
-            if (result.reason === 'cancelled') return view(state);
-            throw new Error('Folder picker unavailable');
-          }
-          if (workspace()?.id !== id) throw new Error('Workspace changed');
-          Object.assign(state, authorizeArchive(result.path, root));
-          if (state.mode !== 'archive') state.enabled = false;
-          state.mode = 'archive';
-          state.deleteConfirmed = false;
-          break;
-        }
         case 'archive':
           state.mode = 'archive';
           state.deleteConfirmed = false;
@@ -271,11 +245,7 @@ export function startMaintenance(app: FastifyInstance) {
           state.enabled = action.enabled;
           break;
       }
-      if (
-        state.mode === 'archive' &&
-        state.enabled &&
-        (!state.directory || directoryId(state.directory) !== state.directoryId)
-      )
+      if (state.mode === 'archive' && state.enabled && !state.directory)
         throw new Error('Archive unavailable');
       return view(await save(id, state));
     } finally {

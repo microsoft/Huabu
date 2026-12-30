@@ -42,12 +42,6 @@ export const historySettingsSchema = z.object({
 });
 export type HistorySettings = z.infer<typeof historySettingsSchema>;
 export const historyActionSchema = z.discriminatedUnion('action', [
-  z.strictObject({
-    action: z.literal('directory'),
-    path: z.string().min(1).max(4096),
-    revision: z.string(),
-  }),
-  z.strictObject({ action: z.literal('pick'), revision: z.string() }),
   z.strictObject({ action: z.literal('run'), revision: z.string() }),
   z.strictObject({ action: z.literal('archive'), revision: z.string() }),
   z.strictObject({

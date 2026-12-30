@@ -19,6 +19,7 @@ import path from 'node:path';
 
 import { compactionFileStamp } from '@agenetes/agenetes';
 
+import { assertPrivatePath } from '../../../security/private-config.js';
 import { resolveDirectChildPath } from '../../../utils/fs.js';
 
 export interface ArchiveTarget {
@@ -57,37 +58,57 @@ function checkArchiveLocation(directory: string, workspace: string) {
     throw new Error('Archive directory must be outside the Workspace');
 }
 
-/** A typed path is resolved on the Server, never on the browser's machine. */
-export function createArchiveDirectory(selected: string, workspace: string) {
-  const root = path.parse(selected).root;
-  if (
-    !path.isAbsolute(selected) ||
-    (process.platform === 'win32' && !/^[a-z]:[\\/]$/i.test(root)) ||
-    /[\0\r\n]/.test(selected)
-  )
-    throw new Error('Expected a local absolute archive path');
-  const parts = selected
-    .slice(root.length)
-    .split(process.platform === 'win32' ? /[\\/]/ : '/')
-    .filter(Boolean);
-  if (
-    !parts.length ||
-    parts.some((part) => part === '.' || part === '..' || /[\\:]/.test(part))
-  )
-    throw new Error('Invalid archive path');
-  const directory = path.resolve(selected);
-  checkArchiveLocation(directory, workspace);
-  let parent = path.resolve(root);
-  for (const part of parts) {
-    const child = resolveDirectChildPath(parent, part);
-    if (!lstatSync(child, { throwIfNoEntry: false })) {
-      mkdirSync(child, { mode: 0o700 });
-      syncDirectory(parent);
-    }
-    directoryId(child);
-    parent = child;
+export function archiveTempRoot() {
+  if (process.platform !== 'win32') return '/tmp';
+  const temp = process.env.TEMP;
+  return temp && /^[a-z]:[\\/]/i.test(temp) ? path.resolve(temp) : null;
+}
+
+export function archivePath(root: string) {
+  return resolveDirectChildPath(
+    resolveDirectChildPath(root, 'huabu'),
+    'archive',
+  );
+}
+
+function privateChild(parent: string, name: string) {
+  const child = resolveDirectChildPath(parent, name);
+  if (!lstatSync(child, { throwIfNoEntry: false })) {
+    mkdirSync(child, { mode: 0o700 });
   }
-  return authorizeArchive(parent, workspace);
+  assertPrivatePath(child, true);
+  directoryId(child);
+  syncDirectory(parent);
+  return child;
+}
+
+export function prepareTemporaryArchive(root: string, workspace: string) {
+  const canonical = realpathSync(root);
+  // macOS exposes the root-owned /private/tmp through /tmp.
+  if (
+    canonical !== root &&
+    !(
+      process.platform === 'darwin' &&
+      root === '/tmp' &&
+      canonical === '/private/tmp'
+    )
+  )
+    throw new Error('Unexpected temporary directory alias');
+  if (process.platform === 'win32') {
+    assertPrivatePath(canonical, true);
+  } else {
+    const stat = lstatSync(canonical);
+    if (
+      !stat.isDirectory() ||
+      (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
+      ((stat.mode & 0o022) !== 0 && !(stat.mode & 0o1000))
+    )
+      throw new Error('Untrusted temporary directory');
+  }
+  checkArchiveLocation(archivePath(canonical), workspace);
+  const parent = privateChild(canonical, 'huabu');
+  const directory = privateChild(parent, 'archive');
+  return authorizeArchive(directory, workspace);
 }
 
 export function authorizeArchive(selected: string, workspace: string) {
@@ -142,12 +163,7 @@ export function archiveEvents(
   for (const segment of ['HuabuArchives', workspace, canvasId, threadId]) {
     if (!/^[A-Za-z0-9_-]+$/.test(segment))
       throw new Error('Invalid archive identifier');
-    const child = resolveDirectChildPath(dir, segment);
-    if (!lstatSync(child, { throwIfNoEntry: false }))
-      mkdirSync(child, { mode: 0o700 });
-    directoryId(child);
-    syncDirectory(dir);
-    dir = child;
+    dir = privateChild(dir, segment);
   }
   const tmp = resolveDirectChildPath(dir, `.${randomUUID()}.partial`);
   const fd = openSync(tmp, 'wx', 0o600);
@@ -185,6 +201,7 @@ export function archiveEvents(
     published = true;
     syncDirectory(dir);
     const stamp = compactionFileStamp(dest);
+    assertPrivatePath(dest, false);
     if (
       digest(dest, pace) !== hash ||
       compactionFileStamp(dest) !== stamp ||

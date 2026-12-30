@@ -110,10 +110,8 @@ function canShowNativePicker(): boolean {
  * person dismissed it, or that no picker could be started on this machine
  * (a Linux desktop with neither `zenity` nor `kdialog`).
  */
-async function pickFolderNative(archive = false): Promise<PickFolderResult> {
-  const title = archive
-    ? 'Select Huabu conversation archive folder'
-    : 'Select Huabu Home folder';
+async function pickFolderNative(): Promise<PickFolderResult> {
+  const title = 'Select Huabu Home folder';
   const answer = (run: { started: boolean; output: string | null }) =>
     run.output
       ? ({ ok: true, path: run.output } as const)
@@ -271,11 +269,7 @@ async function canMaintainHistory(request: FastifyRequest) {
       !!getWorkspaceHandle() &&
       canWriteWorkspace(request)
     );
-  return (
-    isLoopbackRequest(request) &&
-    !isRestrictedRequest(request) &&
-    canShowNativePicker()
-  );
+  return isLoopbackRequest(request) && !isRestrictedRequest(request);
 }
 
 const workspaceRoutes: FastifyPluginAsync = async (app) => {
@@ -292,13 +286,8 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
           : null;
       if (parsed && !parsed.success)
         return sendError(reply, 400, 'Invalid maintenance action');
-      if (
-        (parsed?.data.action === 'pick' && isManagedMode()) ||
-        (parsed?.data.action === 'directory' && !isManagedMode())
-      )
-        return sendError(reply, 403, 'Folder selection unavailable');
       try {
-        return await maintenance(() => pickFolderNative(true), parsed?.data);
+        return await maintenance(parsed?.data);
       } catch {
         return sendError(
           reply,

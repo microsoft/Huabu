@@ -2,6 +2,8 @@
 // Licensed under the MIT license.
 
 import {
+  chmodSync,
+  mkdirSync,
   linkSync,
   unlinkSync,
   mkdtempSync,
@@ -25,6 +27,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { historyActionSchema } from '@huabu/shared';
 
 import { authorizeArchive, archiveEvents, directoryId } from './archive.js';
+import * as archive from './archive.js';
 import { compactConversations } from './compaction.js';
 import { startMaintenance } from './maintenance.js';
 import {
@@ -35,7 +38,10 @@ import {
 import { safeJoin } from '../../../utils/fs.js';
 import { createLocalIdentityService } from '../../identity/local.js';
 import { setRequestIdentity } from '../../identity/request.js';
-import { withSpaceDirHandlesReleased } from '../../storage/index.js';
+import {
+  getServerRecords,
+  withSpaceDirHandlesReleased,
+} from '../../storage/index.js';
 import {
   mountTestWorkspace,
   type MountedTestStorage,
@@ -65,7 +71,8 @@ afterEach(async () => {
 });
 
 async function setup() {
-  temp = mkdtempSync(join(tmpdir(), 'huabu-maintenance-'));
+  temp = realpathSync(mkdtempSync(join(tmpdir(), 'huabu-maintenance-')));
+  vi.spyOn(archive, 'archiveTempRoot').mockReturnValue(temp);
   vi.stubEnv('HUABU_DATA_DIR', temp);
   mounted = await mountTestWorkspace(
     { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
@@ -77,7 +84,7 @@ async function setup() {
   return canvasAcpNamespace(canvasId);
 }
 
-it('accepts a server path only for an authenticated managed owner and keeps the last valid archive on failure', async () => {
+it('shows the fixed server path only to a managed owner and rejects client destinations', async () => {
   await setup();
   vi.spyOn(workspace, 'isManagedMode').mockReturnValue(true);
   vi.stubEnv('HUABU_BASIC_AUTH_USER', 'test');
@@ -87,21 +94,17 @@ it('accepts a server path only for an authenticated managed owner and keeps the 
     username: 'test',
     password: 'test',
   });
+  const identity = await service.authenticate({
+    authorization: `Basic ${Buffer.from('test:test').toString('base64')}`,
+    loopback: false,
+  });
+  if (!identity) throw new Error('Expected a test owner');
   let owner = true;
   app.addHook('onRequest', async (request) => {
-    const identity = await service.authenticate({
-      authorization: request.headers.authorization,
-      loopback: false,
-    });
-    if (identity) setRequestIdentity(request, { ...identity, owner });
+    setRequestIdentity(request, { ...identity, owner });
   });
   await app.register(workspaceRoutes, { prefix: '/workspace' });
-  const request = {
-    remoteAddress: '192.0.2.1',
-    headers: {
-      authorization: `Basic ${Buffer.from('test:test').toString('base64')}`,
-    },
-  };
+  const request = { remoteAddress: '192.0.2.1' };
   const url = '/workspace/conversation-maintenance';
   try {
     const info = await app.inject({ ...request, url: '/workspace' });
@@ -112,41 +115,31 @@ it('accepts a server path only for an authenticated managed owner and keeps the 
     });
     const initial = await app.inject({ ...request, url });
     expect(initial.statusCode).toBe(200);
-    const directory = join(realpathSync(temp), 'new', 'archive');
-    const save = (path: string, revision: string) =>
-      app.inject({
-        ...request,
-        url,
-        method: 'POST',
-        payload: { action: 'directory', path, revision },
-      });
+    const directory = join(temp, 'huabu', 'archive');
+    expect(initial.json()).toMatchObject({ directory, enabled: false });
+    const revision = initial.json().revision;
+    for (const payload of [
+      { action: 'directory', path: temp, revision },
+      { action: 'pick', revision },
+      { action: 'run', path: temp, revision },
+    ])
+      expect(
+        (await app.inject({ ...request, url, method: 'POST', payload }))
+          .statusCode,
+      ).toBe(400);
     owner = false;
-    expect((await save(directory, initial.json().revision)).statusCode).toBe(
-      403,
-    );
+    expect(
+      (
+        await app.inject({
+          ...request,
+          url,
+          method: 'POST',
+          payload: { action: 'run', revision },
+        })
+      ).statusCode,
+    ).toBe(403);
     expect(existsSync(directory)).toBe(false);
     owner = true;
-    const saved = await save(directory, initial.json().revision);
-    expect(saved.json()).toMatchObject({
-      directory,
-      mode: 'archive',
-      enabled: false,
-    });
-    expect(existsSync(directory)).toBe(true);
-    const link = join(realpathSync(temp), 'alias');
-    symlinkSync(mounted.workspacePath, link, 'junction');
-    for (const path of [
-      'relative',
-      join(mounted.workspacePath, 'child'),
-      join(link, 'child'),
-      `${directory}/../child`,
-    ]) {
-      expect((await save(path, saved.json().revision)).statusCode).toBe(409);
-    }
-    expect(existsSync(join(mounted.workspacePath, 'child'))).toBe(false);
-    expect((await app.inject({ ...request, url })).json()).toEqual(
-      saved.json(),
-    );
     vi.stubEnv('HUABU_BASIC_AUTH_USER', undefined);
     vi.stubEnv('HUABU_BASIC_AUTH_PASS', undefined);
     vi.stubEnv('HUABU_AUTH_MODE', 'none');
@@ -155,6 +148,66 @@ it('accepts a server path only for an authenticated managed owner and keeps the 
       (await app.inject({ ...request, url: '/workspace' })).json().capabilities
         .conversationMaintenance,
     ).toBeUndefined();
+  } finally {
+    await app.close();
+  }
+});
+
+it('refuses unsafe temporary parents and reuses an existing private archive', async () => {
+  await setup();
+  const prepare = () =>
+    archive.prepareTemporaryArchive(temp, mounted.workspacePath);
+  const parent = join(temp, 'huabu');
+  symlinkSync(mounted.workspacePath, parent, 'junction');
+  expect(prepare).toThrow();
+  expect(existsSync(join(mounted.workspacePath, 'archive'))).toBe(false);
+  unlinkSync(parent);
+  mkdirSync(parent, { mode: 0o700 });
+  if (process.platform !== 'win32') {
+    chmodSync(parent, 0o755);
+    expect(prepare).toThrow();
+    chmodSync(parent, 0o700);
+  }
+  const first = prepare();
+  expect(first.directory).toBe(join(parent, 'archive'));
+  expect(prepare()).toEqual(first);
+});
+
+it('does not transfer a legacy schedule to temporary storage and retains events on an unsafe target', async () => {
+  const ns = await setup();
+  const app = fastify();
+  const maintenance = startMaintenance(app);
+  await app.ready();
+  try {
+    const { revision } = await maintenance();
+    await getServerRecords().update(
+      { owner: null, name: 'conversation-maintenance' },
+      () => ({
+        [revision]: {
+          revision: 'legacy',
+          mode: 'archive',
+          enabled: true,
+          time: '03:00',
+          directory: temp,
+          directoryId: directoryId(temp),
+          last: null,
+          scheduledDay: null,
+          deleteConfirmed: false,
+        },
+      }),
+    );
+    expect(await maintenance()).toMatchObject({
+      revision: 'legacy',
+      enabled: false,
+      directory: join(temp, 'huabu', 'archive'),
+    });
+    await events.appendTurnStart(ns, 'unsafe', null);
+    symlinkSync(mounted.workspacePath, join(temp, 'huabu'), 'junction');
+    await maintenance({ action: 'run', revision: 'legacy' });
+    await vi.waitFor(async () =>
+      expect((await maintenance()).last?.failed).toBe(1),
+    );
+    expect(await events.readRecords(ns, 'unsafe')).toHaveLength(1);
   } finally {
     await app.close();
   }
@@ -243,14 +296,13 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
   vi.setSystemTime(new Date(2026, 1, 1, 3, 5));
   let app = fastify();
   let maintenance = startMaintenance(app);
-  const pick = async () => ({ ok: true, path: temp }) as const;
   await app.ready();
   try {
-    const initial = await maintenance(pick);
+    const initial = await maintenance();
     expect(initial).toMatchObject({
       enabled: false,
       mode: 'archive',
-      directory: null,
+      directory: join(temp, 'huabu', 'archive'),
       last: null,
     });
     const revision = initial.revision;
@@ -261,25 +313,19 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
       historyActionSchema.safeParse({ action: 'pick', revision, path: temp })
         .success,
     ).toBe(false);
-    await expect(
-      maintenance(pick, { action: 'run', revision }),
-    ).rejects.toThrow();
-    const selected = await maintenance(pick, { action: 'pick', revision });
     await events.appendTurnStart(ns, 'manual', null);
-    const run = await maintenance(pick, {
+    const run = await maintenance({
       action: 'run',
-      revision: selected.revision,
+      revision,
     });
     expect(run).toMatchObject({ enabled: false, running: true });
-    await expect(
-      maintenance(pick, { action: 'run', revision: selected.revision }),
-    ).rejects.toThrow();
+    await expect(maintenance({ action: 'run', revision })).rejects.toThrow();
     await vi.waitFor(
-      async () => expect((await maintenance(pick)).last?.completed).toBe(1),
+      async () => expect((await maintenance()).last?.completed).toBe(1),
       { timeout: 5000 },
     );
-    const latest = await maintenance(pick);
-    const scheduled = await maintenance(pick, {
+    const latest = await maintenance();
+    const scheduled = await maintenance({
       action: 'schedule',
       revision: latest.revision,
       enabled: true,
@@ -291,7 +337,7 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
     maintenance = startMaintenance(app);
     await app.ready();
     await vi.advanceTimersByTimeAsync(30000);
-    expect(await maintenance(pick)).toMatchObject({
+    expect(await maintenance()).toMatchObject({
       enabled: true,
       running: false,
       revision: scheduled.revision,
@@ -301,7 +347,7 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
     await vi.advanceTimersByTimeAsync(15000);
     await vi.waitFor(
       async () =>
-        expect((await maintenance(pick)).revision).not.toBe(scheduled.revision),
+        expect((await maintenance()).revision).not.toBe(scheduled.revision),
       { timeout: 5000 },
     );
     await vi.waitFor(

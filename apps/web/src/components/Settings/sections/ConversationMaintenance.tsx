@@ -8,17 +8,12 @@ import { conversationMaintenance } from '../../../api/workspace';
 import { Button } from '../../Common/Button';
 import { Input } from '../../Common/Input';
 import { Modal } from '../../Common/Modal';
-import { TextInput } from '../../Common/TextInput';
 import { Toggle } from '../../Common/Toggle';
 import { SettingSection } from '../Common/SettingSection';
 
 import type { HistorySettings, HistoryAction } from '@huabu/shared';
 
-export function ConversationMaintenance({
-  managed = false,
-}: {
-  managed?: boolean;
-}) {
+export function ConversationMaintenance() {
   const { t } = useTranslation();
   const group = useId();
   const [state, setState] = useState<HistorySettings>();
@@ -26,7 +21,6 @@ export function ConversationMaintenance({
   const [failed, setFailed] = useState(false);
   const [offline, setOffline] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [draft, setDraft] = useState<string>();
   const running = state?.running;
   const loaded = !!state;
   useEffect(() => {
@@ -61,12 +55,6 @@ export function ConversationMaintenance({
     setFailed(false);
     try {
       setState(await conversationMaintenance(action));
-      if (
-        action.action === 'directory' ||
-        action.action === 'pick' ||
-        action.action === 'delete'
-      )
-        setDraft(undefined);
     } catch {
       setFailed(true);
       setState(undefined);
@@ -82,8 +70,7 @@ export function ConversationMaintenance({
     ) : null;
   const { revision, mode, enabled, time, directory, last } = state;
   const disabled = busy || running || offline;
-  const changed = draft !== undefined && draft !== directory;
-  const missing = mode === 'archive' && (!directory || changed);
+  const missing = mode === 'archive' && !directory;
   return (
     <SettingSection title={t('settings.history.title')} bare>
       <div className="text-fg-default border-edge-default space-y-3 rounded-lg border p-3 text-sm">
@@ -100,58 +87,17 @@ export function ConversationMaintenance({
             />
             {t('settings.history.archive')}
           </label>
-          {mode === 'archive' &&
-            (managed ? (
-              <div className="space-y-2 pl-5">
-                <label
-                  className="text-fg-muted block text-xs"
-                  htmlFor={`${group}-directory`}
-                >
-                  {t('settings.history.directory')}
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <TextInput
-                    id={`${group}-directory`}
-                    mono
-                    size="field"
-                    wrapperClassName="min-w-0 flex-1"
-                    className="w-full"
-                    placeholder={t('settings.history.empty')}
-                    value={draft ?? directory ?? ''}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
-                  <Button
-                    variant="outline"
-                    disabled={!changed || !draft?.trim()}
-                    onClick={() =>
-                      draft &&
-                      void update({
-                        action: 'directory',
-                        path: draft,
-                        revision,
-                      })
-                    }
-                  >
-                    {t('actions.save')}
-                  </Button>
-                </div>
-                <p className="text-fg-muted text-xs">
-                  {t('settings.history.directoryHint')}
-                </p>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 pl-5">
-                <span className="text-fg-muted min-w-0 flex-1 text-xs break-all">
-                  {directory ?? t('settings.history.empty')}
-                </span>
-                <Button
-                  variant="outline"
-                  onClick={() => void update({ action: 'pick', revision })}
-                >
-                  {t('settings.history.pick')}
-                </Button>
-              </div>
-            ))}
+          {mode === 'archive' && (
+            <div className="space-y-1 pl-5 text-xs">
+              <p className="text-fg-muted break-all">
+                {t('settings.history.directory')}:{' '}
+                <code>{directory ?? t('settings.history.empty')}</code>
+              </p>
+              <p className="text-warning">
+                {t('settings.history.directoryHint')}
+              </p>
+            </div>
+          )}
           <label className="flex items-center gap-2">
             <input
               type="radio"

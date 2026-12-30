@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   maintenance: vi.fn(async () => ({
     revision: 'r1',
     mode: 'archive',
-    directory: null,
+    directory: '/tmp/huabu/archive',
     enabled: false,
     time: '03:00',
     zone: 'UTC',
@@ -752,7 +752,7 @@ describe('the Home folder page', () => {
   const open = () =>
     act(async () => root.render(<SettingsModal isOpen onClose={() => {}} />));
 
-  it('lets a managed owner save a server directory without exposing a picker or Workspace switching', async () => {
+  it('shows the managed archive location and retention warning without a path input or Workspace switching', async () => {
     mocks.capabilities = {
       canChangeWorkspace: false,
       conversationMaintenance: true,
@@ -771,29 +771,9 @@ describe('the Home folder page', () => {
       container.querySelector('[data-testid="home-folder-settings"]'),
     ).toBeNull();
     expect(container.textContent).not.toContain('settings.history.pick');
-    const field = container.querySelector<HTMLInputElement>(
-      'input[placeholder="settings.history.empty"]',
-    );
-    if (!field) throw new Error('Missing archive directory input');
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )?.set;
-      if (!setter) throw new Error('Missing input value setter');
-      setter.call(field, '/srv/archive');
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const save = Array.from(container.querySelectorAll('button')).find(
-      (button) => button.textContent === 'actions.save',
-    );
-    if (!save) throw new Error('Missing archive save button');
-    await act(async () => save.click());
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'directory',
-      revision: 'r1',
-      path: '/srv/archive',
-    });
+    expect(container.textContent).toContain('/tmp/huabu/archive');
+    expect(container.textContent).toContain('settings.history.directoryHint');
+    expect(container.querySelector('input[type=text]')).toBeNull();
   });
 
   it('is offered only where the caller may change the Workspace', async () => {

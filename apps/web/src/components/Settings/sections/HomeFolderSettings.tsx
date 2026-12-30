@@ -141,9 +141,7 @@ function FolderWorkspaces({
   // not one this person can see.
   const [serverHost] = useState(remoteServerHost);
   const canPick = useAgentletFolderPicker() && serverHost === null;
-  const maintenance = useWorkspaceStore(
-    (s) => s.mode === 'free' && s.capabilities?.nativePicker,
-  );
+  const maintenance = useWorkspaceStore((s) => s.mode === 'free');
   // A picker that turned out not to work here leaves typing as the way.
   const [pickerFailed, setPickerFailed] = useState(false);
   const disabled = syncing || switcher.busy;

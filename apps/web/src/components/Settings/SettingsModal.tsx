@@ -384,7 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
               {activeTab === 'workspace' &&
                 (maintenanceOnly ? (
-                  <ConversationMaintenance managed />
+                  <ConversationMaintenance />
                 ) : (
                   <HomeFolderSettings />
                 ))}

@@ -90,6 +90,7 @@ export const maintenanceRecords = z.record(
     })
     .extend({
       directoryId: z.string().nullable(),
+      temporaryArchive: z.literal(true).optional(),
       deleteConfirmed: z.boolean(),
       scheduledDay: z.string().nullable(),
     })
@@ -97,7 +98,8 @@ export const maintenanceRecords = z.record(
     .refine((s) =>
       s.mode === 'archive'
         ? !s.deleteConfirmed &&
-          (!s.enabled || (!!s.directory && !!s.directoryId))
+          (!s.enabled ||
+            (!!s.directory && (!!s.temporaryArchive || !!s.directoryId)))
         : s.deleteConfirmed,
     ),
 );
