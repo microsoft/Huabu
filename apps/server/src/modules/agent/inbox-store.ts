@@ -13,6 +13,7 @@ import {
   automationConfigSchema,
   automationSchema,
   chatEnvelopeSchema,
+  isCanvasIntent,
   REASONING_EFFORT_VALUES,
 } from '@huabu/shared';
 
@@ -31,6 +32,7 @@ import type {
   Automation,
   AutomationConfig,
   AgentTurnAccepted,
+  InboxEdit,
   InboxMessage,
   InboxSnapshot,
 } from '@huabu/shared';
@@ -43,6 +45,7 @@ export const persistedInvocationSchema = z.object({
   canvasId: z.string(),
   requestId: z.string(),
   content: z.string(),
+  edited: z.literal(true).optional(),
   mode: z.enum(['ask', 'operate']),
   envelope: chatEnvelopeSchema,
   requestBinding: agentBindingSchema.optional(),
@@ -54,6 +57,16 @@ export const persistedInvocationSchema = z.object({
   acceptance: agentTurnAcceptedSchema.optional(),
 });
 export type PersistedInvocation = z.infer<typeof persistedInvocationSchema>;
+
+function encodePayload(payload: PersistedInvocation): string {
+  persistedInvocationSchema.parse(payload);
+  const encoded = JSON.stringify(payload);
+  if (Buffer.byteLength(encoded) > 8 * 1024 * 1024)
+    throw Object.assign(new Error('Inbox message exceeds the 8 MiB limit'), {
+      statusCode: 413,
+    });
+  return encoded;
+}
 
 function requestInput(payload: PersistedInvocation): string {
   const input = agentRequestSchema.parse(
@@ -296,11 +309,7 @@ export class InboxStore {
     source: InboxMessage['source'],
     onInserted?: () => void,
   ): Promise<boolean> {
-    persistedInvocationSchema.parse(payload);
-    if (Buffer.byteLength(JSON.stringify(payload)) > 8 * 1024 * 1024)
-      throw Object.assign(new Error('Inbox message exceeds the 8 MiB limit'), {
-        statusCode: 413,
-      });
+    const encoded = encodePayload(payload);
     return withStore(
       canvasId,
       async (s) => {
@@ -352,7 +361,7 @@ export class InboxStore {
             'pending',
             source,
             Date.now(),
-            JSON.stringify(payload),
+            encoded,
           ],
         );
         await s.query(
@@ -402,6 +411,7 @@ export class InboxStore {
             .enum(['pending', 'dispatching', 'uncertain', 'failed'])
             .parse(m.status),
           content: m.payload.content,
+          ...(m.payload.edited && { edited: m.payload.edited }),
           request: m.payload.request,
           source: m.source,
           createdAt: m.createdAt,
@@ -422,22 +432,20 @@ export class InboxStore {
       );
       if (Number(state[0]?.paused ?? 0)) return null;
       const rows = await s.query(
-        "SELECT * FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence LIMIT 1",
+        "SELECT id,status FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence LIMIT 1",
         [s.id, threadId],
       );
-      if (!rows[0]) return null;
-      const message = decodeMessage(rows[0]);
-      if (message.status !== 'pending') return null;
+      if (rows[0]?.status !== 'pending') return null;
       const claimed = await s.query(
-        "UPDATE server_agent_inbox_messages SET status='dispatching' WHERE scope_key=? AND id=? AND status='pending' RETURNING id",
-        [s.id, message.id],
+        "UPDATE server_agent_inbox_messages SET status='dispatching' WHERE scope_key=? AND id=? AND status='pending' RETURNING *",
+        [s.id, String(rows[0].id)],
       );
       if (claimed.length)
         await s.query(
           'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
           [s.id, threadId],
         );
-      return claimed.length ? message : null;
+      return claimed[0] ? decodeMessage(claimed[0]) : null;
     });
   }
 
@@ -542,17 +550,21 @@ export class InboxStore {
     };
   }
 
-  async promote(canvasId: string, threadId: string, id: string): Promise<void> {
-    await withStore(canvasId, async (s) => {
+  async promote(
+    canvasId: string,
+    threadId: string,
+    id: string,
+  ): Promise<StoredMessage> {
+    return withStore(canvasId, async (s) => {
       const rows = await s.query(
         'SELECT MIN(sequence) AS first FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
       const changed = await s.query(
-        "UPDATE server_agent_inbox_messages SET sequence=?,status='dispatching' WHERE scope_key=? AND thread_id=? AND id=? AND status='pending' RETURNING id",
+        "UPDATE server_agent_inbox_messages SET sequence=?,status='dispatching' WHERE scope_key=? AND thread_id=? AND id=? AND status='pending' RETURNING *",
         [Number(rows[0]?.first ?? 0) - 1, s.id, threadId, id],
       );
-      if (!changed.length)
+      if (!changed[0])
         throw Object.assign(new Error('Message is already being dispatched'), {
           statusCode: 409,
         });
@@ -560,6 +572,7 @@ export class InboxStore {
         'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
+      return decodeMessage(changed[0]);
     });
   }
 
@@ -647,6 +660,75 @@ export class InboxStore {
         ...decodeScope(row.scope_key),
         automation: automationSchema.parse(JSON.parse(String(row.body))),
       }));
+    });
+  }
+
+  async edit(
+    canvasId: string,
+    threadId: string,
+    id: string,
+    principalId: string | null,
+    edit: InboxEdit,
+  ): Promise<void> {
+    await withStore(canvasId, async (s) => {
+      const conflict = Object.assign(
+        new Error('Queued message changed or is no longer editable'),
+        {
+          statusCode: 409,
+        },
+      );
+      const [row] = await s.query(
+        "SELECT payload FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND id=? AND source='chat' AND status='pending'",
+        [s.id, threadId, id],
+      );
+      if (!row) throw conflict;
+      const original = String(row.payload);
+      const payload = persistedInvocationSchema.parse(JSON.parse(original));
+      if (payload.principalId !== principalId)
+        throw Object.assign(
+          new Error('Only the sender can edit a queued message'),
+          {
+            statusCode: 403,
+          },
+        );
+      const { request } = payload;
+      const quotes = request?.quotedComments ?? [];
+      if (
+        !request ||
+        isCanvasIntent(request.inputKind) ||
+        isCanvasIntent(payload.envelope.user.inputKind) ||
+        payload.content !== edit.expectedContent ||
+        quotes.length !== edit.expectedComments.length ||
+        quotes.some(({ comment }, i) => comment !== edit.expectedComments[i])
+      )
+        throw conflict;
+
+      const quotedComments = edit.comments.length
+        ? edit.comments.map(({ index, comment }) => {
+            const quote = quotes[index];
+            if (!quote) throw conflict;
+            return { ...quote, comment };
+          })
+        : undefined;
+      payload.content = edit.content;
+      payload.edited = true;
+      request.content = edit.content;
+      request.quotedComments = quotedComments;
+      if (!agentRequestSchema.safeParse(request).success)
+        throw Object.assign(new Error('Message content is required'), {
+          statusCode: 400,
+        });
+      payload.envelope.user.text = edit.content;
+      payload.envelope.user.quotedComments = quotedComments;
+      const changed = await s.query(
+        "UPDATE server_agent_inbox_messages SET payload=? WHERE scope_key=? AND thread_id=? AND id=? AND status='pending' AND payload=? RETURNING id",
+        [encodePayload(payload), s.id, threadId, id, original],
+      );
+      if (!changed.length) throw conflict;
+      await s.query(
+        'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
+        [s.id, threadId],
+      );
     });
   }
 

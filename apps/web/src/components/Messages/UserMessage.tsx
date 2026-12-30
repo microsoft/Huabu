@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { PenLine, Shapes } from 'lucide-react';
-import { memo, useMemo, useRef } from 'react';
+import { memo, useMemo, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isCanvasIntent } from '@huabu/shared';
@@ -26,6 +26,7 @@ import type {
 interface UserMessageProps {
   content: string;
   layout?: 'transcript' | 'queue';
+  queueEditor?: ReactNode;
   isFirst?: boolean;
   quotedComments?: QuotedComment[];
   inputKind?: AgentInputKind;
@@ -56,6 +57,7 @@ interface UserMessageProps {
 export const UserMessage = memo(function UserMessage({
   content,
   layout = 'transcript',
+  queueEditor,
   isFirst = false,
   quotedComments,
   inputKind,
@@ -102,7 +104,11 @@ export const UserMessage = memo(function UserMessage({
   return (
     <div
       data-chat-user-message
-      className={cn('my-3 flex flex-col items-end', isFirst && 'mt-0')}
+      className={cn(
+        'my-3 flex flex-col items-end',
+        isFirst && 'mt-0',
+        layout === 'queue' && 'mb-0',
+      )}
     >
       <div
         className={cn(
@@ -112,81 +118,85 @@ export const UserMessage = memo(function UserMessage({
           layout === 'queue' && 'w-full max-w-full items-stretch',
         )}
       >
-        {quotedComments?.length ? (
-          <div
-            className={cn(
-              'flex w-full min-w-0 flex-col gap-2',
-              layout === 'queue' && 'pr-16 pl-6',
-            )}
-          >
-            {quotedComments.map((comment, index) => (
-              <QuotedCommentCard key={index} comment={comment} />
-            ))}
-          </div>
-        ) : null}
-        {content || canvasIntent || hasSkills || !quotedComments?.length ? (
-          <div
-            data-chat-user-bubble
-            className={cn(
-              'text-fg-default overflow-hidden rounded-xl border border-none px-4 py-2 text-sm transition-colors duration-700',
-              // A tint of the information colour over the bubble's own;
-              // on a dark bubble the same share would hardly show.
-              marked
-                ? 'bg-[color-mix(in_srgb,var(--info)_12%,var(--bg-default))] dark:bg-[color-mix(in_srgb,var(--info)_28%,var(--bg-default))]'
-                : 'bg-bg-default',
-              layout === 'queue' && 'py-1 pr-16 pl-6 text-xs',
-            )}
-          >
-            <div className="leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              {canvasIntent && (
-                <RequestIcon
-                  className="mr-1.5 inline-block size-3.5 align-text-bottom"
-                  role="img"
-                  aria-label={t(
-                    inputKind === 'selection-intent'
-                      ? 'messages.selectionRequest'
-                      : 'messages.inkRequest',
-                  )}
-                />
-              )}
-              {canvasIntent && (
-                <span
-                  ref={interpretationRef}
-                  data-ink-interpretation
-                  aria-description={t(`${interpretationKey}.agent`)}
-                  role={
-                    inkInterpretation?.state === 'reported'
-                      ? undefined
-                      : 'status'
-                  }
-                >
-                  {inkInterpretation?.state === 'reported'
-                    ? inkInterpretation.text
-                    : t(
-                        `${interpretationKey}.${inkInterpretation?.state ?? 'legacy'}`,
-                      )}
-                </span>
-              )}
-              {canvasIntent && hasSkills ? ' ' : null}
-              {hasSkills &&
-                invokedSkills.map((id) => (
-                  <span
-                    key={id}
-                    className="mr-1 font-mono"
-                    title={t('messages.invokedSkill', { id })}
-                  >
-                    /{id}
-                  </span>
+        {queueEditor ?? (
+          <>
+            {quotedComments?.length ? (
+              <div
+                className={cn(
+                  'flex w-full min-w-0 flex-col gap-2',
+                  layout === 'queue' && 'px-3',
+                )}
+              >
+                {quotedComments.map((comment, index) => (
+                  <QuotedCommentCard key={index} comment={comment} />
                 ))}
-              {canvasIntent && content ? ' ' : null}
-              {content && (
-                <span ref={contentRef} data-chat-prompt-content>
-                  {content}
-                </span>
-              )}
-            </div>
-          </div>
-        ) : null}
+              </div>
+            ) : null}
+            {content || canvasIntent || hasSkills || !quotedComments?.length ? (
+              <div
+                data-chat-user-bubble
+                className={cn(
+                  'text-fg-default overflow-hidden rounded-xl border border-none px-4 py-2 text-sm transition-colors duration-700',
+                  // A tint of the information colour over the bubble's own;
+                  // on a dark bubble the same share would hardly show.
+                  marked
+                    ? 'bg-[color-mix(in_srgb,var(--info)_12%,var(--bg-default))] dark:bg-[color-mix(in_srgb,var(--info)_28%,var(--bg-default))]'
+                    : 'bg-bg-default',
+                  layout === 'queue' && 'px-3 py-1 text-xs',
+                )}
+              >
+                <div className="leading-relaxed wrap-anywhere whitespace-pre-wrap">
+                  {canvasIntent && (
+                    <RequestIcon
+                      className="mr-1.5 inline-block size-3.5 align-text-bottom"
+                      role="img"
+                      aria-label={t(
+                        inputKind === 'selection-intent'
+                          ? 'messages.selectionRequest'
+                          : 'messages.inkRequest',
+                      )}
+                    />
+                  )}
+                  {canvasIntent && (
+                    <span
+                      ref={interpretationRef}
+                      data-ink-interpretation
+                      aria-description={t(`${interpretationKey}.agent`)}
+                      role={
+                        inkInterpretation?.state === 'reported'
+                          ? undefined
+                          : 'status'
+                      }
+                    >
+                      {inkInterpretation?.state === 'reported'
+                        ? inkInterpretation.text
+                        : t(
+                            `${interpretationKey}.${inkInterpretation?.state ?? 'legacy'}`,
+                          )}
+                    </span>
+                  )}
+                  {canvasIntent && hasSkills ? ' ' : null}
+                  {hasSkills &&
+                    invokedSkills.map((id) => (
+                      <span
+                        key={id}
+                        className="mr-1 font-mono"
+                        title={t('messages.invokedSkill', { id })}
+                      >
+                        /{id}
+                      </span>
+                    ))}
+                  {canvasIntent && content ? ' ' : null}
+                  {content && (
+                    <span ref={contentRef} data-chat-prompt-content>
+                      {content}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
 
       {hasRefs && (

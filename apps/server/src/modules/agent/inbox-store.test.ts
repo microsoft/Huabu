@@ -143,6 +143,109 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect((await store.head('canvas-inbox', 'thread-a'))?.id).toBe('b');
     });
 
+    it('allows empty text only with retained input and never rewrites Ink', async () => {
+      const store = await setup();
+      const target = ['canvas-inbox', 'thread-a'] as const;
+      const edit = {
+        expectedContent: 'old',
+        expectedComments: [],
+        content: '',
+        comments: [],
+      };
+      const attachment = {
+        type: 'text' as const,
+        source: 'upload' as const,
+        content: 'keep',
+      };
+      for (const id of ['plain', 'ink', 'attachment', 'skill']) {
+        const message = payload(id);
+        message.content = message.envelope.user.text = 'old';
+        message.request = { content: 'old' };
+        if (id === 'ink') {
+          message.request.inputKind = message.envelope.user.inputKind =
+            'ink-intent';
+          message.request.canvasId = target[0];
+          message.request.canvasContext = {
+            selectedNodes: [
+              { id: 'node', type: 'sketch', strokeIds: ['stroke'] },
+            ],
+          };
+        } else if (id === 'attachment') {
+          message.request.attachments = message.envelope.user.attachments = [
+            attachment,
+          ];
+        } else if (id === 'skill') {
+          message.request.invokedSkills = message.envelope.skills.invokedIds = [
+            'review',
+          ];
+        }
+        await store.enqueue(target[0], id, message, 'chat');
+      }
+      await expect(
+        store.edit(...target, 'plain', null, edit),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        store.edit(...target, 'ink', null, { ...edit, content: 'changed' }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      await store.edit(...target, 'attachment', null, edit);
+      await store.edit(...target, 'skill', null, edit);
+      const { messages } = await store.snapshot(...target);
+      expect(messages.map(({ content, edited }) => [content, edited])).toEqual([
+        ['old', undefined],
+        ['old', undefined],
+        ['', true],
+        ['', true],
+      ]);
+    });
+
+    it('rejects competing edits and unrelated senders without changing order or pause state', async () => {
+      const store = await setup();
+      const target = ['canvas-inbox', 'thread-a'] as const;
+      const message = {
+        ...payload('b'),
+        request: { content: 'b' },
+        principalId: 'author',
+      };
+      await store.enqueue(target[0], 'a', payload('a'), 'rfs');
+      await store.enqueue(target[0], 'b', message, 'chat');
+      await store.pause(...target, true);
+      const before = await store.snapshot(...target);
+      const edit = {
+        expectedContent: 'b',
+        expectedComments: [],
+        content: 'new',
+        comments: [],
+      };
+      await expect(
+        store.edit(...target, 'b', 'other', edit),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await expect(
+        store.edit(...target, 'a', null, { ...edit, expectedContent: 'a' }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(
+        store.edit(...target, 'b', 'author', {
+          ...edit,
+          expectedComments: ['stale'],
+        }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      const results = await Promise.allSettled(
+        ['first', 'second'].map((content) =>
+          store.edit(...target, 'b', 'author', { ...edit, content }),
+        ),
+      );
+      expect(
+        results.filter((result) => result.status === 'fulfilled'),
+      ).toHaveLength(1);
+      const after = await store.snapshot(...target);
+      expect(after.paused).toBe(true);
+      expect(after.revision).toBe(before.revision + 1);
+      expect(after.messages.map((m) => m.id)).toEqual(['a', 'b']);
+      const claimed = await store.promote(...target, 'b');
+      expect(claimed.payload.envelope.user.text).toBe(
+        after.messages[1]?.content,
+      );
+    });
+
     it('keeps pause durable and makes steer claim exclusive with ordinary dispatch', async () => {
       const store = await setup();
       await store.enqueue('canvas-inbox', 'a', payload('a'), 'rfs');

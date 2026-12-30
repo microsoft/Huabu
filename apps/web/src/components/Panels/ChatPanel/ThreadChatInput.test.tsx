@@ -19,6 +19,7 @@ import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/api/agentInbox', () => ({
   agentInboxApi: {
+    edit: vi.fn(),
     remove: vi.fn(),
     get: vi.fn(async () => ({ paused: false, messages: [] })),
     steer: vi.fn(async () => ({ outcome: 'queued' })),
@@ -26,7 +27,9 @@ vi.mock('@/api/agentInbox', () => ({
 }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { status?: string }) => options?.status ?? key,
+  }),
 }));
 
 vi.mock('@/components/Nodes/NodeRef/NodeRef', () => ({
@@ -82,9 +85,185 @@ afterEach(() => {
 });
 
 describe('ThreadChatInput', () => {
+  it('keeps automatic and manual receipt checks in the same header without replaying the message', async () => {
+    const session = {
+      threadId: 'receipt',
+      ownerCanvasId: 'canvas',
+      canvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    const row = {
+      id: 'a',
+      threadId: session.threadId,
+      source: 'chat' as const,
+      status: 'pending' as const,
+      content: 'Queued task',
+      createdAt: 1,
+      sequence: 1,
+    };
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 1,
+      paused: false,
+      messages: [row],
+    });
+    await refreshServerInbox(session);
+    chat.promoteQueuedTurnToSteer(session.threadId, 'a');
+    chat.markQueuedTurnSteerAmbiguous(session.threadId, 'a');
+    const departed = { revision: 2, paused: false, messages: [] };
+    vi.mocked(agentInboxApi.get)
+      .mockResolvedValueOnce(departed)
+      .mockResolvedValueOnce(departed);
+    const status = vi.spyOn(agentApi, 'messageStatus');
+    const first =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof agentApi.messageStatus>>
+      >();
+    const second =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof agentApi.messageStatus>>
+      >();
+    status
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const identity = {
+      threadId: session.threadId,
+      requestId: 'a',
+      messageId: 'a',
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    const header = container.querySelector('section [role="status"]');
+    expect(header?.textContent).toBe('chat.queueChecking');
+    expect(container.querySelector('li')?.textContent).toContain('Queued task');
+    await act(async () =>
+      first.resolve({ ...identity, status: 'unknown', received: null }),
+    );
+    expect(header?.textContent).toBe('chat.queueUncertain');
+    const recheck = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'chat.queueCheck',
+    );
+    await act(async () => recheck?.click());
+    expect(header?.textContent).toBe('chat.queueChecking');
+    expect(container.querySelector('li button')).toBeNull();
+    await act(async () =>
+      second.resolve({ ...identity, status: 'accepted', received: true }),
+    );
+    expect(container.querySelector('section')).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(agentInboxApi.steer).not.toHaveBeenCalled();
+  });
+
+  it('edits a comment-only Chat row in place and serializes changes against the last acknowledgement', async () => {
+    const session = {
+      threadId: 'edit',
+      canvasId: 'canvas',
+      ownerCanvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setDraft(session.threadId, 'independent');
+    const snapshot = (revision: number, content: string, comment: string) => ({
+      paused: true,
+      revision,
+      messages: [
+        {
+          id: 'a',
+          sequence: 1,
+          threadId: session.threadId,
+          source: 'chat' as const,
+          status: 'pending' as const,
+          createdAt: 1,
+          content,
+          ...(revision > 1 ? { edited: true as const } : {}),
+          request: {
+            content,
+            quotedComments: [
+              {
+                quote: 'Keep this quote',
+                comment,
+                contextBefore: '',
+                contextAfter: '',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce(
+      snapshot(1, '', 'Original'),
+    );
+    const response = Promise.withResolvers<ReturnType<typeof snapshot>>();
+    const edit = vi
+      .mocked(agentInboxApi.edit)
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce(snapshot(3, 'Body', 'Revised'));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    const summary = () =>
+      container?.querySelector<HTMLButtonElement>('li button[aria-expanded]');
+    expect(summary()?.textContent).toContain('Original');
+    act(() => summary()?.click());
+    act(() =>
+      container
+        ?.querySelector<HTMLButtonElement>(
+          '[aria-label="messages.editQuotedComment"]',
+        )
+        ?.click(),
+    );
+    const fill = (selector: string, value: string) => {
+      const field = container?.querySelector<HTMLTextAreaElement>(selector);
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, value);
+      field?.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    act(() => fill('textarea[name="quoted-comment"]', 'Revised'));
+    act(() => fill('[aria-label="chat.editQueued"]', 'Body'));
+    expect(edit).toHaveBeenCalledOnce();
+    await act(async () => response.resolve(snapshot(2, '', 'Revised')));
+    expect(edit).toHaveBeenLastCalledWith('canvas', 'edit', 'a', {
+      content: 'Body',
+      expectedContent: '',
+      expectedComments: ['Revised'],
+      comments: [{ index: 0, comment: 'Revised' }],
+    });
+    await act(async () =>
+      container?.querySelector<HTMLTextAreaElement>('form textarea')?.focus(),
+    );
+    expect(summary()?.textContent).toContain('Body');
+    const thread = useChatStore.getState().threadsById.edit;
+    expect(thread.queuedTurns[0].prepared.quotedComments?.[0]).toMatchObject({
+      quote: 'Keep this quote',
+      comment: 'Revised',
+    });
+    expect(thread.queuePaused).toBe(true);
+    expect(selectThreadDraft(useChatStore.getState(), 'edit')).toBe(
+      'independent',
+    );
+  });
+
   it.each([
-    ['failed', true, 'chat.queueBlockedFailed'],
-    ['uncertain', false, 'chat.queueBlockedUncertain'],
+    ['failed', true, 'chat.queueFailed'],
+    ['uncertain', false, 'chat.queueUncertain'],
   ] as const)(
     'explains a %s head instead of offering Resume or reporting pending',
     async (status, paused, label) => {
@@ -200,16 +379,16 @@ describe('ThreadChatInput', () => {
       'li button[aria-expanded]',
     );
     expect(preview?.getAttribute('aria-expanded')).toBe('false');
-    expect(preview?.getAttribute('aria-label')).toBe(
-      'chat.expandQueuedMessage',
+    expect(preview?.getAttribute('aria-label')).toContain(
+      'chat.expandQueuedMessage: 1 · Full queued request',
     );
     expect(
       container.querySelector('[data-queue-preview]')?.textContent,
     ).toContain('Full queued request');
     expect(container.querySelector('[data-chat-user-message]')).toBeNull();
     act(() => preview?.click());
-    expect(preview?.getAttribute('aria-label')).toBe(
-      'chat.collapseQueuedMessage',
+    expect(preview?.getAttribute('aria-label')).toContain(
+      'chat.collapseQueuedMessage: 1 · Full queued request',
     );
     const message = container.querySelector('[data-chat-user-message]');
     expect(
@@ -230,7 +409,7 @@ describe('ThreadChatInput', () => {
     const row = container.querySelector('li');
     // The list has one heading even while the follow-up awaits admission.
     expect(
-      container.querySelector('section > div > [role="status"]')?.textContent,
+      container.querySelector('section [role="status"]')?.textContent,
     ).toBe('chat.queuePending');
     expect(row?.querySelector('[role="status"]')).toBeNull();
     expect(container.textContent).not.toContain('chat.queueCount');
@@ -252,8 +431,10 @@ describe('ThreadChatInput', () => {
       );
       expect(row?.querySelector('[role="status"]')).toBeNull();
       expect(
-        container.querySelector('section > div > [role="status"]')?.textContent,
-      ).toBe('chat.queuePending');
+        container.querySelector('section [role="status"]')?.textContent,
+      ).toBe(
+        turnStatus === 'sending' ? 'chat.queueSending' : 'chat.queuePending',
+      );
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
@@ -373,10 +554,9 @@ describe('ThreadChatInput', () => {
         )
         ?.click();
     act(toggleAll);
-    expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
-      2,
-    );
+    expect(container.querySelector('ol')?.hidden).toBe(true);
     act(toggleAll);
+    expect(container.querySelector('ol')?.hidden).toBe(false);
     expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
       0,
     );

@@ -33,6 +33,16 @@ export async function removeInboxTurn(session: ChatSession, id: string) {
   await syncServerInbox(session, true, id);
 }
 
+export async function editInboxTurn(
+  session: ChatSession,
+  id: string,
+  edit: Parameters<typeof agentInboxApi.edit>[3],
+) {
+  await syncServerInbox(session, true, undefined, () =>
+    agentInboxApi.edit(session.ownerCanvasId, session.threadId, id, edit),
+  );
+}
+
 export async function refreshServerInbox(
   session: ChatSession,
   forceFullSnapshot = false,
@@ -99,12 +109,14 @@ async function syncServerInbox(
   session: ChatSession,
   forceFullSnapshot: boolean,
   removeId?: string,
+  edit?: () => Promise<InboxSnapshot>,
 ): Promise<InboxSnapshot | undefined> {
   if (!hasServerInbox(session)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
     if (
       removeId ||
+      edit ||
       !thread ||
       thread.serverInboxCanvasId === session.ownerCanvasId
     )
@@ -133,8 +145,11 @@ async function syncServerInbox(
     !before ||
     before.isStopping ||
     before.serverInboxCanvasId !== session.ownerCanvasId
-  )
+  ) {
+    if (edit)
+      throw new Error('The conversation is no longer available for editing');
     return;
+  }
   // A poll can record a revision while filtering the active direct request.
   // Recover that row even if the receipt refresh failed and nothing changed.
   const needsFullSnapshot =
@@ -155,17 +170,19 @@ async function syncServerInbox(
   const control = before.queueControlToken;
   const key = turnKey(session.ownerCanvasId, session.threadId);
   const acceptance = latestAcceptanceSeq(key);
-  const snapshot = removeId
-    ? await agentInboxApi.remove(
-        session.ownerCanvasId,
-        session.threadId,
-        removeId,
-      )
-    : await agentInboxApi.get(
-        session.ownerCanvasId,
-        session.threadId,
-        revision,
-      );
+  const snapshot = edit
+    ? await edit()
+    : removeId
+      ? await agentInboxApi.remove(
+          session.ownerCanvasId,
+          session.threadId,
+          removeId,
+        )
+      : await agentInboxApi.get(
+          session.ownerCanvasId,
+          session.threadId,
+          revision,
+        );
   let applied: InboxSnapshot | undefined;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
@@ -253,6 +270,7 @@ async function syncServerInbox(
         return {
           id: message.id,
           serverOwned: true,
+          editable: message.source === 'chat' && !!request,
           inbox: { sequence: message.sequence, status: message.status },
           steerAmbiguous:
             previous?.steerAmbiguous &&
@@ -269,25 +287,34 @@ async function syncServerInbox(
               : undefined,
           status: message.status === 'dispatching' ? 'sending' : 'pending',
           inboxError: message.error,
-          prepared: previous?.prepared ?? {
-            session,
-            inputKind: request?.inputKind ?? 'text',
-            content: message.content,
-            mode: request?.mode ?? 'operate',
-            agentBinding:
-              request?.agentBinding ??
-              selectThreadBinding(state, session.threadId),
-            settings: selectThreadSettings(state, session.threadId),
-            sources: {
-              canvasId: session.ownerCanvasId,
-              canvasContext: request?.canvasContext ?? { selectedNodes: [] },
-            },
-            attachments: request?.attachments,
-            quotedComments: request?.quotedComments,
-            invokedSkills: request?.invokedSkills,
-            inkResources: request?.inkResources,
-            groundingVisual: request?.groundingVisual,
-          },
+          prepared:
+            previous && request && message.edited
+              ? {
+                  ...previous.prepared,
+                  content: message.content,
+                  quotedComments: request.quotedComments,
+                }
+              : (previous?.prepared ?? {
+                  session,
+                  inputKind: request?.inputKind ?? 'text',
+                  content: message.content,
+                  mode: request?.mode ?? 'operate',
+                  agentBinding:
+                    request?.agentBinding ??
+                    selectThreadBinding(state, session.threadId),
+                  settings: selectThreadSettings(state, session.threadId),
+                  sources: {
+                    canvasId: session.ownerCanvasId,
+                    canvasContext: request?.canvasContext ?? {
+                      selectedNodes: [],
+                    },
+                  },
+                  attachments: request?.attachments,
+                  quotedComments: request?.quotedComments,
+                  invokedSkills: request?.invokedSkills,
+                  inkResources: request?.inkResources,
+                  groundingVisual: request?.groundingVisual,
+                }),
         };
       });
     const awaitingHistory = thread.messages.some(

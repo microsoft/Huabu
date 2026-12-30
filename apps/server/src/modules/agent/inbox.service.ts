@@ -636,12 +636,7 @@ export class AgentInboxService {
       await this.authorizeTarget(canvasId, threadId);
       authorized = true;
       signal.throwIfAborted();
-      const message = await this.store.get(canvasId, threadId, id);
-      if (!message || message.status !== 'pending')
-        throw Object.assign(new Error('Message is no longer waiting'), {
-          statusCode: 409,
-        });
-      await this.store.promote(canvasId, threadId, id);
+      const message = await this.store.promote(canvasId, threadId, id);
       claimed = true;
       signal.throwIfAborted();
       const envelope = message.payload.envelope;

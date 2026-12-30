@@ -1,12 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ChevronDown, ChevronUp, CornerDownRight, X } from 'lucide-react';
+import { ChevronDown, CornerDownRight, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
-  useMemo,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -17,7 +16,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/Common/Button';
 import { cn } from '@/components/Common/cn';
 import { toast } from '@/components/Common/Toast';
-import { StatusMessage } from '@/components/Messages/StatusMessage';
 import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   resumeAgentTurnQueue,
@@ -45,6 +43,7 @@ import {
 } from '@/store/chatStore';
 
 import { ChatInput, type ChatInputProps } from './ChatInput';
+import { QueuedMessageEditor } from './QueuedMessageEditor';
 
 import type { AgentMode } from '@huabu/shared';
 
@@ -63,6 +62,12 @@ interface ThreadChatInputProps extends Omit<
   deferSubmission?: boolean;
 }
 
+function reportError(error: unknown) {
+  toast(error instanceof Error ? error.message : String(error), {
+    tone: 'danger',
+  });
+}
+
 export function ThreadChatInput({
   children,
   onSubmit,
@@ -71,8 +76,16 @@ export function ThreadChatInput({
 }: ThreadChatInputProps) {
   const session = useChatSession();
   const { threadId } = session;
-  const { t } = useTranslation();
   const [inboxError, setInboxError] = useState<string>();
+  const visible = useChatStore(
+    useShallow((state) =>
+      visibleQueue(state.threadsById[threadId], session.ownerCanvasId),
+    ),
+  );
+  const ambiguousId = visible.find(
+    ({ attempt }) => attempt.serverOwned && attempt.steerAmbiguous,
+  )?.attempt.id;
+  const [checkedId, setCheckedId] = useState<string>();
   useEffect(() => {
     if (!hasServerInbox(session)) return;
     let active = true;
@@ -85,6 +98,7 @@ export function ThreadChatInput({
         if (active)
           setInboxError(error instanceof Error ? error.message : String(error));
       } finally {
+        if (active) setCheckedId(ambiguousId);
         if (active)
           timer = setTimeout(() => {
             void refresh();
@@ -96,7 +110,7 @@ export function ThreadChatInput({
       active = false;
       clearTimeout(timer);
     };
-  }, [session]);
+  }, [session, ambiguousId]);
   const busy = useChatStore(
     (state) => selectThreadTurnPhase(state, threadId) !== 'idle',
   );
@@ -106,85 +120,8 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
-  const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const queueRef = useRef<HTMLOListElement>(null);
-  const [overflowIds, setOverflowIds] = useState<string[]>([]);
-  const visible = useChatStore(
-    useShallow((state) =>
-      visibleQueue(state.threadsById[threadId], session.ownerCanvasId),
-    ),
-  );
-  const disabled = !!(props.disabled || props.submitDisabled);
-  useLayoutEffect(() => {
-    const previews = queueRef.current?.querySelectorAll<HTMLElement>(
-      '[data-queue-preview]',
-    );
-    if (!previews?.length) return;
-    const measure = () => {
-      const ids = Array.from(previews).flatMap((preview) =>
-        preview.scrollHeight > preview.clientHeight &&
-        preview.dataset.queuePreview
-          ? [preview.dataset.queuePreview]
-          : [],
-      );
-      setOverflowIds((previous) =>
-        previous.length === ids.length &&
-        previous.every((id, i) => id === ids[i])
-          ? previous
-          : ids,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    previews.forEach((preview) => observer.observe(preview));
-    return () => observer.disconnect();
-  }, [visible]);
-  const queuedMessages = useMemo(() => {
-    return visible.map((message) => {
-      const expandable =
-        message.placement === 'queue' &&
-        Boolean(
-          overflowIds.includes(message.id) ||
-          message.quotedComments?.length ||
-          message.attachments?.length ||
-          message.selectedNodeIds?.length ||
-          message.invokedSkills?.length ||
-          message.inkInterpretation,
-        );
-      return {
-        ...message.attempt,
-        expandable,
-        expanded: expandable && expandedIds.includes(message.id),
-        actions: queueActions(message.attempt, {
-          streaming: !!props.isStreaming,
-          stopping,
-          disabled,
-        }),
-        message,
-      };
-    });
-  }, [
-    visible,
-    props.isStreaming,
-    stopping,
-    disabled,
-    expandedIds,
-    overflowIds,
-  ]);
-  const previews = queuedMessages.filter((turn) => turn.expandable);
-  const allExpanded = previews.every((turn) => turn.expanded);
   const paused = useChatStore((state) =>
     selectThreadQueuePaused(state, threadId),
-  );
-  const queue = queuePresentation(queuedTurns, visible, session.ownerCanvasId, {
-    paused,
-    stopping,
-    disabled,
-  });
-  const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
-  const promoteQueuedTurnToSteer = useChatStore(
-    (state) => state.promoteQueuedTurnToSteer,
   );
   const draft = useChatStore((state) => selectThreadDraft(state, threadId));
   const setDraft = useChatStore((state) => state.setDraft);
@@ -206,225 +143,23 @@ export function ThreadChatInput({
           {inboxError}
         </div>
       ) : null}
-      {queuedMessages.length > 0 ? (
-        <section
-          className="mb-2 min-w-0 text-xs"
-          aria-label={t('chat.queuedMessages')}
-        >
-          <div className="flex items-center justify-between gap-2">
-            {queue.blocked ? (
-              <div className="text-fg-muted mb-1" role="status">
-                {queue.blocked === 'uncertain'
-                  ? t('chat.queueBlockedUncertain')
-                  : t('chat.queueBlockedFailed')}
-              </div>
-            ) : queue.paused ? (
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="text-fg-muted" role="status">
-                  {t('chat.queuePaused', { count: queuedMessages.length })}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!queue.canResume}
-                  onClick={() => resumeAgentTurnQueue(session)}
-                >
-                  {t('chat.resumeQueue')}
-                </Button>
-              </div>
-            ) : null}
-            {/* One heading for the whole list, not one status per message. */}
-            {queue.pending ? (
-              <div className="text-fg-muted flex items-center" role="status">
-                {t('chat.queuePending')}
-              </div>
-            ) : null}
-            {previews.length > 1 ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto"
-                aria-expanded={allExpanded}
-                onClick={() =>
-                  setExpandedIds(
-                    allExpanded ? [] : previews.map((turn) => turn.message.id),
-                  )
-                }
-              >
-                {t(allExpanded ? 'chat.collapseQueue' : 'chat.expandQueue')}
-              </Button>
-            ) : null}
-          </div>
-          <ol
-            ref={queueRef}
-            className="-mx-2 max-h-[min(30dvh,15rem)] space-y-1 overflow-y-auto overscroll-contain px-2"
-          >
-            {queuedMessages.map((turn) => (
-              <li key={turn.message.id} className="min-w-0">
-                {/* A steer being delivered reads as sending at once; it
-                    stays here until the agent confirms, and goes back to an
-                    ordinary queued row if it is not taken. */}
-                {turn.steer || turn.steerAmbiguous ? (
-                  <div
-                    className="text-fg-muted mb-1 flex min-h-6 items-center"
-                    role="status"
-                  >
-                    {turn.steerAmbiguous &&
-                    turn.message.placement === 'awaitingSteer'
-                      ? t('chat.queueUncertain')
-                      : turn.steerAmbiguous
-                        ? t('chat.waitingForAI')
-                        : t('chat.queueSending')}
-                  </div>
-                ) : null}
-                <div className="group/queued-message relative min-w-0">
-                  {turn.message.placement === 'queue' ? (
-                    <>
-                      {turn.expandable ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          iconOnly
-                          className="absolute top-0 left-0 z-10"
-                          aria-label={t(
-                            turn.expanded
-                              ? 'chat.collapseQueuedMessage'
-                              : 'chat.expandQueuedMessage',
-                          )}
-                          aria-expanded={turn.expanded}
-                          onClick={() =>
-                            setExpandedIds((ids) =>
-                              ids.includes(turn.message.id)
-                                ? ids.filter((id) => id !== turn.message.id)
-                                : [...ids, turn.message.id],
-                            )
-                          }
-                        >
-                          {turn.expanded ? (
-                            <ChevronUp aria-hidden />
-                          ) : (
-                            <ChevronDown aria-hidden />
-                          )}
-                        </Button>
-                      ) : null}
-                      {/* Keep the collapsed width measurable while expanded. */}
-                      <div
-                        className={cn(
-                          'py-1 pr-16 pl-6',
-                          turn.expanded && 'invisible absolute inset-x-0 top-0',
-                        )}
-                      >
-                        <div
-                          data-queue-preview={turn.message.id}
-                          className="line-clamp-2 wrap-anywhere whitespace-pre-wrap"
-                        >
-                          {turn.message.content.trim() ||
-                            turn.message.quotedComments?.[0]?.comment ||
-                            turn.message.attachments?.[0]?.label ||
-                            turn.message.invokedSkills?.[0] ||
-                            t('chat.queuePending')}
-                        </div>
-                      </div>
-                      {turn.expanded ? (
-                        <UserMessage {...turn.message} isFirst layout="queue" />
-                      ) : null}
-                    </>
-                  ) : (
-                    <UserMessage {...turn.message} isFirst />
-                  )}
-                  {turn.inboxError || turn.actions.issue ? (
-                    <StatusMessage
-                      status="error"
-                      detail={
-                        !turn.inboxError
-                          ? turn.actions.issue === 'uncertain'
-                            ? t('chat.queueUncertain')
-                            : t('chat.queueFailed')
-                          : !turn.actions.retryable
-                            ? turn.inboxError
-                            : t('chat.sendRejected', {
-                                reason: turn.inboxError,
-                              })
-                      }
-                      onRetry={
-                        !turn.actions.retry
-                          ? undefined
-                          : () => {
-                              void retryAgentTurn(session, {
-                                queuedId: turn.id,
-                              }).catch((error: unknown) =>
-                                toast(
-                                  error instanceof Error
-                                    ? error.message
-                                    : String(error),
-                                  { tone: 'danger' },
-                                ),
-                              );
-                            }
-                      }
-                    />
-                  ) : null}
-                  {/* A steer being delivered has nothing to offer: it cannot
-                      be sent again, and taking it back is no longer possible. */}
-                  {!turn.steer && turn.message.placement === 'queue' ? (
-                    <div className="pointer-events-none absolute top-0 right-0 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                      {/* One capsule: send it now, or take it out of the queue. */}
-                      <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
-                        {turn.actions.steer ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            iconOnly
-                            className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
-                            title={t('chat.steerQueuedTurn')}
-                            aria-label={t('chat.steerQueuedLabel')}
-                            onClick={() => {
-                              promoteQueuedTurnToSteer(threadId, turn.id);
-                              void steerAgentTurn(session, turn.id);
-                              props.onCommit?.();
-                            }}
-                          >
-                            <CornerDownRight aria-hidden="true" />
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          iconOnly
-                          className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
-                          title={t('chat.removeFromQueue')}
-                          disabled={!turn.actions.remove}
-                          onClick={() => {
-                            if (turn.serverOwned) {
-                              void removeInboxTurn(session, turn.id).catch(
-                                (error: unknown) =>
-                                  toast(
-                                    error instanceof Error
-                                      ? error.message
-                                      : String(error),
-                                    { tone: 'danger' },
-                                  ),
-                              );
-                            } else removeQueuedTurn(threadId, turn.id);
-                            props.onCommit?.();
-                          }}
-                        >
-                          <X aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
+      {visible.length ? (
+        <MessageQueue
+          key={`${session.ownerCanvasId}:${threadId}`}
+          visible={visible}
+          autoChecking={ambiguousId !== checkedId ? ambiguousId : undefined}
+          controls={{
+            paused,
+            stopping,
+            disabled: !!(props.disabled || props.submitDisabled),
+            streaming: !!props.isStreaming,
+          }}
+          onCommit={props.onCommit}
+        />
       ) : null}
       {children}
       <ChatInput
         {...props}
-        // A Stop the server has not confirmed yet already reads as stopped
-        // here; a send still queues behind the turn until it settles.
         isStreaming={
           !stopping &&
           (props.isStreaming ||
@@ -439,5 +174,303 @@ export function ThreadChatInput({
         onSubmit={handleSubmit}
       />
     </>
+  );
+}
+
+function MessageQueue({
+  visible,
+  autoChecking,
+  controls,
+  onCommit,
+}: {
+  visible: ReturnType<typeof visibleQueue>;
+  autoChecking?: string;
+  controls: Parameters<typeof queueActions>[1] & { paused: boolean };
+  onCommit: ChatInputProps['onCommit'];
+}) {
+  const { t } = useTranslation();
+  const session = useChatSession();
+  const { threadId, ownerCanvasId } = session;
+  const turns = useChatStore((state) =>
+    selectThreadQueuedTurns(state, threadId),
+  );
+  const queue = queuePresentation(turns, ownerCanvasId, controls);
+  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState<string>();
+  const restoreFocus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || !window.matchMedia('(pointer: coarse)').matches) return;
+    const compact = () => {
+      if (
+        !open &&
+        viewport.height < 540 &&
+        document.activeElement?.matches('textarea[name="agent-message"]')
+      )
+        setCollapsed(true);
+    };
+    compact();
+    viewport.addEventListener('resize', compact);
+    return () => viewport.removeEventListener('resize', compact);
+  }, [open]);
+  const [checkingId, setCheckingId] = useState<string>();
+  const listId = useId();
+  const rows = visible.map((message) => ({
+    message,
+    turn: message.attempt,
+    actions: queueActions(message.attempt, controls),
+  }));
+  const problem =
+    rows.find(
+      ({ actions }) => queue.blocked && actions.issue === queue.blocked,
+    ) ??
+    rows.find(({ turn }) => turn.steerAmbiguous || turn.inboxError) ??
+    rows.find(({ turn }) => turn.steer || turn.status === 'sending') ??
+    rows.find(({ actions }) => actions.issue);
+  const uncertain =
+    problem?.actions.issue === 'uncertain' || problem?.turn.steerAmbiguous;
+  const checking =
+    !!problem &&
+    uncertain &&
+    (problem.turn.id === checkingId || problem.turn.id === autoChecking);
+  const failed =
+    !uncertain &&
+    (problem?.actions.issue === 'failed' || problem?.turn.inboxError);
+  const label = problem
+    ? checking
+      ? t('chat.queueChecking')
+      : uncertain
+        ? t('chat.queueUncertain')
+        : failed
+          ? t('chat.queueFailed')
+          : t('chat.queueSending')
+    : queue.paused
+      ? t('chat.queuePaused')
+      : t('chat.queuePending');
+  const toggle = () => {
+    setOpen(undefined);
+    setCollapsed(!collapsed);
+  };
+  return (
+    <section
+      className="mb-2 min-w-0 text-xs"
+      aria-label={t('chat.queuedMessages')}
+    >
+      <div className="text-fg-muted flex min-h-9 items-center justify-between gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="min-w-0 gap-2 px-2 text-xs"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          aria-label={t(collapsed ? 'chat.expandQueue' : 'chat.collapseQueue')}
+          onClick={toggle}
+        >
+          <ChevronDown aria-hidden className={cn(collapsed && '-rotate-90')} />
+          <span
+            role="status"
+            className={cn(
+              'truncate',
+              !checking &&
+                (uncertain ? 'text-warning' : failed && 'text-danger'),
+            )}
+          >
+            {problem
+              ? t('chat.queueItemStatus', {
+                  index: rows.indexOf(problem) + 1,
+                  status: label,
+                })
+              : label}
+            {collapsed && !problem ? ` · ${visible.length}` : null}
+          </span>
+        </Button>
+        {uncertain && ownerCanvasId && !checking ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-xs"
+            disabled={controls.stopping}
+            onClick={() => {
+              setCheckingId(problem.turn.id);
+              void refreshServerInbox(session, true)
+                .catch(reportError)
+                .finally(() => setCheckingId(undefined));
+            }}
+          >
+            {t('chat.queueCheck')}
+          </Button>
+        ) : problem?.actions.retry ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-xs"
+            onClick={() => {
+              void retryAgentTurn(session, { queuedId: problem.turn.id }).catch(
+                reportError,
+              );
+            }}
+          >
+            {t('chat.queueRetry')}
+          </Button>
+        ) : queue.paused && !queue.blocked && !uncertain ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-xs"
+            disabled={!queue.canResume}
+            onClick={() => resumeAgentTurnQueue(session)}
+          >
+            {t('chat.resumeQueue')}
+          </Button>
+        ) : null}
+      </div>
+      <ol
+        id={listId}
+        hidden={collapsed}
+        className={cn(
+          '-mx-1 space-y-2 overflow-y-auto overscroll-contain px-1 py-1',
+          open ? 'max-h-[min(44dvh,22rem)]' : 'max-h-[min(30dvh,15rem)]',
+        )}
+      >
+        {rows.map(({ message, turn, actions }, index) => {
+          const expanded = open === message.id;
+          const editable =
+            turn.status === 'pending' &&
+            !turn.steer &&
+            !turn.steerAmbiguous &&
+            !turn.inboxError &&
+            !actions.issue &&
+            !controls.disabled &&
+            !controls.stopping &&
+            turn.prepared.inputKind === 'text' &&
+            (turn.serverOwned ? turn.editable : !ownerCanvasId);
+          const summary =
+            message.content.trim() ||
+            message.quotedComments?.[0]?.comment ||
+            message.attachments?.[0]?.label ||
+            message.invokedSkills?.[0] ||
+            message.selectedNodeIds?.[0] ||
+            t('chat.queuedMessages');
+          const waiting = message.placement === 'awaitingSteer';
+          return (
+            <li
+              key={message.id}
+              className={cn(
+                'group/queued-message bg-surface border-edge-default relative min-w-0 rounded-xl border',
+                expanded &&
+                  editable &&
+                  'focus-within:border-info focus-within:ring-info-bg focus-within:ring-2',
+              )}
+            >
+              {expanded && editable ? (
+                <QueuedMessageEditor
+                  message={message}
+                  onClose={(restore) => {
+                    if (restore) restoreFocus.current = message.id;
+                    setOpen((current) =>
+                      current === message.id ? undefined : current,
+                    );
+                  }}
+                />
+              ) : (
+                <>
+                  {waiting ? (
+                    <div className="flex h-10 items-center gap-2 pr-20 pl-3 [@media(hover:none)]:h-11">
+                      <span className="text-fg-muted w-4">{index + 1}</span>
+                      <span className="truncate">{summary}</span>
+                    </div>
+                  ) : (
+                    <Button
+                      ref={(button) => {
+                        if (button && restoreFocus.current === message.id) {
+                          restoreFocus.current = undefined;
+                          button.focus({ preventScroll: true });
+                        }
+                      }}
+                      variant="ghost"
+                      size="sm"
+                      className="text-fg-default h-10 w-full min-w-0 justify-start gap-2 rounded-xl pr-20 pl-3 text-left text-xs font-normal enabled:hover:bg-transparent [@media(hover:none)]:h-11 [@media(hover:none)]:pr-22"
+                      aria-expanded={expanded}
+                      aria-label={`${t(
+                        editable
+                          ? 'chat.editQueued'
+                          : expanded
+                            ? 'chat.collapseQueuedMessage'
+                            : 'chat.expandQueuedMessage',
+                      )}: ${index + 1} · ${summary}`}
+                      onClick={() => setOpen(expanded ? undefined : message.id)}
+                    >
+                      <span className="text-fg-muted w-4 shrink-0 tabular-nums">
+                        {index + 1}
+                      </span>
+                      <span
+                        data-queue-preview={message.id}
+                        className="truncate"
+                      >
+                        {summary}
+                      </span>
+                    </Button>
+                  )}
+                  {expanded ? (
+                    <div className="pb-2">
+                      <UserMessage {...message} isFirst layout="queue" />
+                      {turn.inboxError ? (
+                        <p className="text-danger px-3 pt-1 wrap-anywhere">
+                          {turn.inboxError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {!waiting && !turn.steer ? (
+                    <div className="text-fg-muted pointer-events-none absolute top-0 right-1 flex h-10 items-center gap-1 opacity-0 group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:h-11 [@media(hover:none)]:opacity-100">
+                      {actions.steer && !queue.blocked && !queue.paused ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          className="size-8 [@media(hover:none)]:size-9"
+                          title={t('chat.steerQueuedTurn')}
+                          aria-label={t('chat.steerQueuedLabel')}
+                          onClick={() => {
+                            useChatStore
+                              .getState()
+                              .promoteQueuedTurnToSteer(threadId, turn.id);
+                            void steerAgentTurn(session, turn.id);
+                            onCommit?.();
+                          }}
+                        >
+                          <CornerDownRight aria-hidden />
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        className="size-8 [@media(hover:none)]:size-9"
+                        title={t('chat.removeFromQueue')}
+                        disabled={!actions.remove}
+                        onClick={() => {
+                          if (turn.serverOwned)
+                            void removeInboxTurn(session, turn.id).catch(
+                              reportError,
+                            );
+                          else
+                            useChatStore
+                              .getState()
+                              .removeQueuedTurn(threadId, turn.id);
+                          onCommit?.();
+                        }}
+                      >
+                        <X aria-hidden />
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }

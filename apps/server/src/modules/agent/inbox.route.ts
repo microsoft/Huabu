@@ -4,11 +4,13 @@
 import {
   automationConfigSchema,
   inboxControlSchema,
+  inboxEditSchema,
   inboxParamsSchema,
   inboxQuerySchema,
 } from '@huabu/shared';
 
 import { agentThreadService } from './agent-thread.service.js';
+import { personalSettingsOwner } from '../identity/personal-settings.js';
 
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 
@@ -86,6 +88,24 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         control.release();
       }
     });
+    app.patch(
+      `${prefix}/messages/:messageId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        const body = inboxEditSchema.safeParse(request.body);
+        if (!t.messageId || !body.success)
+          return reply.code(400).send({ message: 'Invalid Inbox edit' });
+        await agentInbox.store.edit(
+          t.canvasId,
+          t.threadId,
+          t.messageId,
+          personalSettingsOwner(),
+          body.data,
+        );
+        return agentInbox.store.snapshot(t.canvasId, t.threadId);
+      },
+    );
     app.delete(
       `${prefix}/messages/:messageId`,
       authorized,

@@ -34,6 +34,12 @@ RFS retains `POST /agent` creation and `POST /agent/:threadId/prompt` continuati
 
 The CLI defaults to waiting for the answer stream to finish. `--no-wait` waits only for durable receipt; retained `--until-accepted` waits for native turn start and returns its real `turnStartSeq`. These flags are mutually exclusive and only change observation duration, not whether or how the server executes. The retired `--enqueue` flag is rejected, not a compatibility alias. No-wait neither waits for turn creation nor fabricates `turnStartSeq`.
 
+## Chat queue presentation
+
+Chat shows one collapsible queue before change review and the main composer. A single header keeps status on the left and the applicable action on the right. Per-message states identify the row by its visible number, not its request ID. Checking delivery never resends a message. Only a rejected, retryable submission offers Retry. Queue rows keep their single-line preview width while controls appear; a comment-only request uses its first comment as the preview.
+
+Pending text Chat rows edit in place, independently of the main draft. Valid changes update the local attempt or serialize against the last acknowledged Inbox edit; Escape and blur close the editor without submitting a turn. Empty or invalid edits leave the last valid version queued. Editing does not pause the consumer: if a claim wins, the edit is rejected rather than replacing or resending the claimed message. Non-Chat rows, canvas intents, in-flight submissions and uncertain deliveries are read-only.
+
 ## Stop, pause, removal, and Steer
 
 Explicit Stop pauses the Inbox and stops the active turn; later messages remain stored. A request-scoped Stop that confirms no acceptance also cancels that Inbox message durably, so restarting cannot resurrect it. Local Stop calls without `canvasId` resolve waiting Inbox work together with live/preparing turns in the current Workspace, including the unnamed Space-less scope; multiple scopes are refused as ambiguous before any queue is changed. A unique Space-less scope can still be stopped without pausing a Space Inbox, and Space-card discovery continues to exclude unnamed turns. Restricted HTTP callers still must supply their query Space. Pause alone does not interrupt execution. Resume permits ordinary consumption again. A new deliberate Chat send can resume the queue; RFS and Automation admission do not silently unpause it.
@@ -61,6 +67,14 @@ An unconfirmed injection becomes `uncertain` and is never automatically resent. 
 Chat retains the server sequence and status on each projected attempt. `chatDelivery` derives FIFO blocking independently of the pause flag, optional error text and local Steer ordering. A `failed` or `uncertain` head takes precedence over the pending or paused heading and prevents Resume until the blocking item is resolved. A later failed item does not block an earlier pending item. Neither failed nor uncertain items can be steered. Resume only lifts a pause; it does not confirm dispatch or acceptance.
 
 Chat applies the complete DELETE snapshot under the same scope, control, acceptance and revision guards as polling. A failed Inbox head remains removable after history hydration, including RFS and scheduled messages; only failed Chat requests with a replacement payload support Inbox Retry. While Stop awaits confirmation, Chat disables server-backed removal in both the queue and failed messages. Local removal stays available. Stop success or failure restores the ordinary removal rules.
+
+## Editing pending Chat messages
+
+`PATCH /messages/:messageId` accepts `{ content, comments: [{ index, comment }], expectedContent, expectedComments }` relative to the Inbox. The submitting principal needs write access to the same Space and authorization for the target conversation. Only pending Chat rows with a captured request can be edited. The expected fields are the original body and ordered comment strings, not the Inbox revision. A stale edit or a message already claimed, removed, or otherwise ineligible returns 409.
+
+Each retained comment names its zero-based original index in strictly increasing order; omitting an index removes the comment. The server supplies the original quote, context and source. Ink and selection intents are not editable. As for Chat admission, a blank text body requires a nonblank comment, an attachment or an invoked Skill.
+
+One conditional write updates the body, captured request and execution envelope without replacing the row, attachments, request identity, sequence, or pause state. The persisted invocation and snapshot message carry `edited: true` only after an edit, so Chat can prefer the edited input over its captured draft. The Inbox revision advances and the endpoint returns the complete snapshot. Both FIFO dispatch and Steer use the payload returned by the claim, so an edit that wins the race reaches execution.
 
 ## Automation
 
@@ -109,6 +123,7 @@ Chat's base is `/api/agent/inbox/:threadId?canvasId=:canvasId`. RFS uses `/api/r
 | base                         | GET                | `{ paused, revision, messages }`; optional `revision` query returns JSON `null` when unchanged |
 | base                         | POST               | `{ operation: "pause" \| "resume" }`                                                           |
 | `/messages/:messageId`       | DELETE             | Remove a waiting message                                                                       |
+| `/messages/:messageId`       | PATCH              | Edit pending Chat text and quoted comments; return the updated Inbox snapshot                  |
 | `/messages/:messageId`       | GET                | Read delivery plus canonical execution status without changing the queue                       |
 | `/messages/:messageId/steer` | POST               | `{ outcome: "injected" \| "queued" \| "uncertain" }`                                           |
 | `/automations`               | GET / POST         | List / create this conversation's Automations                                                  |

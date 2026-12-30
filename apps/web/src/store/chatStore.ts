@@ -68,6 +68,8 @@ export interface QueuedAgentTurn {
   status: 'pending' | 'sending';
   /** Projection of the server Inbox, never consumed by the browser. */
   serverOwned?: boolean;
+  /** Only original Chat submissions support server-side edits. */
+  editable?: boolean;
   /** Server order is independent of local Steer promotion and presentation. */
   inbox?: Pick<InboxMessage, 'sequence' | 'status'>;
   /** Only definitively failed Chat submissions can be replaced on Retry. */

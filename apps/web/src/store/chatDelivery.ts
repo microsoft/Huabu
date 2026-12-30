@@ -71,7 +71,6 @@ export function canSteerInboxTurn(turn: QueuedAgentTurn) {
 
 export function queuePresentation(
   turns: readonly QueuedAgentTurn[],
-  visible: readonly QueueRecord[],
   owner: string,
   controls: { paused: boolean; stopping: boolean; disabled: boolean },
 ) {
@@ -86,17 +85,6 @@ export function queuePresentation(
       !controls.stopping &&
       !controls.disabled &&
       turns[0].status === 'pending',
-    pending:
-      !controls.paused &&
-      !blocked &&
-      !controls.stopping &&
-      visible.some(
-        ({ attempt }) =>
-          !attempt.steer &&
-          !attempt.steerAmbiguous &&
-          !attempt.inboxError &&
-          !blockingStatus(attempt.inbox),
-      ),
   };
 }
 

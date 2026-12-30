@@ -1797,9 +1797,11 @@ export async function steerAgentTurn(
       await refreshServerInbox(session);
     } catch (error) {
       console.error('Inbox steer failed', error);
-      toast(error instanceof Error ? error.message : String(error), {
-        tone: 'danger',
-      });
+      // Transport loss is not a rejection. The queue reports reconciliation.
+      if (!awaitingReply || (error instanceof ApiError && error.status < 500))
+        toast(error instanceof Error ? error.message : String(error), {
+          tone: 'danger',
+        });
     } finally {
       const chat = useChatStore.getState();
       const owner = chat.threadsById[session.threadId]?.serverInboxCanvasId;
