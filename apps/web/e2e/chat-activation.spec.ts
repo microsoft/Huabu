@@ -91,6 +91,44 @@ test.beforeEach(async ({ page }, info) => {
   );
 });
 
+test('chat block grips follow hover across prose runs and support dragging out', async ({
+  page,
+}) => {
+  await open(page);
+  const answer = panel(page).locator(
+    '[data-chat-message-id="a-turn-100-answer"]',
+  );
+  const grips = answer.locator('.milkdown-block-handle');
+  await answer.locator('h3').hover();
+  await expect(grips.first()).toHaveCSS('opacity', '1');
+  await answer.getByText('This second assistant message').hover();
+  await expect(grips.last()).toHaveCSS('opacity', '1');
+  await expect(grips.first()).toHaveCSS('opacity', '0');
+  await expect(grips.first()).toHaveCSS('pointer-events', 'none');
+
+  const target = page.getByRole('navigation', { name: 'Fixture tabs' });
+  await target.evaluate((element) => {
+    element.addEventListener('dragover', (event) => event.preventDefault());
+    element.addEventListener('drop', (event) => {
+      event.preventDefault();
+      element.dataset.dropped = event.dataTransfer?.getData(
+        'application/x-huabu-dnd',
+      );
+    });
+  });
+  await grips.last().hover();
+  await expect(grips.last()).toHaveCSS('opacity', '1');
+  // Cross the host boundary on the first move after pressing the grip.
+  await grips.last().dragTo(target);
+  await expect(target).toHaveAttribute(
+    'data-dropped',
+    /This second assistant message/,
+  );
+  await settle(page);
+  await expect(grips.last()).toHaveCSS('opacity', '0');
+  await expect(grips.last()).toHaveCSS('pointer-events', 'none');
+});
+
 for (const width of [1280, 390]) {
   test(`compact return control stays stable while scrolling at ${width}px`, async ({
     page,
