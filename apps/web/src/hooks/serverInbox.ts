@@ -3,6 +3,7 @@
 
 import { agentInboxApi } from '@/api/agentInbox';
 import {
+  invalidatedHistory,
   patchThread,
   selectThreadBinding,
   selectThreadSettings,
@@ -58,7 +59,7 @@ async function syncServerInbox(
             messages: [],
             queuedTurns: [],
             historyPages: [],
-            historyLoaded: false,
+            ...invalidatedHistory(thread),
           }
         : {}),
       serverInboxPollRevision: undefined,
@@ -128,8 +129,7 @@ async function syncServerInbox(
         return state;
       return patchThread(state, session.threadId, {
         serverInboxRevision: thread.serverInboxPollRevision,
-        historyLoaded: false,
-        historyRevision: (thread.historyRevision ?? 0) + 1,
+        ...invalidatedHistory(thread),
       });
     }
     // A poll can observe the committed deletion before DELETE returns. Only
@@ -252,10 +252,7 @@ async function syncServerInbox(
           ? {
               serverInboxRevision: snapshot.revision,
               ...(departed.length || changed || awaitingHistory
-                ? {
-                    historyLoaded: false,
-                    historyRevision: (thread.historyRevision ?? 0) + 1,
-                  }
+                ? invalidatedHistory(thread)
                 : {}),
             }
           : {}),

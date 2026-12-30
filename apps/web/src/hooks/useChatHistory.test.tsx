@@ -282,6 +282,118 @@ describe('bounded history refill and completion', () => {
     return page;
   }
 
+  const latestPage = {
+    threadId: THREAD_ID,
+    turns: [
+      {
+        id: 'latest',
+        messages: [
+          { role: 'user', content: 'Question' },
+          {
+            role: 'assistant',
+            parts: [{ kind: 'text', text: 'Latest answer' }],
+          },
+        ],
+      },
+    ],
+    before: 'older-page',
+    hasMore: true,
+  };
+
+  it('blocks older pages until the only cached page finishes refreshing', async () => {
+    seedPages();
+    const store = useChatStore.getState();
+    store.setHistoryPages(THREAD_ID, [
+      { limit: 3, messageIds: ['latest:1'], loaded: true },
+    ]);
+    store.setHistoryPageState(THREAD_ID, {
+      before: latestPage.before,
+      hasOlder: true,
+    });
+    const refresh = Promise.withResolvers<unknown>();
+    apiMocks.fetchHistoryPage
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce({
+        threadId: THREAD_ID,
+        turns: [],
+        hasMore: false,
+      });
+    await renderHarness();
+    await act(async () => store.setHistoryLoaded(THREAD_ID, false));
+    await act(async () => latestHistory.loadOlderHistory());
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(1);
+    await act(async () => refresh.resolve(latestPage));
+    await act(async () => latestHistory.loadOlderHistory());
+    expect(apiMocks.fetchHistoryPage).toHaveBeenLastCalledWith(
+      THREAD_ID,
+      CANVAS_ID,
+      3,
+      latestPage.before,
+    );
+    expect(useChatStore.getState().threadsById[THREAD_ID].hasOlderHistory).toBe(
+      false,
+    );
+  });
+
+  it.each(['success', 'failure'])(
+    'allows paging after a cached refresh and ignores late %s from the previous revision',
+    async (outcome) => {
+      seedPages();
+      const store = useChatStore.getState();
+      const thread = () => useChatStore.getState().threadsById[THREAD_ID];
+      store.setHistoryPageState(THREAD_ID, {
+        before: 'cursor',
+        hasOlder: true,
+      });
+      const stale = Promise.withResolvers<unknown>();
+      const retry = Promise.withResolvers<unknown>();
+      apiMocks.fetchHistoryPage
+        .mockReturnValueOnce(stale.promise)
+        .mockResolvedValueOnce(latestPage)
+        .mockReturnValueOnce(retry.promise);
+      await renderHarness();
+      await act(async () => latestHistory.loadOlderHistory());
+      expect(thread().isLoadingOlderHistory).toBe(true);
+      await act(async () => store.setHistoryLoaded(THREAD_ID, false));
+      expect(thread()).toMatchObject({
+        historyLoaded: true,
+        historyBefore: 'cursor',
+        isLoadingOlderHistory: false,
+      });
+
+      await act(async () => latestHistory.loadOlderHistory());
+      expect(apiMocks.fetchHistoryPage).toHaveBeenLastCalledWith(
+        THREAD_ID,
+        CANVAS_ID,
+        3,
+        'cursor',
+      );
+      await act(async () => {
+        if (outcome === 'failure') stale.reject(new Error('Obsolete request'));
+        else stale.resolve({ threadId: THREAD_ID, turns: [], hasMore: false });
+      });
+      expect(thread()).toMatchObject({
+        isLoadingOlderHistory: true,
+        olderHistoryError: null,
+        historyBefore: 'cursor',
+      });
+      await act(async () =>
+        retry.resolve({
+          threadId: THREAD_ID,
+          turns: [
+            {
+              id: 'earliest',
+              messages: [{ role: 'user', content: 'Earlier' }],
+            },
+          ],
+          hasMore: false,
+        }),
+      );
+      expect(thread().messages[0].id).toBe('earliest:0');
+      expect(thread().isLoadingOlderHistory).toBe(false);
+    },
+  );
+
   it('pauses every visible page refill after failures until explicit Retry', async () => {
     const first = seedPages();
     const second = {

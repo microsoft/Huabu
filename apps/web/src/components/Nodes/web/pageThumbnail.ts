@@ -351,6 +351,10 @@ export async function drawPagePicture(page: {
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   try {
+    // Chromium can postpone PNG encoding for a second on an idle page.
+    // Request one frame to give it an idle deadline, without making export
+    // depend on frames running (they may be suspended in a background tab).
+    requestAnimationFrame(() => undefined);
     return await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/png'),
     );

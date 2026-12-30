@@ -2,9 +2,10 @@
 // Licensed under the MIT license.
 
 import {
-  getAbsolutePosition,
+  createAbsolutePositionGetter,
   getNodeDefaultSize,
   getNodeSize,
+  indexById,
   type NestableNode,
 } from '@huabu/shared/canvas-engine';
 
@@ -43,23 +44,23 @@ export function mergeLiveDragGeometry(
   };
 }
 
-export function compensateDetachedDragPosition(
-  liveNode: NestableNode,
+export function createDragPositionCompensator(
+  liveById: Map<string, NestableNode>,
   projectedNodes: NestableNode[],
-): { x: number; y: number } | null {
-  if (!liveNode.parentId) return null;
-  const projectedNode = projectedNodes.find((node) => node.id === liveNode.id);
-  if (!projectedNode || projectedNode.parentId) return null;
+) {
+  const liveAbs = createAbsolutePositionGetter(liveById);
+  const projectedAbs = createAbsolutePositionGetter(indexById(projectedNodes));
+  return (node: NestableNode) => {
+    if (!node.parentId) return null;
+    const from = liveAbs(node.parentId);
+    const to = projectedAbs(node.parentId);
+    if (!from || !to || (from.x === to.x && from.y === to.y)) return null;
 
-  const projectedNodeAbs = getAbsolutePosition(projectedNodes, liveNode.id);
-  const projectedParentAbs = getAbsolutePosition(
-    projectedNodes,
-    liveNode.parentId,
-  );
-  if (!projectedNodeAbs || !projectedParentAbs) return null;
-
-  return {
-    x: projectedNodeAbs.x - projectedParentAbs.x,
-    y: projectedNodeAbs.y - projectedParentAbs.y,
+    // The projected layout may reposition even a child that stays inside.
+    // Preserve the live pointer displacement, not the projected layout slot.
+    return {
+      x: node.position.x + (from.x - to.x),
+      y: node.position.y + (from.y - to.y),
+    };
   };
 }

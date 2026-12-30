@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { createId, type CanvasCommand, type CanvasNodeId } from '@huabu/shared';
-import { frameNodes, type NestableNode } from '@huabu/shared/canvas-engine';
+import { frameNodes } from '@huabu/shared/canvas-engine';
 
 import { getSelectedNodeIds } from '../utils';
 
@@ -24,7 +24,7 @@ export default function resolveGroupSelectionIntoFrame(
   }
 
   const frameId = createId('node');
-  const result = frameNodes(ui.nodes as NestableNode[], selectedIds, {
+  const result = frameNodes(ui.nodes, selectedIds, {
     frameId,
     label: 'Frame',
   });
@@ -35,9 +35,10 @@ export default function resolveGroupSelectionIntoFrame(
       type: 'CREATE_NODES',
       nodes: [
         {
-          id: frameId as CanvasNodeId,
+          id: frameId,
           nodeType: 'frame',
-          data: { label: 'Frame', origin: { type: 'user-created' } } as never,
+          data: { label: 'Frame', origin: { type: 'user-created' } },
+          parentId: frameNode.parentId as CanvasNodeId | undefined,
           position: frameNode.position,
           size: {
             width: (frameNode.style as Record<string, number>)?.width ?? 400,
@@ -51,12 +52,12 @@ export default function resolveGroupSelectionIntoFrame(
   commands.push({
     type: 'SET_NODE_PARENT',
     nodeIds: selectedIds as CanvasNodeId[],
-    parentId: frameId as CanvasNodeId,
+    parentId: frameId,
   });
 
   commands.push({
     type: 'SET_NODE_SELECTION',
-    nodeIds: [frameId as CanvasNodeId],
+    nodeIds: [frameId],
   });
 
   return {

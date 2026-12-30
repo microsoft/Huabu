@@ -1304,6 +1304,11 @@ describe('server-owned Inbox UI', () => {
     await refreshServerInbox(session);
     chat.setThreadLoading(session.threadId, false);
     chat.setHistoryLoaded(session.threadId, true);
+    chat.setHistoryPageState(session.threadId, {
+      before: 'cursor',
+      hasOlder: true,
+      loadingOlder: true,
+    });
     release();
     await older;
     expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
@@ -1311,6 +1316,7 @@ describe('server-owned Inbox UI', () => {
         serverInboxRevision: 5,
         serverInboxPollRevision: 7,
         historyLoaded: true,
+        isLoadingOlderHistory: true,
       },
     );
     mocks.get.mockResolvedValueOnce(null);
@@ -1319,6 +1325,7 @@ describe('server-owned Inbox UI', () => {
       {
         serverInboxRevision: 7,
         historyLoaded: false,
+        isLoadingOlderHistory: false,
       },
     );
   });

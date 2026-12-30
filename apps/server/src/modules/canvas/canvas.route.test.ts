@@ -5,6 +5,7 @@
 
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -1572,6 +1573,17 @@ describe('Space export/import persistence', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('refuses to publish a staged import into a different Workspace', async () => {
+    createCanvas('c1', 'Source');
+    const record = getCanvasStore('c1').read();
+    if (!record) throw new Error('Missing source Space');
+    const staged = stageDiskSpaceImport('imported');
+    mkdirSync(staged.stagingDirectory);
+    setWorkspacePath(join(tmp, 'other'));
+    await expect(staged.publish(record)).rejects.toThrow('Workspace changed');
+    await staged.discard();
   });
 
   it.each(['canvas/../../outside', '../outside', 'canvas\\..\\outside'])(

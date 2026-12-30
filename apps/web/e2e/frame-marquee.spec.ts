@@ -106,14 +106,18 @@ async function stableViewport(page: Page) {
   );
 }
 
-async function seed(page: Page, zoom: number) {
+async function seed(
+  page: Page,
+  zoom: number,
+  sizing: 'manual' | 'hug' = 'manual',
+) {
   // Match nested-selection-chrome's real API + persisted viewport fixture.
   await openNewCanvas(page);
   await page.keyboard.press('Escape');
   const inputs: CanvasNodeCreateInput[] = [
     {
       nodeType: 'frame',
-      data: { label: 'frame', sizing: 'manual', layoutMode: 'free' },
+      data: { label: 'frame', sizing, layoutMode: 'free' },
       position: { x: 300, y: 240 },
       size: { width: 520, height: 340 },
     },
@@ -303,6 +307,139 @@ test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus && fixtures.has(page)) {
     await capture(page, testInfo, 'failure');
   }
+});
+
+for (const destination of ['canvas', 'another Frame']) {
+  test(`a child leaving a shrinking Hug Frame follows the next pointer tick onto ${destination}`, async ({
+    page,
+  }) => {
+    const ids = await seed(page, 1, 'hug');
+    let targetId: string | undefined;
+    if (destination === 'another Frame') {
+      await execute(page, [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'frame',
+              data: { label: 'target', sizing: 'hug', layoutMode: 'free' },
+              position: { x: 920, y: 560 },
+              size: { width: 440, height: 450 },
+            },
+          ],
+        },
+      ]);
+      const target = (await persisted(page)).nodes.find(
+        (n) => n.data.label === 'target',
+      );
+      if (!target) throw new Error('Missing target Frame');
+      targetId = target.id;
+      await page.reload();
+      await expect(node(page, targetId)).toBeVisible();
+      await stableViewport(page);
+    }
+    const before = await rects(page, ids);
+    const start = center(before.first);
+    await press(page, start, ids.first);
+    await page.mouse.move(start.x + 8, start.y);
+    await page.mouse.move(start.x + 600, start.y + 300);
+    await expect
+      .poll(async () => (await rects(page, ids)).frame.x)
+      .toBeGreaterThan(before.frame.x + 200);
+    const entered = await rects(page, ids);
+    await page.mouse.move(start.x + 610, start.y + 300);
+    const expected = { ...entered.first, x: entered.first.x + 10 };
+    await expect
+      .poll(() => node(page, ids.first).boundingBox())
+      .toEqual(expected);
+    await page.mouse.up();
+    await expect
+      .poll(async () => {
+        const child = (await persisted(page)).nodes.find(
+          (n) => n.id === ids.first,
+        );
+        return child && { id: child.id, parentId: child.parentId };
+      })
+      .toEqual({ id: ids.first, parentId: targetId });
+    await page.reload();
+    await expect
+      .poll(() => node(page, ids.first).boundingBox())
+      .toEqual(expected);
+    await expect
+      .poll(() => node(page, ids.second).boundingBox())
+      .toEqual(before.second);
+  });
+}
+
+test('a partial Hug Frame exit keeps both dragged children aligned', async ({
+  page,
+}, testInfo) => {
+  const ids = await seed(page, 1, 'hug');
+  await execute(page, [
+    {
+      type: 'CREATE_NODES',
+      nodes: [
+        {
+          nodeType: 'note',
+          parentId: ids.frame,
+          data: {
+            label: 'stationary',
+            content: 'stationary',
+            heightMode: 'fixed',
+          },
+          position: { x: 260, y: 300 },
+          size: { width: 180, height: 120 },
+        },
+      ],
+    },
+  ]);
+  await page.reload();
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  await stableViewport(page);
+  const before = await rects(page, ids);
+  await press(page, blank(before, 1));
+  await move(page, center(before.second));
+  await page.mouse.up();
+  await selection(page, [ids.first, ids.second]);
+  const start = center(before.second);
+  await press(page, start);
+  await page.mouse.move(start.x + 8, start.y);
+  await page.mouse.move(start.x + 280, start.y);
+  await expect
+    .poll(async () => (await rects(page, ids)).frame.x)
+    .toBeGreaterThan(before.frame.x + 200);
+  await page.mouse.move(start.x + 290, start.y);
+  await expect
+    .poll(async () => {
+      const live = await rects(page, ids);
+      return live.second.x - live.first.x;
+    })
+    .toBe(before.second.x - before.first.x);
+  // The first 8px start the drag. Moving 237px more leaves 3px for
+  // snapping the first card to the stationary sibling's left edge.
+  await page.mouse.move(start.x + 245, start.y);
+  const positions = async () => {
+    const { first, second } = await rects(page, ids);
+    return [first.x, second.x];
+  };
+  const snapped = [
+    before.second.x,
+    before.second.x + (before.second.x - before.first.x),
+  ];
+  await expect.poll(positions).toEqual(snapped);
+  await capture(page, testInfo, 'partial-exit-preview');
+  await page.mouse.up();
+  await expect.poll(positions).toEqual(snapped);
+  await capture(page, testInfo, 'partial-exit-release');
+  await expect
+    .poll(async () => {
+      const { nodes } = await persisted(page);
+      return [ids.first, ids.second].map((id) => {
+        const child = nodes.find((n) => n.id === id);
+        return child && (child.parentId ?? null);
+      });
+    })
+    .toEqual([ids.frame, null]);
 });
 
 test('inactive inferred Frame press preserves child double-click routing', async ({
