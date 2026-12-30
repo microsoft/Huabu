@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   maintenance: vi.fn(async () => ({
     revision: 'r1',
     mode: 'archive',
-    directory: '/tmp/huabu/archive',
+    directory: '/home/owner/.huabu/archive',
     enabled: false,
     time: '03:00',
     zone: 'UTC',
@@ -779,7 +779,7 @@ describe('the Home folder page', () => {
       container.querySelector('[data-testid="home-folder-settings"]'),
     ).toBeNull();
     expect(container.textContent).not.toContain('settings.history.pick');
-    expect(container.textContent).toContain('/tmp/huabu/archive');
+    expect(container.textContent).toContain('/home/owner/.huabu/archive');
     expect(container.textContent).toContain('settings.history.directoryHint');
     expect(container.textContent).toContain('settings.history.archiveLink');
     expect(container.querySelector('input[type=text]')).toBeNull();

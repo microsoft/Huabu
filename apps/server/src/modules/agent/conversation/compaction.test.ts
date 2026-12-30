@@ -2,8 +2,6 @@
 // Licensed under the MIT license.
 
 import {
-  type StatOptions,
-  chmodSync,
   mkdirSync,
   linkSync,
   unlinkSync,
@@ -58,29 +56,10 @@ import { InboxStore } from '../inbox-store.js';
 import * as recent from '../recent-conversation.js';
 import { acquireAgentTurn } from '../turn-lease.js';
 
-import type * as FsModule from 'node:fs';
-
-// Simulate root-owned links without requiring privileges or changing real ownership.
-const linkOwners = vi.hoisted(() => new Map<string, number>());
-vi.mock('node:fs', async (importOriginal) => {
-  const fs = await importOriginal<typeof FsModule>();
-  return {
-    ...fs,
-    lstatSync(file: string, options?: StatOptions) {
-      const stat = fs.lstatSync(file, options);
-      const uid = linkOwners.get(file);
-      if (uid !== undefined && stat?.isSymbolicLink())
-        Object.assign(stat, { uid: options?.bigint ? BigInt(uid) : uid });
-      return stat;
-    },
-  };
-});
-
 let mounted: MountedTestStorage;
 let temp: string;
 const canvasId = 'canvas-maintenance';
 afterEach(async () => {
-  linkOwners.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   leaveConversationWriters();
@@ -92,7 +71,7 @@ afterEach(async () => {
 
 async function setup() {
   temp = realpathSync(mkdtempSync(join(tmpdir(), 'huabu-maintenance-')));
-  vi.spyOn(archive, 'archiveTempRoot').mockReturnValue(temp);
+  vi.spyOn(archive, 'archiveHome').mockReturnValue(temp);
   vi.stubEnv('HUABU_DATA_DIR', temp);
   mounted = await mountTestWorkspace(
     { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
@@ -135,7 +114,7 @@ it('shows the fixed server path only to a managed owner and rejects client desti
     });
     const initial = await app.inject({ ...request, url });
     expect(initial.statusCode).toBe(200);
-    const directory = join(temp, 'huabu', 'archive');
+    const directory = join(temp, '.huabu', 'archive');
     expect(initial.json()).toMatchObject({ directory, enabled: false });
     const revision = initial.json().revision;
     for (const payload of [
@@ -173,105 +152,117 @@ it('shows the fixed server path only to a managed owner and rejects client desti
   }
 });
 
-it('refuses unsafe temporary parents and reuses an existing private archive', async () => {
+it('creates missing home folders only on demand and reuses the archive', async () => {
   await setup();
+  const directory = join(temp, '.huabu', 'archive');
+  expect(archive.archivePath(temp)).toBe(directory);
+  expect(existsSync(directory)).toBe(false);
   const prepare = () =>
-    archive.prepareTemporaryArchive(temp, mounted.workspacePath);
-  const parent = join(temp, 'huabu');
-  symlinkSync(mounted.workspacePath, parent, 'junction');
-  expect(prepare).toThrow();
-  expect(existsSync(join(mounted.workspacePath, 'archive'))).toBe(false);
-  unlinkSync(parent);
-  mkdirSync(parent, { mode: 0o700 });
-  if (process.platform !== 'win32') {
-    chmodSync(parent, 0o755);
-    expect(prepare).toThrow();
-    chmodSync(parent, 0o700);
-  }
+    archive.prepareHomeArchive(temp, mounted.workspacePath, directory);
   const first = prepare();
-  expect(first.directory).toBe(join(parent, 'archive'));
+  expect(first.directory).toBe(directory);
   expect(prepare()).toEqual(first);
 });
 
-it.skipIf(process.platform === 'win32')(
-  'accepts root and server-owned redirects but not foreign links, writable ancestors or a linked archive',
-  async () => {
-    await setup();
-    const entry = join(temp, 'huabu');
-    const alias = join(temp, 'nvme');
-    const volume = join(temp, 'volume');
-    const parent = join(volume, 'huabu');
-    mkdirSync(parent, { recursive: true, mode: 0o700 });
-    symlinkSync(join(alias, 'huabu'), entry);
-    symlinkSync(volume, alias);
-    linkOwners.set(entry, 0);
-    linkOwners.set(alias, 12345);
-    const prepare = () =>
-      archive.prepareTemporaryArchive(temp, mounted.workspacePath);
-    expect(prepare).toThrow(archive.ArchiveLinkError);
-    linkOwners.set(alias, 0);
-    chmodSync(volume, 0o777);
-    expect(prepare).toThrow(archive.ArchiveLinkError);
-    chmodSync(volume, 0o700);
-    expect(() => archive.prepareTemporaryArchive(temp, volume)).toThrow();
-    const destination = join(parent, 'archive');
-    expect(existsSync(destination)).toBe(false);
-    symlinkSync(temp, destination);
-    linkOwners.set(destination, 0);
-    expect(prepare).toThrow(archive.ArchiveLinkError);
-    unlinkSync(destination);
-    const target = prepare();
-    expect(target.directory).toBe(destination);
-    linkOwners.delete(alias);
-    expect(prepare()).toEqual(target);
-    linkOwners.delete(entry);
-    expect(prepare()).toEqual(target);
-  },
-);
+it('follows home and archive links but rejects a changed destination or Workspace overlap', async () => {
+  await setup();
+  const parent = join(temp, 'config');
+  const destination = join(temp, 'archive-volume');
+  mkdirSync(parent);
+  mkdirSync(destination);
+  symlinkSync(parent, join(temp, '.huabu'), 'junction');
+  const link = join(parent, 'archive');
+  symlinkSync(
+    process.platform === 'win32' ? destination : '../archive-volume',
+    link,
+    'junction',
+  );
+  expect(archive.archivePath(temp)).toBe(destination);
+  const prepare = (expected: string) =>
+    archive.prepareHomeArchive(temp, mounted.workspacePath, expected);
+  expect(prepare(destination).directory).toBe(destination);
+  unlinkSync(link);
+  symlinkSync(mounted.workspacePath, link, 'junction');
+  expect(() => prepare(destination)).toThrow(archive.ArchiveLinkError);
+  expect(() => prepare(realpathSync(mounted.workspacePath))).toThrow(
+    /outside the Workspace/,
+  );
+});
 
-it('does not transfer a legacy schedule to temporary storage and retains events on an unsafe target', async () => {
-  const ns = await setup();
+it('disables the daily archive when the account redirects its archive folder', async () => {
+  await setup();
   const app = fastify();
   const maintenance = startMaintenance(app);
   await app.ready();
   try {
     const { revision } = await maintenance();
-    await getServerRecords().update(
-      { owner: null, name: 'conversation-maintenance' },
-      () => ({
-        [revision]: {
-          revision: 'legacy',
-          mode: 'archive',
-          enabled: true,
-          time: '03:00',
-          directory: temp,
-          directoryId: directoryId(temp),
-          last: null,
-          scheduledDay: null,
-          deleteConfirmed: false,
-        },
-      }),
-    );
-    expect(await maintenance()).toMatchObject({
-      revision: 'legacy',
-      enabled: false,
-      directory: join(temp, 'huabu', 'archive'),
+    const enabled = await maintenance({
+      action: 'schedule',
+      revision,
+      enabled: true,
+      time: '03:00',
     });
-    await events.appendTurnStart(ns, 'unsafe', null);
-    symlinkSync(mounted.workspacePath, join(temp, 'huabu'), 'junction');
-    linkOwners.set(join(temp, 'huabu'), 12345);
-    await maintenance({ action: 'run', revision: 'legacy' });
-    await vi.waitFor(async () =>
-      expect((await maintenance()).last).toMatchObject({
-        failed: 1,
-        failureReason: 'archiveLink',
-      }),
-    );
-    expect(await events.readRecords(ns, 'unsafe')).toHaveLength(1);
+    expect(enabled.enabled).toBe(true);
+    const destination = join(temp, 'archive-volume');
+    mkdirSync(destination);
+    mkdirSync(join(temp, '.huabu'));
+    symlinkSync(destination, join(temp, '.huabu', 'archive'), 'junction');
+    expect(await maintenance()).toMatchObject({
+      directory: destination,
+      enabled: false,
+    });
+    expect(readdirSync(destination)).toEqual([]);
   } finally {
     await app.close();
   }
 });
+
+it.each([true, undefined] as const)(
+  'does not transfer old schedules (temporary: %s) and retains events on Workspace overlap',
+  async (temporaryArchive) => {
+    const ns = await setup();
+    const app = fastify();
+    const maintenance = startMaintenance(app);
+    await app.ready();
+    try {
+      const { revision } = await maintenance();
+      await getServerRecords().update(
+        { owner: null, name: 'conversation-maintenance' },
+        () => ({
+          [revision]: {
+            revision: 'legacy',
+            mode: 'archive',
+            enabled: true,
+            time: '03:00',
+            directory: temporaryArchive ? join(temp, 'huabu', 'archive') : temp,
+            directoryId: temporaryArchive ? null : directoryId(temp),
+            temporaryArchive,
+            last: null,
+            scheduledDay: null,
+            deleteConfirmed: false,
+          },
+        }),
+      );
+      expect(await maintenance()).toMatchObject({
+        revision: 'legacy',
+        enabled: false,
+        directory: join(temp, '.huabu', 'archive'),
+      });
+      await events.appendTurnStart(ns, 'unsafe', null);
+      symlinkSync(mounted.workspacePath, join(temp, '.huabu'), 'junction');
+      await maintenance({ action: 'run', revision: 'legacy' });
+      await vi.waitFor(async () =>
+        expect((await maintenance()).last).toMatchObject({
+          failed: 1,
+          failureReason: 'archiveDirectory',
+        }),
+      );
+      expect(await events.readRecords(ns, 'unsafe')).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  },
+);
 
 it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
   const ns = await setup();
@@ -362,7 +353,7 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
     expect(initial).toMatchObject({
       enabled: false,
       mode: 'archive',
-      directory: join(temp, 'huabu', 'archive'),
+      directory: join(temp, '.huabu', 'archive'),
       last: null,
     });
     const revision = initial.revision;

@@ -9,13 +9,13 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readlinkSync,
   readSync,
   realpathSync,
   unlinkSync,
   writeFileSync,
   readdirSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { compactionFileStamp } from '@agenetes/agenetes';
@@ -56,17 +56,8 @@ function checkArchiveLocation(directory: string, workspace: string) {
     throw new Error('Archive directory must be outside the Workspace');
 }
 
-export function archiveTempRoot() {
-  if (process.platform !== 'win32') return '/tmp';
-  const temp = process.env.TEMP;
-  return temp && /^[a-z]:[\\/]/i.test(temp) ? path.resolve(temp) : null;
-}
-
-export function archivePath(root: string) {
-  return resolveDirectChildPath(
-    resolveDirectChildPath(root, 'huabu'),
-    'archive',
-  );
+export function archiveHome() {
+  return homedir();
 }
 
 function privateChild(parent: string, name: string) {
@@ -88,75 +79,37 @@ export class ArchiveLinkError extends Error {
   }
 }
 
-// realpath alone hides intermediate links and their owners. Only the Unix
-// huabu parent may be redirected, never archive or anything below it.
-function resolveArchiveParent(temp: string) {
-  const entry = resolveDirectChildPath(temp, 'huabu');
-  if (
-    process.platform === 'win32' ||
-    !lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink()
-  )
-    return privateChild(temp, 'huabu');
-
-  let parent = temp;
-  let pending = ['huabu'];
-  let links = 0;
-  while (pending.length) {
-    const name = pending.shift();
-    if (!name) throw new ArchiveLinkError();
-    const child = resolveDirectChildPath(parent, name);
-    const stat = lstatSync(child, { throwIfNoEntry: false });
-    if (!stat || (stat.uid !== 0 && stat.uid !== process.getuid?.()))
-      throw new ArchiveLinkError();
-    if (stat.isSymbolicLink()) {
-      if (++links > 16) throw new ArchiveLinkError();
-      const target = readlinkSync(child);
-      if (!path.isAbsolute(target) || path.resolve(target) !== target)
-        throw new ArchiveLinkError();
-      pending = [...target.slice(1).split('/'), ...pending];
-      parent = '/';
-      continue;
-    }
-    if (
-      !stat.isDirectory() ||
-      ((stat.mode & 0o022) !== 0 && !(stat.uid === 0 && stat.mode & 0o1000))
-    )
-      throw new ArchiveLinkError();
-    parent = child;
+// Follow the account's directory layout without creating dangling link targets.
+export function archivePath(home: string) {
+  if (!path.isAbsolute(home)) return null;
+  let directory = realpathSync(home);
+  for (const name of ['.huabu', 'archive']) {
+    const child = resolveDirectChildPath(directory, name);
+    directory = lstatSync(child, { throwIfNoEntry: false })
+      ? realpathSync(child)
+      : child;
   }
-  assertPrivatePath(parent, true);
-  if (directoryId(parent) !== directoryId(realpathSync(entry)))
-    throw new ArchiveLinkError();
-  return parent;
+  return directory;
 }
 
-export function prepareTemporaryArchive(root: string, workspace: string) {
-  const canonical = realpathSync(root);
-  // macOS exposes the root-owned /private/tmp through /tmp.
-  if (
-    canonical !== root &&
-    !(
-      process.platform === 'darwin' &&
-      root === '/tmp' &&
-      canonical === '/private/tmp'
-    )
-  )
-    throw new Error('Unexpected temporary directory alias');
-  if (process.platform === 'win32') {
-    assertPrivatePath(canonical, true);
-  } else {
-    const stat = lstatSync(canonical);
-    if (
-      !stat.isDirectory() ||
-      (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
-      ((stat.mode & 0o022) !== 0 && !(stat.mode & 0o1000))
-    )
-      throw new Error('Untrusted temporary directory');
+export function prepareHomeArchive(
+  home: string,
+  workspace: string,
+  expected: string,
+) {
+  const directory = archivePath(home);
+  if (directory !== expected) throw new ArchiveLinkError();
+  checkArchiveLocation(directory, workspace);
+  const parent = resolveDirectChildPath(realpathSync(home), '.huabu');
+  if (!lstatSync(parent, { throwIfNoEntry: false })) {
+    mkdirSync(parent, { mode: 0o700 });
+    syncDirectory(path.dirname(parent));
   }
-  checkArchiveLocation(archivePath(canonical), workspace);
-  const parent = resolveArchiveParent(canonical);
-  checkArchiveLocation(resolveDirectChildPath(parent, 'archive'), workspace);
-  const directory = privateChild(parent, 'archive');
+  if (!lstatSync(directory, { throwIfNoEntry: false })) {
+    mkdirSync(directory, { mode: 0o700 });
+    syncDirectory(path.dirname(directory));
+  }
+  if (archivePath(home) !== directory) throw new ArchiveLinkError();
   return authorizeArchive(directory, workspace);
 }
 

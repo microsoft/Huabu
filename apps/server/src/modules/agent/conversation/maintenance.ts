@@ -7,8 +7,8 @@ import { realpathSync } from 'node:fs';
 import {
   ArchiveLinkError,
   archivePath,
-  archiveTempRoot,
-  prepareTemporaryArchive,
+  archiveHome,
+  prepareHomeArchive,
   directoryId,
 } from './archive.js';
 import { compactConversations } from './compaction.js';
@@ -92,15 +92,26 @@ async function read(id: string): Promise<Settings> {
     last: null,
     scheduledDay: null,
   };
-  const root = archiveTempRoot();
-  const directory = root && archivePath(root);
-  // A schedule approved for a durable destination cannot imply consent to temporary storage.
+  let directory: string | null;
+  try {
+    directory = archivePath(archiveHome());
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error)) throw error;
+    // Settings reports an unavailable directory without blocking confirmed deletion.
+    directory = null;
+  }
   if (
     state.mode === 'archive' &&
-    (!state.temporaryArchive || directory !== state.directory)
+    (!state.homeArchive || !directory || directory !== state.directory)
   )
     state.enabled = false;
-  return { ...state, directory, directoryId: null, temporaryArchive: true };
+  return {
+    ...state,
+    directory,
+    directoryId: null,
+    temporaryArchive: undefined,
+    homeArchive: true,
+  };
 }
 
 async function save(id: string, state: Settings) {
@@ -150,10 +161,11 @@ export function startMaintenance(app: FastifyInstance) {
           mode: 'delete',
           confirmed: true,
         });
-      const temp = archiveTempRoot();
-      if (!temp || archivePath(temp) !== state.directory)
-        throw new Error('Archive unavailable');
-      const target = { workspace: id, ...prepareTemporaryArchive(temp, root) };
+      if (!state.directory) throw new Error('Archive unavailable');
+      const target = {
+        workspace: id,
+        ...prepareHomeArchive(archiveHome(), root, state.directory),
+      };
       preparingArchive = false;
       return compactConversations(stop.signal, {
         mode: 'archive',
