@@ -86,12 +86,13 @@ export const maintenanceRecords = z.record(
   historySettingsSchema
     .omit({
       running: true,
-      zone: true,
+      previousSchedule: true,
       stage: true,
       attachmentsAvailable: true,
       legacySweep: true,
     })
     .extend({
+      zone: historySettingsSchema.shape.zone.optional(),
       directoryId: z.string().nullable(),
       temporaryArchive: z.literal(true).optional(),
       homeArchive: z.literal(true).optional(),

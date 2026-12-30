@@ -244,7 +244,8 @@ function receipt(dest: string, stamp: string) {
     .update('\0')
     .update(stamp)
     .digest('hex');
-  return resolveDirectChildPath(path.dirname(dest), `.${key}.retired`);
+  // Older .retired receipts never authorized the new 24-hour expiry.
+  return resolveDirectChildPath(path.dirname(dest), `.${key}.24h.retired`);
 }
 
 export function recordRetirement(copy: ReturnType<typeof archiveEvents>) {

@@ -1118,6 +1118,7 @@ export async function sweepWorkspace(
       } else if (
         judging &&
         source === scopes &&
+        !blob.restoreOnly &&
         !maintenance?.permanent &&
         blob.updatedAt > 0 &&
         now - blob.updatedAt >= holdMs

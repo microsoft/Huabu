@@ -12,6 +12,7 @@ import {
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ConversationMaintenance } from './ConversationMaintenance';
 import { HomeFolderSettings } from './HomeFolderSettings';
 import { ApiError } from '../../../api/_client';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
@@ -68,18 +69,7 @@ const server = vi.hoisted(() => ({
   noPicker: false,
 }));
 const mocks = vi.hoisted(() => ({
-  maintenance: vi.fn(
-    async (action?: HistoryAction): Promise<HistorySettings> => ({
-      revision: 'current',
-      mode: action?.action === 'delete' ? 'delete' : 'archive',
-      directory: null,
-      enabled: false,
-      time: '03:00',
-      zone: 'UTC',
-      running: false,
-      last: null,
-    }),
-  ),
+  maintenance: vi.fn<(action?: HistoryAction) => Promise<HistorySettings>>(),
   canvasId: 'open-space',
   toast: vi.fn((_message: string, _options?: unknown) => 'toast-id'),
   /** `savedBeforeLeaving`: everything the page owes the Server, saved. */
@@ -768,6 +758,171 @@ describe('named Workspaces', () => {
   });
 });
 
+describe('storage cleanup', () => {
+  const initial: HistorySettings = {
+    revision: 'r1',
+    mode: 'archive',
+    directory: '/archive',
+    enabled: false,
+    time: '03:00',
+    zone: '',
+    running: false,
+    last: null,
+    attachmentsAvailable: true,
+  };
+  const toggle = () => buttonNamed('settings.history.automatic');
+  const time = () =>
+    container.querySelector<HTMLInputElement>('input[type=time]');
+  const renderCleanup = async (overrides: Partial<HistorySettings> = {}) => {
+    mocks.maintenance
+      .mockReset()
+      .mockResolvedValue({ ...initial, ...overrides });
+    await act(async () => root.render(<ConversationMaintenance />));
+  };
+
+  it('uses the browser zone on first enable and updates the stored schedule without a save step', async () => {
+    await renderCleanup({ previousSchedule: true });
+    expect(container.textContent).toContain(
+      'settings.history.previousSchedule',
+    );
+    expect(time()).toBeNull();
+    expect(buttonNamed('settings.history.zone')).toBeUndefined();
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const enabled = { ...initial, enabled: true, zone, revision: 'r2' };
+    mocks.maintenance.mockResolvedValueOnce(enabled);
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r1',
+      time: '03:00',
+      zone,
+    });
+    expect(time()?.value).toBe('03:00');
+    const selected = zone === 'Asia/Tokyo' ? 'Europe/Paris' : 'Asia/Tokyo';
+    mocks.maintenance.mockResolvedValueOnce({
+      ...enabled,
+      zone: selected,
+      revision: 'r3',
+    });
+    await click(buttonNamed('settings.history.zone'));
+    await click(buttonNamed(selected));
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r2',
+      time: '03:00',
+      zone: selected,
+    });
+    const input = time();
+    if (!input) throw new Error('Missing daily time');
+    input.focus();
+    await type(input, '04:30');
+    mocks.maintenance.mockResolvedValueOnce({
+      ...enabled,
+      zone: selected,
+      time: '04:30',
+      revision: 'r4',
+    });
+    await act(async () => input.blur());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r3',
+      time: '04:30',
+      zone: selected,
+    });
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: false,
+      revision: 'r4',
+      time: '04:30',
+      zone: selected,
+    });
+    expect(time()).toBeNull();
+  });
+
+  it('preserves an existing zone when re-enabling cleanup', async () => {
+    await renderCleanup({ zone: 'Pacific/Auckland' });
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r1',
+      time: '03:00',
+      zone: 'Pacific/Auckland',
+    });
+  });
+
+  it('runs immediately while off, locks controls until polling completes and expands the report', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderCleanup({ legacySweep: 'report' });
+      expect(container.textContent).toContain('settings.history.legacy');
+      expect(container.textContent).not.toContain('/archive');
+      const conversations = {
+        completed: 1,
+        skipped: 0,
+        failed: 0,
+        bytes: 2048,
+      };
+      mocks.maintenance
+        .mockResolvedValueOnce({ ...initial, running: true, stage: 'expiry' })
+        .mockResolvedValueOnce({
+          ...initial,
+          last: {
+            ...conversations,
+            mode: 'archive',
+            at: 123,
+            conversations,
+            restored: { count: 1, bytes: 345 },
+            expired: { count: 1, bytes: 456 },
+          },
+        });
+      await click(buttonNamed('settings.history.run'));
+      expect(mocks.maintenance).toHaveBeenLastCalledWith({
+        action: 'cleanup',
+        revision: 'r1',
+      });
+      expect(container.textContent).toContain('settings.history.expiry');
+      expect(toggle()?.disabled).toBe(true);
+      expect(buttonNamed('settings.history.running')?.disabled).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(toggle()?.disabled).toBe(false);
+      expect(container.textContent).toContain(new Date(123).toLocaleString());
+      expect(container.textContent).toContain('2 KiB');
+      const details = container.querySelector('details');
+      if (!details) throw new Error('Missing cleanup details');
+      expect(details.open).toBe(false);
+      await click(details.querySelector('summary'));
+      expect(details.open).toBe(true);
+      expect(details.textContent).toMatch(
+        /history.conversations.*2 KiB.*history.restored.*345 B.*history.expired.*456 B/,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes after rejection without retrying with a legacy action', async () => {
+    await renderCleanup({ attachmentsAvailable: false });
+    expect(container.textContent).toContain('settings.history.logsOnly');
+    mocks.maintenance.mockRejectedValueOnce(new Error('Unsupported action'));
+    await click(buttonNamed('settings.history.run'));
+    expect(mocks.maintenance.mock.calls).toEqual([
+      [],
+      [{ action: 'cleanup', revision: 'r1' }],
+      [],
+    ]);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      'settings.history.error',
+    );
+  });
+});
+
 describe('folder Workspaces', () => {
   const HOME = { workspaceId: 'home', name: 'Huabu', path: '/Users/me/Huabu' };
   const WORK = { workspaceId: 'work', name: 'Work', path: '/Users/me/Work' };
@@ -780,200 +935,6 @@ describe('folder Workspaces', () => {
     server.named = false;
     server.workspaces = [structuredClone(HOME), structuredClone(WORK)];
     server.current = 'home';
-  });
-
-  it('requires explicit confirmation before enabling cleanup without an archive', async () => {
-    server.nativePicker = true;
-    await mount();
-    await open();
-    expect(buttonNamed('settings.history.run')?.disabled).toBe(true);
-    const remove = settings()?.querySelectorAll('input[type=radio]')[1];
-    await click(remove);
-    expect(dialog()?.textContent).toContain('settings.history.confirm');
-    await click(buttonNamed('actions.cancel'));
-    expect(buttonNamed('settings.history.run')?.disabled).toBe(true);
-    await click(remove);
-    await click(buttonNamed('settings.history.accept'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'delete',
-      confirmed: true,
-      revision: 'current',
-    });
-    expect(buttonNamed('settings.history.run')?.disabled).toBe(false);
-  });
-
-  const policy = {
-    conversations: true,
-    attachments: false,
-    conversationDays: 0,
-    attachmentDays: 7,
-    retentionDays: null,
-  };
-  const initial: HistorySettings = {
-    revision: 'r1',
-    mode: 'archive',
-    directory: '/archive',
-    enabled: false,
-    time: '03:00',
-    zone: 'UTC',
-    running: false,
-    last: null,
-    policy,
-  };
-  const days = (key: string) => {
-    const input = settings()?.querySelector<HTMLInputElement>(
-      `input[aria-label="settings.history.${key}"]`,
-    );
-    if (!input) throw new Error(`Missing ${key} input`);
-    return input;
-  };
-  const dialogButton = (key: string) =>
-    [...document.querySelectorAll('[role=dialog] button')].find(
-      (button) => button.textContent === key,
-    );
-
-  it('names both selected items when confirming permanent deletion', async () => {
-    mocks.maintenance.mockResolvedValueOnce({
-      ...initial,
-      policy: { ...policy, attachments: true },
-    });
-    await mount();
-    await open();
-    await click(settings()?.querySelectorAll('input[type=radio]')[2]);
-    expect(dialog()?.textContent).toContain(
-      'settings.history.conversations · settings.history.attachments',
-    );
-    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
-    await click(dialogButton('settings.history.accept'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'delete',
-      confirmed: true,
-      attachments: true,
-      revision: initial.revision,
-    });
-  });
-
-  it('keeps conversation maintenance available when attachments are not on Disk', async () => {
-    mocks.maintenance.mockResolvedValueOnce({
-      ...initial,
-      attachmentsAvailable: false,
-    });
-    await mount();
-    await open();
-    expect(settings()?.querySelectorAll('input[type=checkbox]')).toHaveLength(
-      1,
-    );
-    expect(settings()?.textContent).not.toContain(
-      'settings.history.attachmentDays',
-    );
-    await type(days('conversationDays'), '1');
-    await click(buttonNamed('settings.history.apply'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'configure',
-      revision: 'r1',
-      policy: { ...policy, conversationDays: 1 },
-    });
-  });
-
-  it('validates independent ages and confirms replacing the environment sweep', async () => {
-    mocks.maintenance.mockResolvedValueOnce({
-      ...initial,
-      legacySweep: 'report',
-    });
-    await mount();
-    await open();
-    const [conversations, attachments] = document.querySelectorAll(
-      '[data-testid=settings] input[type=checkbox]',
-    );
-    await click(conversations);
-    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
-    await click(attachments);
-    await type(days('attachmentDays'), '0');
-    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
-    await type(days('attachmentDays'), '3650');
-    await type(days('conversationDays'), '0.5');
-    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
-    await type(days('conversationDays'), '0');
-    expect(buttonNamed('settings.history.scan')?.disabled).toBe(true);
-    await click(buttonNamed('settings.history.adopt'));
-    expect(dialog()?.textContent).toContain('settings.history.legacy');
-    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
-    await click(dialogButton('settings.history.adopt'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'configure',
-      revision: 'r1',
-      confirmed: true,
-      policy: {
-        ...policy,
-        conversations: false,
-        attachments: true,
-        attachmentDays: 3650,
-      },
-    });
-  });
-
-  it('confirms the chosen archive lifetime and never applies it on cancel', async () => {
-    mocks.maintenance.mockResolvedValueOnce(initial);
-    await mount();
-    await open();
-    await click(settings()?.querySelectorAll('input[type=radio]')[1]);
-    expect(days('retentionDays').value).toBe('30');
-    await type(days('retentionDays'), '3651');
-    expect(buttonNamed('settings.history.apply')?.disabled).toBe(true);
-    await type(days('retentionDays'), '14');
-    await click(buttonNamed('settings.history.apply'));
-    expect(dialog()?.textContent).toContain(
-      'settings.history.confirmExpiry {"days":14}',
-    );
-    await click(dialogButton('actions.cancel'));
-    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
-    await click(buttonNamed('settings.history.apply'));
-    await click(buttonNamed('settings.history.acceptExpiry'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'configure',
-      revision: 'r1',
-      confirmed: true,
-      policy: { ...policy, retentionDays: 14 },
-    });
-  });
-
-  it('distinguishes a scan from a run and reports bytes by item and stage', async () => {
-    const conversations = { completed: 1, skipped: 0, failed: 0, bytes: 123 };
-    mocks.maintenance
-      .mockResolvedValueOnce(initial)
-      .mockResolvedValueOnce({
-        ...initial,
-        last: {
-          ...conversations,
-          mode: 'archive',
-          at: 123,
-          preview: true,
-          conversations,
-          attachments: { ...conversations, bytes: 234 },
-          restored: { count: 1, bytes: 345 },
-          expired: { count: 1, bytes: 456 },
-        },
-      })
-      .mockResolvedValueOnce({ ...initial, running: true, stage: 'expiry' });
-    await mount();
-    await open();
-    await click(buttonNamed('settings.history.scan'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'scan',
-      revision: 'r1',
-    });
-    const report = settings()?.querySelector('[role=status]')?.textContent;
-    expect(report).toContain('settings.history.preview');
-    expect(report).toMatch(
-      /history.conversations.*123.*history.attachments.*234.*history.restored.*345.*history.expired.*456/,
-    );
-    await click(buttonNamed('settings.history.run'));
-    expect(mocks.maintenance).toHaveBeenCalledWith({
-      action: 'run',
-      revision: 'r1',
-    });
-    expect(settings()?.textContent).toContain('settings.history.expiry');
-    expect(buttonNamed('settings.history.scan')?.disabled).toBe(true);
   });
 
   it('shows the current folder and the ones used before', async () => {

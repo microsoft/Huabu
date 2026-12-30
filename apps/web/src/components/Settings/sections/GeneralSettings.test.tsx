@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useIdentityStore } from '@/store/identityStore';
 
+import { CanvasSettings } from './CanvasSettings';
 import { GeneralSettings } from './GeneralSettings';
+import { TurnNoticeSettings } from './TurnNoticeSettings';
 
 import type { SupportedLanguage } from '@/i18n';
 import type * as SpaceRouteModule from '@/utils/spaceRoute';
@@ -255,6 +257,9 @@ it.each([
 );
 
 it('turns each kind of Agent notification off and on by itself', async () => {
+  expect(container.textContent).not.toContain('settings.notifyTurnDone');
+  await act(async () => root.render(<TurnNoticeSettings />));
+  expect(container.textContent).not.toContain('settings.showEdgeTags');
   const toggle = (name: string): HTMLElement => {
     const element = container.querySelector<HTMLElement>(
       `[role="switch"][aria-label="${name}"]`,
@@ -284,6 +289,11 @@ it('turns each kind of Agent notification off and on by itself', async () => {
 });
 
 it('turns the tags at the canvas edge off and on', async () => {
+  expect(container.textContent).not.toContain('settings.showEdgeTags');
+  await act(async () => root.render(<CanvasSettings />));
+  expect(container.textContent).toContain('settings.showMiniMap');
+  expect(container.textContent).toContain('settings.inputMode');
+  expect(container.textContent).not.toContain('settings.notifyTurnDone');
   const toggle = () => {
     const element = container.querySelector<HTMLElement>(
       '[role="switch"][aria-label="settings.showEdgeTags"]',
@@ -310,14 +320,14 @@ it('turns the tags at the canvas edge off and on', async () => {
 it('resolves the Auto space view option label against the viewport regardless of selected preference', async () => {
   mocks.isMobileViewport = true;
   mocks.spaceViewPreference = 'canvas';
-  await act(async () => root.render(<GeneralSettings />));
+  await act(async () => root.render(<CanvasSettings />));
   expect(
     mocks.spaceViewOptions.find((option) => option.value === 'auto')?.label,
   ).toBe('settings.automaticResolved(settings.spaceView_studio)');
 
   mocks.isMobileViewport = false;
   mocks.spaceViewPreference = 'studio';
-  await act(async () => root.render(<GeneralSettings />));
+  await act(async () => root.render(<CanvasSettings />));
   expect(
     mocks.spaceViewOptions.find((option) => option.value === 'auto')?.label,
   ).toBe('settings.automaticResolved(settings.spaceView_canvas)');

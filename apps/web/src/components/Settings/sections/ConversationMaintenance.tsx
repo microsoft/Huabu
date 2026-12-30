@@ -1,64 +1,33 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { conversationMaintenance } from '../../../api/workspace';
 import { Button } from '../../Common/Button';
 import { Input } from '../../Common/Input';
-import { Modal } from '../../Common/Modal';
+import { Select } from '../../Common/Select';
 import { textInputClassName } from '../../Common/TextInput';
 import { Toggle } from '../../Common/Toggle';
+import { SettingControl } from '../Common/SettingControl';
+import { SettingRow } from '../Common/SettingRow';
 import { SettingSection } from '../Common/SettingSection';
 
 import type {
-  HistorySettings,
   HistoryAction,
   HistoryResult,
+  HistorySettings,
 } from '@huabu/shared';
 
-type Policy = NonNullable<HistorySettings['policy']>;
-
-function validDays(days: number, min: number) {
-  return Number.isInteger(days) && days >= min && days <= 3650;
-}
-
-function Days({
-  label,
-  value,
-  min,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  onChange: (days: number) => void;
-}) {
-  const { t } = useTranslation();
-  const invalid = !validDays(value, min);
-  return (
-    <label className="text-fg-muted flex flex-wrap items-center gap-2 text-xs">
-      {label}
-      <Input
-        type="number"
-        min={min}
-        max={3650}
-        step={1}
-        required
-        aria-label={label}
-        aria-invalid={invalid}
-        className={textInputClassName({ className: 'w-20' })}
-        value={Number.isNaN(value) ? '' : value}
-        onChange={(e) => onChange(e.currentTarget.valueAsNumber)}
-      />
-      {invalid && (
-        <span className="text-danger">
-          {t('settings.history.range', { min })}
-        </span>
-      )}
-    </label>
-  );
+function formatBytes(bytes: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let index = 0;
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024;
+    index++;
+  }
+  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`;
 }
 
 function Report({ last }: { last: HistoryResult }) {
@@ -74,47 +43,92 @@ function Report({ last }: { last: HistoryResult }) {
         {t('settings.history.result', {
           at: new Date(last.at).toLocaleString(),
           action: t(`settings.history.${action}`),
-          count: last.completed,
-          skipped: last.skipped,
-          failed: last.failed,
-          size: last.bytes.toLocaleString(),
+          size: formatBytes(last.bytes),
         })}
       </p>
-      {(['conversations', 'attachments'] as const).map((key) => {
-        const item = last[key];
-        return (
-          item && (
-            <p key={key}>
-              {t(`settings.history.${key}`)}:{' '}
-              {t('settings.history.item', {
-                count: item.completed,
-                size: item.bytes.toLocaleString(),
-                skipped: item.skipped,
-                failed: item.failed,
-              })}
-            </p>
-          )
-        );
-      })}
-      {(['restored', 'expired'] as const).map((key) => {
-        const item = last[key];
-        return (
-          item && (
-            <p key={key}>
-              {t(`settings.history.${key}`, {
-                count: item.count,
-                size: item.bytes.toLocaleString(),
-              })}
-            </p>
-          )
-        );
-      })}
+      <details className="mt-1 space-y-1">
+        <summary className="text-fg-default cursor-pointer">
+          {t('settings.history.details')}
+        </summary>
+        <p>
+          {t('settings.history.total', {
+            count: last.completed,
+            skipped: last.skipped,
+            failed: last.failed,
+          })}
+        </p>
+        {(['conversations', 'attachments'] as const).map((key) => {
+          const item = last[key];
+          return (
+            item && (
+              <p key={key}>
+                {t(`settings.history.${key}`)}:{' '}
+                {t('settings.history.item', {
+                  count: item.completed,
+                  size: formatBytes(item.bytes),
+                  skipped: item.skipped,
+                  failed: item.failed,
+                })}
+              </p>
+            )
+          );
+        })}
+        {(['restored', 'expired'] as const).map((key) => {
+          const item = last[key];
+          return (
+            item && (
+              <p key={key}>
+                {t(`settings.history.${key}`, {
+                  count: item.count,
+                  size: formatBytes(item.bytes),
+                })}
+              </p>
+            )
+          );
+        })}
+      </details>
     </>
+  );
+}
+
+function TimeZoneSelect({
+  zone,
+  disabled,
+  onChange,
+}: {
+  zone: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const options = useMemo(() => {
+    // UTC and stored aliases aren't always in the browser's canonical list.
+    const zones = new Set([
+      'UTC',
+      zone,
+      ...(Intl.supportedValuesOf?.('timeZone') ?? []),
+    ]);
+    return Array.from(zones, (value) => ({ value, label: value }));
+  }, [zone]);
+  return (
+    <SettingControl>
+      <Select
+        ariaLabel={t('settings.history.zone')}
+        appearance="field"
+        className="w-full"
+        align="bottom-right"
+        value={zone}
+        options={options}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </SettingControl>
   );
 }
 
 export function ConversationMaintenance() {
   const { t } = useTranslation();
+  const timeId = useId();
   const [state, setState] = useState<HistorySettings>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -148,7 +162,9 @@ export function ConversationMaintenance() {
     };
   }, [busy, running, loaded]);
 
+  const disabled = busy || running || offline;
   async function update(action: HistoryAction) {
+    if (disabled) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -160,345 +176,107 @@ export function ConversationMaintenance() {
       setBusy(false);
     }
   }
-  if (!state)
-    return failed || offline ? (
-      <p role="alert" className="text-danger">
-        {t('settings.history.error')}
-      </p>
-    ) : null;
-  return (
-    <MaintenanceForm
-      key={state.revision}
-      state={state}
-      disabled={busy || state.running || offline}
-      failed={failed || offline}
-      update={update}
-    />
+
+  const error = (failed || offline) && (
+    <p role="alert" className="text-danger px-3.5 py-2 text-xs">
+      {t('settings.history.error')}
+    </p>
   );
-}
-
-function MaintenanceForm({
-  state,
-  disabled,
-  failed,
-  update,
-}: {
-  state: HistorySettings;
-  disabled: boolean;
-  failed: boolean;
-  update: (action: HistoryAction) => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const group = useId();
-  const {
-    revision,
-    mode,
-    enabled,
-    time,
-    directory,
-    last,
-    running,
-    stage,
-    legacySweep,
-  } = state;
-  const [draft, setDraft] = useState<Policy>();
-  const [confirm, setConfirm] = useState<'delete' | 'configure'>();
-  const policy = draft ?? state.policy;
-  const legacy = legacySweep === 'on' || legacySweep === 'report';
-  const expiring = policy && policy.retentionDays !== null;
-  const valid =
-    policy &&
-    (policy.conversations || policy.attachments) &&
-    validDays(policy.conversationDays, 0) &&
-    validDays(policy.attachmentDays, 1) &&
-    (policy.retentionDays === null || validDays(policy.retentionDays, 1));
-  const locked = disabled || !!draft;
-  const missing = mode === 'archive' && !directory;
-  const deleting = confirm === 'delete' || mode === 'delete';
-  const title = deleting ? 'delete' : expiring ? 'expire' : 'adopt';
-
-  function configure(confirmed = false) {
-    if (!policy || !valid) return;
-    if (!confirmed && (legacy || expiring || mode === 'delete')) {
-      setConfirm('configure');
-      return;
-    }
+  if (!state) return error || null;
+  const { revision, enabled, time, stage, last, legacySweep } = state;
+  const zone =
+    state.zone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const automatic = (nextEnabled: boolean, nextTime = time, nextZone = zone) =>
     void update({
-      action: 'configure',
+      action: 'automatic',
+      enabled: nextEnabled,
+      time: nextTime,
+      zone: nextZone,
       revision,
-      policy,
-      ...(confirmed ? { confirmed: true as const } : {}),
     });
-    setDraft(undefined);
-  }
-
   return (
-    <SettingSection title={t('settings.history.title')} bare>
-      <div className="text-fg-default border-edge-default space-y-3 rounded-lg border p-3 text-sm">
-        <fieldset disabled={disabled} className="space-y-2">
-          <legend className="text-fg-muted mb-2 text-xs">
-            {t('settings.history.scope')}
-          </legend>
-          {policy && (
-            <>
-              {(['conversations', 'attachments'] as const).map((item) => {
-                if (
-                  item === 'attachments' &&
-                  state.attachmentsAvailable === false
-                )
-                  return null;
-                const days =
-                  item === 'conversations'
-                    ? 'conversationDays'
-                    : 'attachmentDays';
-                return (
-                  <div
-                    key={item}
-                    className="flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={policy[item]}
-                        onChange={(e) =>
-                          setDraft({ ...policy, [item]: e.target.checked })
-                        }
-                      />
-                      {t(`settings.history.${item}`)}
-                    </label>
-                    <Days
-                      label={t(`settings.history.${days}`)}
-                      value={policy[days]}
-                      min={item === 'conversations' ? 0 : 1}
-                      onChange={(value) =>
-                        setDraft({ ...policy, [days]: value })
-                      }
-                    />
-                  </div>
-                );
-              })}
-              {!policy.conversations && !policy.attachments && (
-                <p className="text-danger text-xs">
-                  {t('settings.history.select')}
-                </p>
-              )}
-              {legacy && (
-                <p className="text-warning text-xs">
-                  {t('settings.history.legacy', { mode: legacySweep })}
-                </p>
-              )}
-            </>
-          )}
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name={group}
-              checked={mode === 'archive' && !expiring}
-              disabled={!!draft && mode === 'delete'}
-              onChange={() => {
-                if (policy && draft)
-                  setDraft({ ...policy, retentionDays: null });
-                else void update({ action: 'archive', revision });
-              }}
-            />
-            {t('settings.history.archive')}
-          </label>
-          {policy && mode === 'archive' && (
-            <>
-              <label className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name={group}
-                  checked={expiring}
-                  onChange={() => setDraft({ ...policy, retentionDays: 30 })}
-                />
-                {t('settings.history.expire')}
-              </label>
-              {policy.retentionDays !== null && (
-                <div className="space-y-1 pl-5">
-                  <Days
-                    label={t('settings.history.retentionDays')}
-                    value={policy.retentionDays}
-                    min={1}
-                    onChange={(retentionDays) =>
-                      setDraft({ ...policy, retentionDays })
-                    }
-                  />
-                  <p className="text-warning text-xs">
-                    {t('settings.history.expiryHint')}
-                  </p>
-                </div>
-              )}
-            </>
-          )}
-          {mode === 'archive' && (
-            <div className="space-y-1 pl-5 text-xs">
-              <p className="text-fg-muted break-all">
-                {t('settings.history.directory')}:{' '}
-                <code>{directory ?? t('settings.history.empty')}</code>
-              </p>
-              {!expiring && (
-                <p className="text-warning">
-                  {t('settings.history.directoryHint')}
-                </p>
-              )}
-            </div>
-          )}
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name={group}
-              checked={mode === 'delete'}
-              disabled={!!draft}
-              onChange={() => setConfirm('delete')}
-            />
-            {t('settings.history.delete')}
-          </label>
-          <p className="text-fg-muted pl-5 text-xs">
-            {mode === 'delete'
-              ? t('settings.history.warning')
-              : t('settings.history.privacy')}
-          </p>
-          {policy && (draft || legacy) && (
-            <div className="flex justify-end gap-2">
-              {draft && (
-                <Button variant="ghost" onClick={() => setDraft(undefined)}>
-                  {t('actions.cancel')}
-                </Button>
-              )}
-              <Button disabled={!valid} onClick={() => configure()}>
-                {legacy
-                  ? t('settings.history.adopt')
-                  : t('settings.history.apply')}
-              </Button>
-            </div>
-          )}
-        </fieldset>
-        <div className="flex flex-wrap items-center gap-2">
-          <Toggle
-            label={t('settings.history.daily')}
-            disabled={locked || (missing && !enabled)}
-            checked={enabled}
-            onChange={(value) =>
-              void update({
-                action: 'schedule',
-                enabled: value,
-                time,
-                revision,
-              })
-            }
-          />
-          {t('settings.history.daily')}
-          <Input
-            type="time"
-            className="border-edge-default bg-surface rounded border px-2 py-1"
-            aria-label={t('settings.history.daily')}
-            disabled={locked}
-            key={time}
-            defaultValue={time}
-            onBlur={(e) => {
-              if (!e.target.value) e.target.value = time;
-              if (e.target.value !== time)
-                void update({
-                  action: 'schedule',
-                  enabled,
-                  time: e.target.value,
-                  revision,
-                });
-            }}
-          />
-          <span className="text-fg-muted text-xs">{state.zone}</span>
-          {policy && (
-            <Button
-              variant="outline"
-              className="ml-auto"
-              disabled={locked}
-              onClick={() => void update({ action: 'scan', revision })}
-            >
-              {t('settings.history.scan')}
-            </Button>
-          )}
-          <Button
-            disabled={locked || missing}
-            onClick={() => void update({ action: 'run', revision })}
+    <SettingSection title={t('settings.history.title')}>
+      <SettingRow
+        title={t('settings.history.automatic')}
+        description={t(
+          state.attachmentsAvailable === false
+            ? 'settings.history.logsOnly'
+            : 'settings.history.scope',
+        )}
+      >
+        <Toggle
+          label={t('settings.history.automatic')}
+          checked={enabled}
+          disabled={disabled}
+          onChange={automatic}
+        />
+      </SettingRow>
+      {state.previousSchedule && (
+        <p className="text-fg-muted px-3.5 py-2 text-xs">
+          {t('settings.history.previousSchedule')}
+        </p>
+      )}
+      {(legacySweep === 'on' || legacySweep === 'report') && (
+        <p className="text-warning px-3.5 py-2 text-xs">
+          {t('settings.history.legacy')}
+        </p>
+      )}
+      {enabled && (
+        <>
+          <SettingRow
+            title={t('settings.history.daily')}
+            labelFor={timeId}
+            density="compact"
           >
-            {running
-              ? t('settings.history.running')
-              : t('settings.history.run')}
-          </Button>
-        </div>
-        <div role="status" className="text-fg-muted text-xs">
-          {running && stage && <p>{t(`settings.history.${stage}`)}…</p>}
-          {last ? <Report last={last} /> : t('settings.history.never')}
-        </div>
-        {last?.failureReason && (
-          <p role="alert" className="text-danger text-xs">
-            {t(`settings.history.${last.failureReason}`)}
-          </p>
-        )}
-        {failed && (
-          <p role="alert" className="text-danger text-xs">
-            {t('settings.history.error')}
-          </p>
-        )}
-      </div>
-      <Modal
-        isOpen={!!confirm}
-        title={t(`settings.history.${title}`)}
-        description={[
-          deleting &&
-            t('settings.history.confirm', {
-              items: [
-                (!policy || policy.conversations) &&
-                  t('settings.history.conversations'),
-                policy?.attachments && t('settings.history.attachments'),
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            }),
-          !deleting &&
-            expiring &&
-            t('settings.history.confirmExpiry', {
-              days: policy?.retentionDays,
-            }),
-          confirm === 'configure' &&
-            legacy &&
-            t('settings.history.legacy', { mode: legacySweep }),
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        onClose={() => setConfirm(undefined)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirm(undefined)}>
-              {t('actions.cancel')}
-            </Button>
-            <Button
-              tone="danger"
+            <Input
+              id={timeId}
+              type="time"
+              className={textInputClassName({ size: 'field' })}
               disabled={disabled}
-              onClick={() => {
-                setConfirm(undefined);
-                if (confirm === 'delete')
-                  void update({
-                    action: 'delete',
-                    confirmed: true,
-                    revision,
-                    ...(policy?.attachments
-                      ? { attachments: true as const }
-                      : {}),
-                  });
-                else configure(true);
+              key={revision}
+              defaultValue={time}
+              onBlur={(event) => {
+                const input = event.currentTarget;
+                if (!input.value || !input.validity.valid) input.value = time;
+                if (input.value !== time) automatic(true, input.value);
               }}
-            >
-              {deleting
-                ? t('settings.history.accept')
-                : expiring
-                  ? t('settings.history.acceptExpiry')
-                  : t('settings.history.adopt')}
-            </Button>
-          </>
+            />
+          </SettingRow>
+          <SettingRow title={t('settings.history.zone')} density="compact">
+            <TimeZoneSelect
+              zone={zone}
+              disabled={disabled}
+              onChange={(value) => automatic(true, time, value)}
+            />
+          </SettingRow>
+        </>
+      )}
+      <SettingRow
+        title={
+          <span role="status">
+            {running && stage
+              ? t(`settings.history.${stage}`)
+              : t('settings.history.manual')}
+          </span>
         }
-      />
+      >
+        <Button
+          variant="outline"
+          disabled={disabled}
+          onClick={() => void update({ action: 'cleanup', revision })}
+        >
+          {running ? t('settings.history.running') : t('settings.history.run')}
+        </Button>
+      </SettingRow>
+      <div className="text-fg-muted px-3.5 py-2 text-xs" role="status">
+        {last ? <Report last={last} /> : t('settings.history.never')}
+      </div>
+      {last?.failureReason && (
+        <p role="alert" className="text-danger px-3.5 py-2 text-xs">
+          {t(`settings.history.${last.failureReason}`)}
+        </p>
+      )}
+      {error}
     </SettingSection>
   );
 }

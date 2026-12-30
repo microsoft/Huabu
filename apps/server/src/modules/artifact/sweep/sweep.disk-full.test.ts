@@ -221,6 +221,23 @@ describe('artifact sweep on a disk with no room to copy', () => {
       expect(readdirSync(folder())).toEqual([]);
     });
 
+    it('restores but never expires holds with old empty receipts', async () => {
+      mkdirSync(directory);
+      await maintain('on');
+      for (const file of readdirSync(folder())) {
+        if (file.startsWith('.huabu-'))
+          writeFileSync(path.join(folder(), file), '');
+      }
+      await space(canvasId).memory.put(
+        SPACE_MEMORY_BLOB_NAME,
+        Buffer.from(FIRST),
+      );
+      const report = await maintain('on', false, 0);
+      expect(report.restored.count).toBe(1);
+      expect(report.deleted.count).toBe(0);
+      expect(readFileSync(path.join(folder(), SECOND), 'utf8')).toBe(SECOND);
+    });
+
     it('does not expire a replacement with the same generated filename', async () => {
       mkdirSync(directory);
       await maintain('on');

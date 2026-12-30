@@ -162,9 +162,14 @@ async function marker(file: string, destination = file): Promise<string> {
   return resolveDirectChildPath(path.dirname(destination), `.huabu-${id}`);
 }
 
-async function managed(file: string): Promise<boolean> {
-  const entry = lstatSync(await marker(file), { throwIfNoEntry: false });
-  return !!entry?.isFile() && entry.nlink === 1 && entry.size === 0;
+async function managed(file: string) {
+  const receipt = await marker(file);
+  const entry = lstatSync(receipt, { throwIfNoEntry: false });
+  if (!entry?.isFile() || entry.nlink !== 1) return null;
+  if (entry.size === 0) return { restoreOnly: true };
+  if (entry.size !== 3 || (await readFile(receipt, 'utf8')) !== '24h')
+    return null;
+  return {};
 }
 
 async function publishAttachment(from: string, to: string, archive: boolean) {
@@ -172,7 +177,7 @@ async function publishAttachment(from: string, to: string, archive: boolean) {
     throw new Error('Attachment destination already exists');
   const receipt = archive ? await marker(from, to) : null;
   if (receipt)
-    await writeFile(receipt, '', {
+    await writeFile(receipt, '24h', {
       flag: 'wx',
       mode: 0o600,
     });
@@ -305,12 +310,11 @@ class DiskBlobScope implements BlobScope {
       const file = blobPath(dir, safe);
       const stats = this.maintenance ? await lstat(file) : await stat(file);
       if (!stats.isFile()) return null;
-      if (
-        this.maintenance &&
-        (stats.nlink !== 1 || (this.#archived && !(await managed(file))))
-      )
-        return null;
+      if (this.maintenance && stats.nlink !== 1) return null;
+      const retention = this.#archived ? await managed(file) : {};
+      if (!retention) return null;
       return {
+        ...retention,
         name: safe,
         size: stats.size,
         updatedAt: stats.mtimeMs,

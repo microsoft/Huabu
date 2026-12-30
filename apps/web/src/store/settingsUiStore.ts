@@ -21,12 +21,13 @@ import { create } from 'zustand';
  */
 export type SettingsTabId =
   | 'general'
+  | 'canvas'
   | 'agent'
   | 'agentSettings'
   | 'services'
   | 'builtIn'
   | 'people'
-  /** The Home folder page, where the Workspace is changed. */
+  /** General's nested Home folder page, where the Workspace is changed. */
   | 'workspace';
 
 interface SettingsUiState {

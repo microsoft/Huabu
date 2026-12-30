@@ -50,7 +50,22 @@ export const historyResultSchema = maintenanceResult.extend({
 });
 export type HistoryResult = z.infer<typeof historyResultSchema>;
 const historyTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const historyZone = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((timeZone) => {
+    if (!/^[A-Za-z]/.test(timeZone)) return false;
+    try {
+      new Intl.DateTimeFormat('en', { timeZone });
+      return true;
+    } catch (error) {
+      if (error instanceof RangeError) return false;
+      throw error;
+    }
+  });
 export const historySettingsSchema = z.object({
+  previousSchedule: z.boolean().optional(),
   policy: maintenancePolicy.optional(),
   attachmentsAvailable: z.boolean().optional(),
   stage: z.enum(['conversations', 'attachments', 'expiry']).optional(),
@@ -62,33 +77,17 @@ export const historySettingsSchema = z.object({
   directory: z.string().nullable(),
   last: historyResultSchema.nullable(),
   running: z.boolean(),
-  zone: z.string(),
+  zone: z.union([z.literal(''), historyZone]),
 });
 export type HistorySettings = z.infer<typeof historySettingsSchema>;
 export const historyActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('scan'), revision: z.string() }),
-  z
-    .strictObject({
-      action: z.literal('configure'),
-      revision: z.string(),
-      policy: maintenancePolicy,
-      confirmed: z.literal(true).optional(),
-    })
-    .refine(
-      (action) => action.policy.retentionDays === null || action.confirmed,
-    ),
-  z.strictObject({ action: z.literal('run'), revision: z.string() }),
-  z.strictObject({ action: z.literal('archive'), revision: z.string() }),
+  z.strictObject({ action: z.literal('cleanup'), revision: z.string() }),
   z.strictObject({
-    action: z.literal('delete'),
-    confirmed: z.literal(true),
-    attachments: z.literal(true).optional(),
-    revision: z.string(),
-  }),
-  z.strictObject({
-    action: z.literal('schedule'),
+    action: z.literal('automatic'),
     enabled: z.boolean(),
     time: historyTime,
+    zone: historyZone,
     revision: z.string(),
   }),
 ]);

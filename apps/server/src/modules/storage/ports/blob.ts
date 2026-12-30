@@ -105,6 +105,8 @@ export interface BlobInfo {
   size: number;
   /** Last modification time, ms since epoch. */
   updatedAt: number;
+  /** Older managed holds are restorable but not eligible for automatic expiry. */
+  restoreOnly?: boolean;
 }
 
 /** Inclusive byte offsets, matching HTTP Range semantics. */

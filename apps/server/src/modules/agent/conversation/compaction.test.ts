@@ -42,6 +42,7 @@ import {
   archiveEvents,
   directoryId,
 } from '../../storage/backends/disk/archive-store.js';
+import { canvasRoot } from '../../storage/backends/disk/layout.js';
 import {
   getServerRecords,
   space,
@@ -126,7 +127,15 @@ it('shows the fixed server path only to a managed owner and rejects client desti
     for (const payload of [
       { action: 'directory', path: temp, revision },
       { action: 'pick', revision },
-      { action: 'run', path: temp, revision },
+      { action: 'cleanup', path: temp, revision },
+      {
+        action: 'automatic',
+        enabled: true,
+        time: '03:00',
+        zone: 'Invalid/Zone',
+        revision,
+      },
+      { action: 'delete', confirmed: true, revision },
     ])
       expect(
         (await app.inject({ ...request, url, method: 'POST', payload }))
@@ -139,7 +148,7 @@ it('shows the fixed server path only to a managed owner and rejects client desti
           ...request,
           url,
           method: 'POST',
-          payload: { action: 'run', revision },
+          payload: { action: 'cleanup', revision },
         })
       ).statusCode,
     ).toBe(403);
@@ -203,7 +212,8 @@ it('disables the daily archive when the account redirects its archive folder', a
   try {
     const { revision } = await maintenance();
     const enabled = await maintenance({
-      action: 'schedule',
+      action: 'automatic',
+      zone: 'UTC',
       revision,
       enabled: true,
       time: '03:00',
@@ -252,14 +262,15 @@ it.each([true, undefined] as const)(
       expect(await maintenance()).toMatchObject({
         revision: 'legacy',
         enabled: false,
+        previousSchedule: true,
         directory: join(temp, '.huabu', 'archive'),
       });
       await events.appendTurnStart(ns, 'unsafe', null);
       symlinkSync(mounted.workspacePath, join(temp, '.huabu'), 'junction');
-      await maintenance({ action: 'run', revision: 'legacy' });
+      await maintenance({ action: 'cleanup', revision: 'legacy' });
       await vi.waitFor(async () =>
         expect((await maintenance()).last).toMatchObject({
-          failed: 1,
+          failed: 2,
           failureReason: 'archiveDirectory',
         }),
       );
@@ -359,10 +370,10 @@ it('never falls back to deletion for a changed target or conflicting archive', a
   }
 });
 
-it('defaults off, requires consent, runs manually without a schedule and skips missed minutes', async () => {
+it('runs manually when off and schedules once across a repeated local hour', async () => {
   const ns = await setup();
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(new Date(2026, 1, 1, 3, 5));
+  vi.setSystemTime(new Date('2026-10-31T05:35:00Z'));
   let app = fastify();
   let maintenance = startMaintenance(app);
   await app.ready();
@@ -384,21 +395,24 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
     ).toBe(false);
     await events.appendTurnStart(ns, 'manual', null);
     const run = await maintenance({
-      action: 'run',
+      action: 'cleanup',
       revision,
     });
     expect(run).toMatchObject({ enabled: false, running: true });
-    await expect(maintenance({ action: 'run', revision })).rejects.toThrow();
+    await expect(
+      maintenance({ action: 'cleanup', revision }),
+    ).rejects.toThrow();
     await vi.waitFor(
       async () => expect((await maintenance()).last?.completed).toBe(1),
       { timeout: 5000 },
     );
     const latest = await maintenance();
     const scheduled = await maintenance({
-      action: 'schedule',
+      action: 'automatic',
+      zone: 'America/New_York',
       revision: latest.revision,
       enabled: true,
-      time: '03:00',
+      time: '01:30',
     });
     await events.appendTurnStart(ns, 'daily', null);
     await app.close();
@@ -412,7 +426,7 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
       revision: scheduled.revision,
     });
     expect(await events.readRecords(ns, 'daily')).toHaveLength(1);
-    vi.setSystemTime(new Date(2026, 1, 2, 3, 0));
+    vi.setSystemTime(new Date('2026-11-01T05:30:00Z'));
     await vi.advanceTimersByTimeAsync(15000);
     await vi.waitFor(
       async () =>
@@ -423,6 +437,14 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
       async () => expect(await events.readRecords(ns, 'daily')).toHaveLength(0),
       { timeout: 5000 },
     );
+    await vi.waitFor(async () =>
+      expect((await maintenance()).running).toBe(false),
+    );
+    const first = await maintenance();
+    vi.setSystemTime(new Date('2026-11-01T06:30:00Z'));
+    await vi.advanceTimersByTimeAsync(15000);
+    await delay(50);
+    expect((await maintenance()).revision).toBe(first.revision);
   } finally {
     await app.close();
   }
@@ -445,31 +467,19 @@ it('requires explicit takeover and does not extend legacy deletion consent to at
   try {
     const { revision, legacySweep } = await maintenance();
     expect(legacySweep).toBe('report');
-    const configure = {
-      action: 'configure',
+    const adopted = await maintenance({
+      action: 'automatic',
       revision,
-      policy: {
-        conversations: false,
-        attachments: true,
-        conversationDays: 0,
-        attachmentDays: 14,
-        retentionDays: null,
-      },
-    } as const;
-    await expect(maintenance(configure)).rejects.toThrow('replacement');
-    const adopted = await maintenance({ ...configure, confirmed: true });
+      enabled: true,
+      time: '03:00',
+      zone: 'UTC',
+    });
     expect(adopted.legacySweep).toBeUndefined();
-    await expect(
-      maintenance({
-        action: 'delete',
-        confirmed: true,
-        revision: adopted.revision,
-      }),
-    ).rejects.toThrow('scope');
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(async () => {
       await maintenance({
-        action: 'schedule',
+        action: 'automatic',
+        zone: 'UTC',
         revision: adopted.revision,
         time: '03:00',
         enabled: false,
@@ -491,22 +501,11 @@ it('previews both cleaners without writing, then expires only verified managed c
   try {
     await events.appendTurnStart(ns, 'scan', null);
     await space(canvasId).artifacts.put(name, Buffer.from('abc'));
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() + day * 16);
+    const old = new Date(Date.now() - day * 16);
+    utimesSync(safeJoin(canvasRoot(canvasId), '.artifacts', name), old, old);
     const { revision, directory } = await maintenance();
     if (!directory) throw new Error('Expected archive path');
-    const policy = {
-      conversations: true,
-      attachments: true,
-      conversationDays: 7,
-      attachmentDays: 14,
-      retentionDays: 30,
-    };
-    const configure = { action: 'configure', revision, policy } as const;
-    expect(historyActionSchema.safeParse(configure).success).toBe(false);
-    await expect(maintenance(configure)).rejects.toThrow('confirmed');
-    await maintenance({ ...configure, confirmed: true });
-    async function run(action: 'run' | 'scan') {
+    async function run(action: 'cleanup' | 'scan') {
       await maintenance({ action, revision: (await maintenance()).revision });
       await vi.waitFor(
         async () => expect((await maintenance()).running).toBe(false),
@@ -524,7 +523,7 @@ it('previews both cleaners without writing, then expires only verified managed c
     expect(existsSync(directory)).toBe(false);
     expect(await events.readRecords(ns, 'scan')).toHaveLength(1);
     expect(await space(canvasId).artifacts.head(name)).not.toBeNull();
-    expect(await run('run')).toMatchObject({ ...both, preview: false });
+    expect(await run('cleanup')).toMatchObject({ ...both, preview: false });
     const root = safeJoin(directory, 'HuabuArchives', revision, canvasId);
     const thread = safeJoin(root, 'conversations', 'scan');
     const attachment = safeJoin(root, 'attachments', name);
@@ -537,14 +536,23 @@ it('previews both cleaners without writing, then expires only verified managed c
     writeFileSync(foreign, 'unmanaged');
     utimesSync(foreign, 1, 1);
     expect(readFileSync(attachment, 'utf8')).toBe('abc');
-    vi.setSystemTime(Date.now() + day * 31);
+    const receipt = readdirSync(thread).find((file) =>
+      file.endsWith('.24h.retired'),
+    );
+    if (!receipt) throw new Error('Missing receipt');
+    const now = new Date();
+    utimesSync(safeJoin(thread, receipt), now, now);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now.getTime() + day - 10000);
+    expect(await run('cleanup')).toMatchObject({ expired: { count: 0 } });
+    vi.setSystemTime(now.getTime() + day);
     expect(await run('scan')).toMatchObject({
       preview: true,
       expired: { count: 2 },
     });
     expect(existsSync(copy)).toBe(true);
     expect(existsSync(attachment)).toBe(true);
-    expect(await run('run')).toMatchObject({
+    expect(await run('cleanup')).toMatchObject({
       expired: { count: 2 },
       failed: 0,
     });

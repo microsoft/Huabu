@@ -85,11 +85,22 @@ function workspace() {
   return active && allowed() ? active : null;
 }
 
-function localMinute(now: Date) {
-  const pad = (v: number) => String(v).padStart(2, '0');
+function localMinute(now: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const fields = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
   return {
-    day: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
-    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    day: `${fields.year}-${fields.month}-${fields.day}`,
+    time: `${fields.hour}:${fields.minute}`,
   };
 }
 
@@ -111,16 +122,18 @@ async function read(id: string): Promise<Settings> {
     directory = getArchiveStore().location();
   } catch (error) {
     if (!(error instanceof Error && 'code' in error)) throw error;
-    // Settings reports an unavailable directory without blocking confirmed deletion.
+    // Keep the settings and last result available even when the volume is offline.
     directory = null;
   }
-  if (
-    state.mode === 'archive' &&
-    (!state.homeArchive || !directory || directory !== state.directory)
-  )
-    state.enabled = false;
   return {
     ...state,
+    enabled:
+      state.enabled &&
+      (!state.zone ||
+        (state.mode === 'archive' &&
+          !!state.homeArchive &&
+          !!directory &&
+          directory === state.directory)),
     directory,
     directoryId: null,
     temporaryArchive: undefined,
@@ -162,26 +175,23 @@ export function startMaintenance(
     const attachmentsAvailable = !!getArchiveStore().attachments;
     return {
       attachmentsAvailable,
-      policy: s.policy ?? {
-        conversations: true,
-        attachments: false,
-        conversationDays: 0,
-        attachmentDays: 14,
-        retentionDays: null,
-      },
+      previousSchedule: s.enabled && !s.zone,
       legacySweep:
-        !s.policy && attachmentsAvailable && legacy !== 'off'
+        !s.policy &&
+        s.zone === undefined &&
+        attachmentsAvailable &&
+        legacy !== 'off'
           ? legacy
           : undefined,
       stage,
       revision: s.revision,
-      enabled: s.enabled,
+      enabled: s.enabled && !!s.zone,
       time: s.time,
-      mode: s.mode,
+      mode: 'archive',
       directory: s.directory,
       last: s.last,
       running: !!running,
-      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      zone: s.zone ?? '',
     };
   }
 
@@ -191,10 +201,6 @@ export function startMaintenance(
     day?: string,
     preview = false,
   ) {
-    if (state.mode === 'delete' && !state.deleteConfirmed)
-      throw new Error('Deletion not confirmed');
-    if (state.policy?.attachments && !getArchiveStore().attachments)
-      throw new Error('Attachment maintenance unavailable');
     const current = day
       ? await save(id, { ...state, scheduledDay: day })
       : state;
@@ -245,19 +251,24 @@ export function startMaintenance(
     try {
       const state = active ? await read(active.id) : null;
       if (stop.signal.aborted || diskWorkspace()?.id !== active?.id) return;
-      const { day, time } = localMinute(now);
       if (
         changed &&
         active &&
         state &&
         allowed() &&
         state.enabled &&
-        state.time === time &&
-        state.scheduledDay !== day &&
+        state.zone &&
         Math.floor(Date.now() / 60000) === next
-      )
-        await start(active.id, state, day);
-      if (oldPass && (!state?.policy || !getArchiveStore().attachments)) {
+      ) {
+        const { day, time } = localMinute(now, state.zone);
+        if (state.time === time && state.scheduledDay !== day)
+          await start(active.id, state, day);
+      }
+      if (
+        oldPass &&
+        ((!state?.policy && state?.zone === undefined) ||
+          !getArchiveStore().attachments)
+      ) {
         await running;
         if (stop.signal.aborted || diskWorkspace()?.id !== active?.id) return;
         stage = 'attachments';
@@ -309,50 +320,19 @@ export function startMaintenance(
       const state = await read(id);
       if (action.revision !== state.revision || workspace()?.id !== id)
         throw new Error('Settings changed');
-      switch (action.action) {
-        case 'run':
-        case 'scan':
-          return await start(id, state, undefined, action.action === 'scan');
-        case 'configure':
-          if (
-            legacy !== 'off' &&
-            !state.policy &&
-            getArchiveStore().attachments &&
-            !action.confirmed
-          )
-            throw new Error('Schedule replacement not confirmed');
-          if (
-            (state.mode === 'delete' || action.policy.retentionDays !== null) &&
-            !action.confirmed
-          )
-            throw new Error('Deletion not confirmed');
-          if (state.mode === 'delete' && action.policy.retentionDays !== null)
-            throw new Error('Retention requires archiving');
-          if (action.policy.attachments && !getArchiveStore().attachments)
-            throw new Error('Attachment maintenance unavailable');
-          state.policy = action.policy;
-          state.enabled = false;
-          break;
-        case 'archive':
-          state.mode = 'archive';
-          if (state.policy) state.policy.retentionDays = null;
-          state.deleteConfirmed = false;
-          state.enabled = false;
-          break;
-        case 'delete':
-          if (!!state.policy?.attachments !== !!action.attachments)
-            throw new Error('Deletion scope not confirmed');
-          state.mode = 'delete';
-          if (state.policy) state.policy.retentionDays = null;
-          state.deleteConfirmed = action.confirmed;
-          state.enabled = false;
-          break;
-        case 'schedule':
-          state.time = action.time;
-          state.enabled = action.enabled;
-          break;
-      }
-      if (state.mode === 'archive' && state.enabled && !state.directory)
+      if (action.action === 'scan')
+        return await start(id, state, undefined, true);
+      // Do not carry forward permission for direct deletion or expand a legacy schedule.
+      if (!state.zone) state.enabled = false;
+      state.mode = 'archive';
+      state.deleteConfirmed = false;
+      state.policy = undefined;
+      state.zone ??= '';
+      if (action.action === 'cleanup') return await start(id, state);
+      state.time = action.time;
+      state.zone = action.zone;
+      state.enabled = action.enabled;
+      if (state.enabled && !state.directory)
         throw new Error('Archive unavailable');
       return view(await save(id, state));
     } finally {
