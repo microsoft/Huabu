@@ -18,6 +18,7 @@ import {
   latestAcceptanceSeq,
   turnKey,
 } from './agentTurnRegistry';
+import { hasPendingSteer } from './agentTurnSteer';
 
 import type { ChatSession } from './useChatSession';
 import type { QueuedAgentTurn } from '@/store/chatStore';
@@ -60,7 +61,8 @@ export async function refreshServerInbox(
   const waiting = visibleQueue(thread, ownerCanvasId).filter(
     ({ attempt }) => attempt.serverOwned && attempt.steerAmbiguous,
   );
-  await Promise.all(
+  // Keep the shared refresh in flight until every sibling check has finished.
+  const results = await Promise.allSettled(
     waiting.map(async ({ id, attempt }) => {
       const status = await agentApi.messageStatus(
         threadId,
@@ -107,6 +109,8 @@ export async function refreshServerInbox(
         chat.removeQueuedTurn(threadId, attempt.id);
     }),
   );
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
   return snapshot;
 }
 
@@ -282,7 +286,7 @@ async function syncServerInbox(
             (message.status === 'pending' || message.status === 'dispatching'),
           steer:
             previous?.steer &&
-            !snapshot.paused &&
+            (!snapshot.paused || hasPendingSteer(message.id, key)) &&
             (message.status === 'pending' || message.status === 'dispatching'),
           inboxFailure:
             message.status === 'failed'

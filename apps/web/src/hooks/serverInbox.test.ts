@@ -2024,6 +2024,15 @@ describe('server-owned Inbox UI', () => {
     const operation = steerAgentTurn(session, 'a');
     mocks.get.mockResolvedValueOnce({
       revision: 2,
+      paused: true,
+      messages: [remote('a')],
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[threadId].queuedTurns[0].steer,
+    ).toBe(true);
+    mocks.get.mockResolvedValueOnce({
+      revision: 3,
       paused: false,
       messages: [],
     });

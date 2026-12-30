@@ -124,6 +124,7 @@ import {
   beginSteerAttempt,
   cancelSteerAttempts,
   endSteerAttempt,
+  markSteerReplied,
   endSteering,
   isPlainSteerTurn,
   resetSteerStateForTests,
@@ -1792,6 +1793,7 @@ export async function steerAgentTurn(
         turnId,
       );
       awaitingReply = false;
+      markSteerReplied(turnId);
       queued = result.outcome === 'queued' && !attempt.aborted;
       injected = result.outcome === 'injected';
       await refreshServerInbox(session);

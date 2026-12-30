@@ -171,7 +171,8 @@ describe('ThreadChatInput', () => {
     expect(agentInboxApi.steer).not.toHaveBeenCalled();
   });
 
-  it('shares the second receipt check when the first ambiguous row settles', async () => {
+  it.each([false, true])('shares polls on failure: %s', async (fails) => {
+    vi.useFakeTimers();
     const session = {
       threadId: 'two',
       canvasId: 'canvas',
@@ -208,6 +209,7 @@ describe('ThreadChatInput', () => {
       .spyOn(agentApi, 'messageStatus')
       .mockImplementation(async (threadId, _canvas, id) => {
         if (id === 'b') await gate.promise;
+        else if (fails) throw new Error('Receipt unavailable');
         return {
           threadId,
           requestId: id,
@@ -226,9 +228,16 @@ describe('ThreadChatInput', () => {
         </ChatSessionProvider>,
       ),
     );
-    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelectorAll('li')).toHaveLength(fails ? 2 : 1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(status).toHaveBeenCalledTimes(2);
     await act(async () => gate.resolve());
-    expect(container.querySelector('section')).toBeNull();
+    if (fails) {
+      expect(container.textContent).toContain('Receipt unavailable');
+      expect(container.querySelectorAll('li')).toHaveLength(1);
+    } else expect(container.querySelector('section')).toBeNull();
     expect(status).toHaveBeenCalledTimes(2);
   });
 
