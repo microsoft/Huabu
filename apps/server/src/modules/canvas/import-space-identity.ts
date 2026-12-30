@@ -219,10 +219,19 @@ export async function remapImportedSpace(
     }
   }
   const turnsPath = safeJoin(historyDirectory, 'chat_v2', 'turns.sqlite');
+  const metadataTables = ['turn_generations', 'jsonl_imports'];
   if (existsSync(turnsPath)) {
     const database = new DatabaseSync(turnsPath);
     try {
-      for (const table of ['turns', 'turn_generations', 'jsonl_imports']) {
+      if (
+        database
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_checkpoints'",
+          )
+          .get()
+      )
+        metadataTables.push('event_checkpoints');
+      for (const table of ['turns', ...metadataTables]) {
         for (const row of database
           .prepare(`SELECT DISTINCT thread_id FROM ${table}`)
           .all()) {
@@ -649,7 +658,7 @@ export async function remapImportedSpace(
           row.ordinal,
         );
       }
-      for (const table of ['turn_generations', 'jsonl_imports']) {
+      for (const table of metadataTables) {
         for (const row of database
           .prepare(`SELECT thread_id FROM ${table}`)
           .all()) {

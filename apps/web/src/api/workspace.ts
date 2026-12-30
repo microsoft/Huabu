@@ -6,11 +6,20 @@ import { routes } from './_routes';
 import { getElectronBridge } from '../hooks/useElectron';
 
 import type {
+  HistoryAction,
+  HistorySettings,
   PickFolderResult,
   WorkspaceDescriptor,
   WorkspaceInfo,
   WorkspacePathRequest,
 } from '@huabu/shared';
+
+export function conversationMaintenance(action?: HistoryAction) {
+  return apiFetch<HistorySettings>(routes.conversationMaintenance, {
+    ...(action ? { method: 'POST', json: action } : {}),
+    fallbackMessage: 'Could not access conversation maintenance',
+  });
+}
 
 // Re-export so call sites can keep importing the wire types from `../api/workspace`.
 export type {

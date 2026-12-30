@@ -20,6 +20,44 @@ import { z } from 'zod';
 
 import { workspaceRoleSchema } from './identity.js';
 
+export const historyResultSchema = z.object({
+  at: z.number(),
+  mode: z.enum(['archive', 'delete']),
+  completed: z.number(),
+  skipped: z.number(),
+  failed: z.number(),
+  bytes: z.number(),
+});
+export type HistoryResult = z.infer<typeof historyResultSchema>;
+const historyTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+export const historySettingsSchema = z.object({
+  revision: z.string(),
+  enabled: z.boolean(),
+  time: historyTime,
+  mode: z.enum(['archive', 'delete']),
+  directory: z.string().nullable(),
+  last: historyResultSchema.nullable(),
+  running: z.boolean(),
+  zone: z.string(),
+});
+export type HistorySettings = z.infer<typeof historySettingsSchema>;
+export const historyActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('run'), revision: z.string() }),
+  z.strictObject({ action: z.literal('archive'), revision: z.string() }),
+  z.strictObject({
+    action: z.literal('delete'),
+    confirmed: z.literal(true),
+    revision: z.string(),
+  }),
+  z.strictObject({
+    action: z.literal('schedule'),
+    enabled: z.boolean(),
+    time: historyTime,
+    revision: z.string(),
+  }),
+]);
+export type HistoryAction = z.infer<typeof historyActionSchema>;
+
 export const workspaceModeSchema = z.enum(['free', 'managed']);
 export type WorkspaceMode = z.infer<typeof workspaceModeSchema>;
 
@@ -28,6 +66,8 @@ export const workspaceCapabilitiesSchema = z.object({
   canChangeWorkspace: z.boolean(),
   /** Whether the server can show a native folder picker. */
   nativePicker: z.boolean(),
+  /** The owner can maintain Disk history even when the Workspace is locked. */
+  conversationMaintenance: z.boolean().optional(),
   /**
    * Whether Workspaces are switched and created by name rather than by
    * folder: each signed-in person has their own (Bubble mode). Absent from

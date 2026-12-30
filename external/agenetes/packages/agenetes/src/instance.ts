@@ -531,10 +531,18 @@ export function createAgenetesInstance(
     // — the suffix read, unchanged — and when a turn died before committing
     // it reaches back far enough to find it again.
     const fence = firstUncoveredSeq(persisted) - 1;
-    return materializeHistory(
-      persisted,
-      await eventLog.readRecords(namespace, threadId, fence),
-    );
+    const records = await eventLog.readRecords(namespace, threadId, fence);
+    // An idle file can have been checkpointed between these two snapshots.
+    if (
+      turnStore.checkpoint &&
+      ((await turnStore.checkpoint(namespace, threadId))?.through ?? 0) > fence
+    ) {
+      return materializeHistory(
+        await turnStore.list(namespace, threadId),
+        records,
+      );
+    }
+    return materializeHistory(persisted, records);
   };
 
   // Register the handle's up-report listener: persist the full snapshot

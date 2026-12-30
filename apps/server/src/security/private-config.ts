@@ -36,7 +36,7 @@ export function getConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(homedir(), '.huabu', 'servers', instance);
 }
 
-function assertPrivatePath(path: string, directory: boolean): void {
+export function assertPrivatePath(path: string, directory: boolean): void {
   const stat = lstatSync(path);
   if (
     stat.isSymbolicLink() ||

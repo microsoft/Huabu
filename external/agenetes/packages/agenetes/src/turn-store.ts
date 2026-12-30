@@ -28,6 +28,7 @@ import { threadIdentityKey } from '@agenetes/runtime';
 
 import { readJsonLines, sanitizeId } from './io.js';
 
+import type { CompactionPlan } from './compaction.js';
 import type { AgentTurn, Namespace } from '@agenetes/protocol';
 
 /**
@@ -38,12 +39,19 @@ import type { AgentTurn, Namespace } from '@agenetes/protocol';
  * empty range (`seqStart > seqEnd`). The fence is L2-internal.
  */
 export interface PersistedTurn {
+  /** Carried on the first record of a full snapshot for rehome and rollback. */
+  readonly checkpoint?: LogCheckpoint;
   /** The folded, immutable turn record (the only thing `history` exposes). */
   readonly turn: AgentTurn;
   /** First Tier-1 record this turn covers, normally its `turn_start`. */
   readonly seqStart: number;
   /** Last Tier-1 `seq` this turn covers — the fence for the next tail. */
   readonly seqEnd: number;
+}
+
+export interface LogCheckpoint {
+  through: number;
+  lastActivity: number;
 }
 
 export interface TurnStorePageOptions {
@@ -151,6 +159,10 @@ export function groupPersistedTurns(
  * change.
  */
 export interface TurnStore {
+  checkpoint?(
+    namespace: Namespace,
+    threadId: string,
+  ): LogCheckpoint | undefined | Promise<LogCheckpoint | undefined>;
   /** Optional targeted lookup; required by historyTurn, not by full history. */
   get?(
     namespace: Namespace,
@@ -420,6 +432,11 @@ export class FileTurnStore implements TurnStore {
       CREATE TABLE IF NOT EXISTS jsonl_imports (
         thread_id TEXT PRIMARY KEY
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS event_checkpoints (
+        thread_id TEXT PRIMARY KEY,
+        through INTEGER NOT NULL CHECK(through > 0),
+        last_activity INTEGER NOT NULL
+      ) STRICT;
     `);
     this.#databases.set(filename, database);
     return database;
@@ -550,17 +567,95 @@ export class FileTurnStore implements TurnStore {
 
   list(namespace: Namespace, threadId: string): PersistedTurn[] {
     const database = this.#prepare(namespace, threadId);
+    const checkpoint = this.checkpoint(namespace, threadId);
     return database
       .prepare(
         `SELECT seq_start, seq_end, turn_json FROM turns
          WHERE thread_id = ? ORDER BY ordinal`,
       )
       .all(threadId)
-      .map((row) => ({
+      .map((row, index) => ({
+        ...(index === 0 && checkpoint ? { checkpoint } : {}),
         turn: JSON.parse(String(row['turn_json'])) as AgentTurn,
         seqStart: Number(row['seq_start']),
         seqEnd: Number(row['seq_end']),
       }));
+  }
+
+  checkpoint(
+    namespace: Namespace,
+    threadId: string,
+  ): LogCheckpoint | undefined {
+    const row = this.#database(namespace)
+      .prepare(
+        'SELECT through, last_activity FROM event_checkpoints WHERE thread_id = ?',
+      )
+      .get(threadId);
+    return row
+      ? {
+          through: Number(row.through),
+          lastActivity: Number(row.last_activity),
+        }
+      : undefined;
+  }
+
+  /** Only the paired file event store may retire the matching event snapshot. */
+  commitCheckpoint(
+    namespace: Namespace,
+    threadId: string,
+    plan: CompactionPlan,
+  ): boolean {
+    const db = this.#database(namespace);
+    if (existsSync(this.#legacyPath(namespace, threadId))) return false;
+    // NORMAL alone can lose the final WAL commit on power loss after unlink.
+    db.exec('PRAGMA synchronous = FULL');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (
+          this.#generation(db, threadId) !== plan.generation ||
+          this.#count(db, threadId) !== plan.count ||
+          (this.checkpoint(namespace, threadId)?.through ?? 0) !== plan.previous
+        ) {
+          db.exec('ROLLBACK');
+          return false;
+        }
+        if (plan.repairs.length) {
+          const move = db.prepare(
+            'UPDATE turns SET ordinal=? WHERE thread_id=? AND ordinal=?',
+          );
+          const insert = db.prepare(
+            'INSERT INTO turns(thread_id,ordinal,seq_start,seq_end,turn_json) VALUES (?,?,?,?,?)',
+          );
+          // Walk backwards so each new ordinal is free. Repair ordinals are
+          // positions in the final sequence, not the original table.
+          let shifted = plan.repairs.length;
+          for (let ordinal = plan.count; ordinal > 0 && shifted; ordinal--) {
+            while (
+              shifted &&
+              plan.repairs[shifted - 1]!.ordinal > ordinal + shifted - 1
+            )
+              shifted--;
+            if (shifted) move.run(ordinal + shifted, threadId, ordinal);
+          }
+          for (const r of plan.repairs)
+            insert.run(threadId, r.ordinal, r.seqStart, r.seqEnd, r.json);
+          db.prepare(
+            'UPDATE turn_generations SET generation=generation+1 WHERE thread_id=?',
+          ).run(threadId);
+        }
+        db.prepare(
+          'INSERT OR REPLACE INTO event_checkpoints VALUES (?,?,?)',
+        ).run(threadId, plan.through, plan.lastActivity);
+        db.exec('COMMIT');
+        return true;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    } finally {
+      db.exec('PRAGMA synchronous = NORMAL');
+    }
   }
 
   get(
@@ -711,6 +806,14 @@ export class FileTurnStore implements TurnStore {
     }));
     database.exec('SAVEPOINT replace_turn_log');
     try {
+      database
+        .prepare('DELETE FROM event_checkpoints WHERE thread_id=?')
+        .run(threadId);
+      const checkpoint = persisted[0]?.checkpoint;
+      if (checkpoint)
+        database
+          .prepare('INSERT INTO event_checkpoints VALUES (?,?,?)')
+          .run(threadId, checkpoint.through, checkpoint.lastActivity);
       database.prepare('DELETE FROM turns WHERE thread_id = ?').run(threadId);
       database
         .prepare(
@@ -744,6 +847,9 @@ export class FileTurnStore implements TurnStore {
     const database = this.#prepare(namespace, threadId);
     database.exec('SAVEPOINT delete_turn_log');
     try {
+      database
+        .prepare('DELETE FROM event_checkpoints WHERE thread_id=?')
+        .run(threadId);
       database.prepare('DELETE FROM turns WHERE thread_id = ?').run(threadId);
       database
         .prepare(

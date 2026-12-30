@@ -50,6 +50,7 @@ export const SERVER_RECORDS = {
   'user-agent-profiles': { personal: false },
   /** How a Bubble deployment admits people: automatic admission and the people it may not readmit (`identity/admission.ts`). */
   admission: { personal: false },
+  'conversation-maintenance': { personal: false },
 } as const satisfies Record<string, { readonly personal: boolean }>;
 
 export type ServerRecordName = keyof typeof SERVER_RECORDS;

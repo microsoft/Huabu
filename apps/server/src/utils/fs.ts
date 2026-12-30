@@ -77,7 +77,11 @@ export function resolveDirectChildPath(
 ): string {
   const baseResolved = path.resolve(base);
   const resolved = path.resolve(baseResolved, childName);
-  if (!resolved.startsWith(`${baseResolved}${path.sep}`)) {
+  // A volume root already ends in a separator (e.g. D:\Archives' parent).
+  const prefix = baseResolved.endsWith(path.sep)
+    ? baseResolved
+    : `${baseResolved}${path.sep}`;
+  if (resolved === baseResolved || !resolved.startsWith(prefix)) {
     throw new Error('Path must remain within its root directory');
   }
   if (

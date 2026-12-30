@@ -119,6 +119,29 @@ beforeEach(() => {
 });
 
 describe('workspace route state and activation', () => {
+  it('rejects remote maintenance, caller-supplied paths and unconfirmed deletion', async () => {
+    const app = await buildApp();
+    vi.stubEnv('DISPLAY', ':0');
+    const url = '/workspace/conversation-maintenance';
+    try {
+      expect(
+        (await app.inject({ url, remoteAddress: '192.0.2.1' })).statusCode,
+      ).toBe(403);
+      for (const payload of [
+        { action: 'pick', path: '/tmp', revision: 'a' },
+        { action: 'delete', revision: 'a' },
+      ]) {
+        expect(
+          (await app.inject({ url, method: 'POST', payload })).statusCode,
+        ).toBe(400);
+      }
+      workspaceState.managed = true;
+      expect((await app.inject({ url })).statusCode).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+      await app.close();
+    }
+  });
   it('returns configured workspace identity without exposing World metadata', async () => {
     workspaceState.configured = true;
     const app = await buildApp();

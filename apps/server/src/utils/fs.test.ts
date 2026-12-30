@@ -62,6 +62,15 @@ describe('readJsonStrict', () => {
 });
 
 describe('resolveDirectChildPath', () => {
+  it('accepts a folder directly on a volume but never the volume itself', () => {
+    const volume = path.parse(root).root;
+    expect(resolveDirectChildPath(volume, 'Archives')).toBe(
+      path.join(volume, 'Archives'),
+    );
+    for (const name of ['', '.', '..', 'folder/nested'])
+      expect(() => resolveDirectChildPath(volume, name)).toThrow();
+  });
+
   it('resolves a direct child beneath the root', () => {
     expect(resolveDirectChildPath(root, 'Space name')).toBe(
       path.join(root, 'Space name'),

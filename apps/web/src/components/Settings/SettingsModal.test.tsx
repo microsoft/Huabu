@@ -29,10 +29,25 @@ const mocks = vi.hoisted(() => ({
   capabilities: null as null | {
     canChangeWorkspace: boolean;
     namedWorkspaces?: boolean;
+    conversationMaintenance?: boolean;
   },
   desktopRole: null as null | 'home' | 'space',
   workspaceReady: true,
   openHomeFolderSettings: vi.fn(),
+  maintenance: vi.fn(async () => ({
+    revision: 'r1',
+    mode: 'archive',
+    directory: '/tmp/huabu/archive',
+    enabled: false,
+    time: '03:00',
+    zone: 'UTC',
+    running: false,
+    last: null,
+  })),
+}));
+
+vi.mock('../../api/workspace', () => ({
+  conversationMaintenance: mocks.maintenance,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -736,6 +751,30 @@ describe('the Home folder page', () => {
     ).find((button) => button.textContent === label);
   const open = () =>
     act(async () => root.render(<SettingsModal isOpen onClose={() => {}} />));
+
+  it('shows the managed archive location and retention warning without a path input or Workspace switching', async () => {
+    mocks.capabilities = {
+      canChangeWorkspace: false,
+      conversationMaintenance: true,
+    };
+    useIdentityStore.setState({
+      identity: {
+        provider: 'local',
+        principal: { principalId: 'local', kind: 'user' },
+        member: true,
+        owner: true,
+      },
+    });
+    mocks.requestedTab = 'workspace';
+    await open();
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).toBeNull();
+    expect(container.textContent).not.toContain('settings.history.pick');
+    expect(container.textContent).toContain('/tmp/huabu/archive');
+    expect(container.textContent).toContain('settings.history.directoryHint');
+    expect(container.querySelector('input[type=text]')).toBeNull();
+  });
 
   it('is offered only where the caller may change the Workspace', async () => {
     await open();
