@@ -725,15 +725,29 @@ describe('Inbox HTTP surface', () => {
     const stop = vi
       .spyOn(agentThreadService, 'stopAndWait')
       .mockResolvedValue({ stopped: true, acceptance: null });
-    vi.spyOn(agentInbox, 'authorizeTarget').mockRejectedValueOnce(
-      Object.assign(new Error('Agent is unavailable to this user'), {
+    const status = () =>
+      agentThreadService.messageStatus(
+        'canvas-inbox',
+        'thread-a',
+        'private-steer',
+      );
+    vi.spyOn(agentInbox, 'authorizeTarget').mockImplementationOnce(async () => {
+      expect(await status()).toMatchObject({
+        status: 'queued',
+        steerPending: true,
+      });
+      expect(agentInbox.isSteering('canvas-inbox', 'thread-a', 'other')).toBe(
+        false,
+      );
+      throw Object.assign(new Error('Agent is unavailable to this user'), {
         statusCode: 403,
-      }),
-    );
+      });
+    });
     const url =
       '/api/agent/inbox/thread-a/messages/private-steer/steer?canvasId=canvas-inbox';
     const refused = await server.inject({ method: 'POST', url });
     expect(refused.statusCode, refused.body).toBe(403);
+    expect(await status()).not.toHaveProperty('steerPending');
     expect(await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).toEqual(
       before,
     );

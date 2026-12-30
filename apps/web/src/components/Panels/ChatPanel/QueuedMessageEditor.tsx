@@ -17,9 +17,11 @@ import type { visibleQueue } from '@/store/chatDelivery';
 
 export function QueuedMessageEditor({
   message,
+  onSavingChange,
   onClose,
 }: {
   message: ReturnType<typeof visibleQueue>[number];
+  onSavingChange: (busy: boolean) => void;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -48,6 +50,7 @@ export function QueuedMessageEditor({
   async function flush() {
     if (writing.current) return;
     writing.current = true;
+    onSavingChange(true);
     try {
       while (pending.current) {
         const next = pending.current;
@@ -71,6 +74,7 @@ export function QueuedMessageEditor({
       toast(detail, { tone: 'danger' });
     } finally {
       writing.current = false;
+      onSavingChange(false);
     }
   }
   function change(next: typeof draft) {
@@ -79,8 +83,10 @@ export function QueuedMessageEditor({
       next.comments.some(({ quote }) => !quote.comment.trim()) ||
       (!next.content.trim() &&
         !next.comments.length &&
-        !prepared.attachments?.length &&
-        !prepared.invokedSkills?.length)
+        !(
+          serverOwned &&
+          (prepared.attachments?.length || prepared.invokedSkills?.length)
+        ))
     ) {
       setError(t('chat.queueEditEmpty'));
       return;

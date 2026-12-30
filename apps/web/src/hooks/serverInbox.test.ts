@@ -2175,6 +2175,19 @@ describe('server-owned Inbox UI', () => {
       requestId: 'refused-steer',
       received: true,
       status: 'queued',
+      steerPending: true,
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        .steerAmbiguous,
+    ).toBe(true);
+    mocks.messageStatus.mockResolvedValueOnce({
+      threadId: session.threadId,
+      messageId: 'refused-steer',
+      requestId: 'refused-steer',
+      received: true,
+      status: 'queued',
     });
     await refreshServerInbox(session);
     const thread = useChatStore.getState().threadsById[session.threadId];

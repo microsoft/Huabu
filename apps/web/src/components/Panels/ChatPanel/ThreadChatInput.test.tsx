@@ -171,6 +171,67 @@ describe('ThreadChatInput', () => {
     expect(agentInboxApi.steer).not.toHaveBeenCalled();
   });
 
+  it('shares the second receipt check when the first ambiguous row settles', async () => {
+    const session = {
+      threadId: 'two',
+      canvasId: 'canvas',
+      ownerCanvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 1,
+      paused: false,
+      messages: ['a', 'b'].map((id, sequence) => ({
+        id,
+        sequence,
+        threadId: session.threadId,
+        content: id,
+        source: 'chat',
+        status: 'pending',
+        createdAt: 1,
+      })),
+    });
+    await refreshServerInbox(session);
+    for (const id of ['a', 'b']) {
+      chat.promoteQueuedTurnToSteer(session.threadId, id);
+      chat.markQueuedTurnSteerAmbiguous(session.threadId, id);
+    }
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 2,
+      paused: false,
+      messages: [],
+    });
+    const gate = Promise.withResolvers<void>();
+    const status = vi
+      .spyOn(agentApi, 'messageStatus')
+      .mockImplementation(async (threadId, _canvas, id) => {
+        if (id === 'b') await gate.promise;
+        return {
+          threadId,
+          requestId: id,
+          messageId: id,
+          received: true,
+          status: 'accepted',
+        } as const;
+      });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    await act(async () => gate.resolve());
+    expect(container.querySelector('section')).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+
   it('edits a comment-only Chat row in place and serializes changes against the last acknowledgement', async () => {
     const session = {
       threadId: 'edit',
@@ -247,6 +308,11 @@ describe('ThreadChatInput', () => {
     act(() => fill('textarea[name="quoted-comment"]', 'Revised'));
     act(() => fill('[aria-label="chat.editQueued"]', 'Body'));
     expect(edit).toHaveBeenCalledOnce();
+    await act(async () =>
+      container?.querySelector<HTMLTextAreaElement>('form textarea')?.focus(),
+    );
+    act(() => summary()?.click());
+    expect(summary()?.getAttribute('aria-expanded')).toBe('false');
     await act(async () => response.resolve(snapshot(2, '', 'Revised')));
     expect(edit).toHaveBeenLastCalledWith('canvas', 'edit', 'a', {
       content: 'Body',
@@ -254,10 +320,13 @@ describe('ThreadChatInput', () => {
       expectedComments: ['Revised'],
       comments: [{ index: 0, comment: 'Revised' }],
     });
-    await act(async () =>
-      container?.querySelector<HTMLTextAreaElement>('form textarea')?.focus(),
-    );
     expect(summary()?.textContent).toContain('Body');
+    act(() => summary()?.click());
+    expect(
+      container.querySelector<HTMLTextAreaElement>(
+        '[aria-label="chat.editQueued"]',
+      )?.value,
+    ).toBe('Body');
     const thread = useChatStore.getState().threadsById.edit;
     expect(thread.queuedTurns[0].prepared.quotedComments?.[0]).toMatchObject({
       quote: 'Keep this quote',
@@ -342,6 +411,60 @@ describe('ThreadChatInput', () => {
       expect(container.textContent).toContain('next');
     },
   );
+
+  it('keeps the last sendable local text when only a Skill remains', () => {
+    const session = {
+      threadId: 'local',
+      canvasId: '',
+      ownerCanvasId: '',
+      conversationView: null,
+    };
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'local-row',
+      status: 'pending',
+      prepared: {
+        session,
+        inputKind: 'text',
+        content: 'Keep',
+        mode: 'operate',
+        agentBinding: { kind: 'internal' },
+        settings: { modelId: null, reasoningEffort: null },
+        invokedSkills: ['review'],
+        sources: { canvasId: '', canvasContext: { selectedNodes: [] } },
+      },
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    act(() =>
+      container
+        ?.querySelector<HTMLButtonElement>('li button[aria-expanded]')
+        ?.click(),
+    );
+    const field = container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="chat.editQueued"]',
+    );
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, '');
+      field?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'chat.queueEditEmpty',
+    );
+    expect(
+      useChatStore.getState().threadsById.local.queuedTurns[0].prepared.content,
+    ).toBe('Keep');
+  });
 
   it('renders queued snapshots as user messages with their full context without a reload warning', () => {
     const session = {

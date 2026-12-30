@@ -86,7 +86,11 @@ export async function refreshServerInbox(
           status.acceptance.threadId !== threadId)
       )
         throw new Error('Steer reconciliation returned no matching request');
-      if (record.placement === 'queue' && status.status === 'queued') {
+      if (
+        record.placement === 'queue' &&
+        status.status === 'queued' &&
+        !status.steerPending
+      ) {
         chat.clearQueuedTurnSteer(threadId, attempt.id);
         return;
       }

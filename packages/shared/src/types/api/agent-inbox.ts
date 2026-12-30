@@ -84,6 +84,7 @@ export const agentMessageStatusSchema = z.union([
     ]),
     acceptance: agentTurnAcceptedSchema.optional(),
     turnAccepted: z.literal(true).optional(),
+    steerPending: z.literal(true).optional(),
     error: z.string().optional(),
   }),
   z.object({

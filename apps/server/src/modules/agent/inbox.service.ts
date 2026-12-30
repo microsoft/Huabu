@@ -95,7 +95,10 @@ export class AgentInboxService {
   readonly store = new InboxStore();
   readonly automations = new AgentAutomationService(this);
   private readonly draining = new Set<string>();
-  private readonly steering = new Map<string, AbortController>();
+  private readonly steering = new Map<
+    string,
+    { id: string; controller: AbortController }
+  >();
   private readonly observers = new Map<string, Observer>();
   private readonly contexts = new Map<
     string,
@@ -605,8 +608,12 @@ export class AgentInboxService {
     this.contexts.delete(key);
   }
 
+  isSteering(canvasId: string, threadId: string, id: string): boolean {
+    return this.steering.get(this.key(canvasId, threadId))?.id === id;
+  }
+
   async pauseForStop(canvasId: string, threadId: string): Promise<void> {
-    this.steering.get(this.key(canvasId, threadId))?.abort(
+    this.steering.get(this.key(canvasId, threadId))?.controller.abort(
       Object.assign(new Error('Steer was interrupted by Stop'), {
         statusCode: 409,
       }),
@@ -626,7 +633,7 @@ export class AgentInboxService {
       });
     const controller = new AbortController();
     const { signal } = controller;
-    this.steering.set(key, controller);
+    this.steering.set(key, { id, controller });
     this.controllers.add(controller);
     let authorized = false;
     let claimed = false;

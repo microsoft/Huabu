@@ -90,13 +90,12 @@ export function ThreadChatInput({
   const checkInbox = useMemo(() => {
     let pending: ReturnType<typeof refreshServerInbox> | undefined;
     return (manual = false) => {
-      if (!ambiguousId) return refreshServerInbox(session, manual);
       pending ??= refreshServerInbox(session, manual).finally(() => {
         pending = undefined;
       });
       return pending;
     };
-  }, [session, ambiguousId]);
+  }, [session]);
   useEffect(() => {
     if (!hasServerInbox(session)) return;
     let active = true;
@@ -211,6 +210,7 @@ function MessageQueue({
   const queue = queuePresentation(turns, ownerCanvasId, controls);
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState<string>();
+  const [saving, setSaving] = useState<Set<string>>(() => new Set());
   const restoreFocus = useRef<string | undefined>(undefined);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -371,6 +371,7 @@ function MessageQueue({
             message.selectedNodeIds?.[0] ||
             t('chat.queuedMessages');
           const waiting = message.placement === 'awaitingSteer';
+          const savingEdit = saving.has(turn.id);
           return (
             <li
               key={message.id}
@@ -384,6 +385,14 @@ function MessageQueue({
               {expanded && editable ? (
                 <QueuedMessageEditor
                   message={message}
+                  onSavingChange={(busy) => {
+                    setSaving((current) => {
+                      const next = new Set(current);
+                      if (busy) next.add(turn.id);
+                      else next.delete(turn.id);
+                      return next;
+                    });
+                  }}
                   onClose={(restore) => {
                     if (restore) restoreFocus.current = message.id;
                     setOpen((current) =>
@@ -410,6 +419,8 @@ function MessageQueue({
                       size="sm"
                       className="text-fg-default h-10 w-full min-w-0 justify-start gap-2 rounded-xl pr-20 pl-3 text-left text-xs font-normal enabled:hover:bg-transparent [@media(hover:none)]:h-11 [@media(hover:none)]:pr-22"
                       aria-expanded={expanded}
+                      aria-busy={savingEdit}
+                      aria-disabled={savingEdit}
                       aria-label={`${t(
                         editable
                           ? 'chat.editQueued'
@@ -417,7 +428,10 @@ function MessageQueue({
                             ? 'chat.collapseQueuedMessage'
                             : 'chat.expandQueuedMessage',
                       )}: ${index + 1} · ${summary}`}
-                      onClick={() => setOpen(expanded ? undefined : message.id)}
+                      onClick={() => {
+                        if (!savingEdit)
+                          setOpen(expanded ? undefined : message.id);
+                      }}
                     >
                       <span className="text-fg-muted w-4 shrink-0 tabular-nums">
                         {index + 1}
