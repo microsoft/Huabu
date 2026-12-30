@@ -19,9 +19,10 @@
  * operation instead of silently redirecting it into the new workspace.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, lstatSync } from 'node:fs';
 import {
+  lstat,
   mkdir,
   readdir,
   readFile,
@@ -32,8 +33,10 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import { archiveFolder } from './archive-store.js';
 import {
   ARTIFACTS_DIR_NAME,
   HELD_DIR_NAME,
@@ -54,6 +57,7 @@ import {
 import { materializeBlobCopy } from '../blob/materialization.js';
 
 import type { CanvasDeletionTarget } from './canvas-dirs.js';
+import type { ArchiveTarget } from '../../ports/archive.js';
 import type {
   BlobInfo,
   BlobLease,
@@ -143,6 +147,67 @@ function isMissing(err: unknown): boolean {
   return (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 }
 
+// A generated-looking filename alone never gives us ownership of a file
+// someone put in the archive. Bind a private sidecar to this particular write.
+async function marker(file: string, destination = file): Promise<string> {
+  const info = await lstat(file, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n)
+    throw new Error('Expected a regular attachment');
+  const id = createHash('sha256')
+    .update(path.basename(destination))
+    .update(
+      `\0${info.dev}:${info.ino}:${info.birthtimeNs}:${info.mtimeNs}:${info.size}`,
+    )
+    .digest('hex');
+  return resolveDirectChildPath(path.dirname(destination), `.huabu-${id}`);
+}
+
+async function managed(file: string): Promise<boolean> {
+  const entry = lstatSync(await marker(file), { throwIfNoEntry: false });
+  return !!entry?.isFile() && entry.nlink === 1 && entry.size === 0;
+}
+
+async function publishAttachment(from: string, to: string, archive: boolean) {
+  if (lstatSync(to, { throwIfNoEntry: false }))
+    throw new Error('Attachment destination already exists');
+  const receipt = archive ? await marker(from, to) : null;
+  if (receipt)
+    await writeFile(receipt, '', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+  try {
+    await renameOverWithRetry(from, to);
+  } catch (err) {
+    if (receipt) await unlink(receipt);
+    throw err;
+  }
+}
+
+/** Verify destination bytes on disk, not just the stream passed to write(). */
+async function writeVerified(file: string, body: Readable | Buffer) {
+  const source = createHash('sha256');
+  const sink = createWriteStream(file, {
+    flags: 'wx',
+    mode: 0o600,
+    flush: true,
+  });
+  await pipeline(
+    Buffer.isBuffer(body) ? [body] : body,
+    new Transform({
+      transform(chunk, _encoding, done) {
+        source.update(chunk);
+        done(null, chunk);
+      },
+    }),
+    sink,
+  );
+  const copy = createHash('sha256');
+  for await (const chunk of createReadStream(file)) copy.update(chunk);
+  if (!source.digest().equals(copy.digest()))
+    throw new Error('Attachment copy verification failed');
+}
+
 class DiskBlobScope implements BlobScope {
   readonly #area: SpaceBlobArea;
   readonly #canvasId: string;
@@ -154,6 +219,7 @@ class DiskBlobScope implements BlobScope {
     canvasId: string,
     root: SpaceBlobRoot,
     private readonly deletionTarget?: SpaceBlobDeletionTarget,
+    private readonly maintenance?: ArchiveTarget | 'legacy',
   ) {
     this.#area = area;
     this.#canvasId = canvasId;
@@ -173,12 +239,30 @@ class DiskBlobScope implements BlobScope {
     }
   }
 
-  #placement(): ScopePlacement {
+  get #archived() {
+    return this.#area === 'held' && typeof this.maintenance === 'object';
+  }
+
+  #placement(area = this.#area, create = false): ScopePlacement {
     this.#assertActiveWorkspace();
     // Resolve once per operation, before its first await. Every later path in
     // that operation is derived from this absolute directory, so a workspace
     // switch cannot combine a temp in A with a destination in B.
-    return scopePlacement(this.#area, this.#root(this.#canvasId));
+    if (this.maintenance && this.maintenance !== 'legacy' && area === 'held')
+      return {
+        directory: archiveFolder(this.maintenance, 'attachments', create),
+        members: null,
+      };
+    const root = this.#root(this.#canvasId);
+    const placement = scopePlacement(area, root);
+    if (this.maintenance) {
+      for (const dir of [root, placement.directory]) {
+        const entry = lstatSync(dir, { throwIfNoEntry: false });
+        if (entry && !entry.isDirectory())
+          throw new Error('Invalid attachment directory');
+      }
+    }
+    return placement;
   }
 
   /** Names this scope owns in `dir`, given what is actually there. */
@@ -218,8 +302,14 @@ class DiskBlobScope implements BlobScope {
   async #headAt(dir: string, name: string): Promise<BlobInfo | null> {
     const safe = normalizeBlobName(name);
     try {
-      const stats = await stat(blobPath(dir, safe));
+      const file = blobPath(dir, safe);
+      const stats = this.maintenance ? await lstat(file) : await stat(file);
       if (!stats.isFile()) return null;
+      if (
+        this.maintenance &&
+        (stats.nlink !== 1 || (this.#archived && !(await managed(file))))
+      )
+        return null;
       return {
         name: safe,
         size: stats.size,
@@ -243,7 +333,7 @@ class DiskBlobScope implements BlobScope {
    * no per-key delete to clean up.
    */
   async put(name: string, body: Readable | Buffer): Promise<BlobInfo> {
-    const placement = this.#placement();
+    const placement = this.#placement(this.#area, true);
     const safe = this.#assertMember(placement, name);
     const dir = placement.directory;
     await mkdir(dir, { recursive: true });
@@ -252,7 +342,9 @@ class DiskBlobScope implements BlobScope {
     const temp = path.join(dir, `${TEMP_PREFIX}${randomUUID()}`);
 
     try {
-      if (Buffer.isBuffer(body)) {
+      if (this.maintenance) {
+        await writeVerified(temp, body);
+      } else if (Buffer.isBuffer(body)) {
         await writeFile(temp, body);
       } else {
         await pipeline(body, createWriteStream(temp));
@@ -261,7 +353,11 @@ class DiskBlobScope implements BlobScope {
       // describes the bytes we wrote rather than whatever a concurrent
       // writer may have put at `full` by the time we look.
       const stats = await stat(temp);
-      await serializePublish(full, () => renameOverWithRetry(temp, full));
+      await serializePublish(full, () =>
+        this.maintenance
+          ? publishAttachment(temp, full, this.#archived)
+          : renameOverWithRetry(temp, full),
+      );
       return {
         name: safe,
         size: stats.size,
@@ -297,6 +393,8 @@ class DiskBlobScope implements BlobScope {
   async read(name: string): Promise<Buffer | null> {
     const placement = this.#placement();
     const safe = this.#assertMember(placement, name);
+    if (this.maintenance && !(await this.#headAt(placement.directory, safe)))
+      return null;
     try {
       return await readFile(blobPath(placement.directory, safe));
     } catch (err) {
@@ -333,6 +431,8 @@ class DiskBlobScope implements BlobScope {
   }
 
   async delete(name: string): Promise<boolean> {
+    if (this.maintenance)
+      throw new Error('Attachment deletion must be conditional');
     const placement = this.#placement();
     const safe = this.#assertMember(placement, name);
     try {
@@ -352,7 +452,9 @@ class DiskBlobScope implements BlobScope {
       const current = await this.#headAt(placement.directory, safe);
       if (!current || current.updatedAt !== updatedAt) return false;
       try {
+        const receipt = this.#archived ? await marker(full) : null;
         await unlink(full);
+        if (receipt) await unlink(receipt);
         return true;
       } catch (err) {
         if (isMissing(err)) return false;
@@ -367,8 +469,8 @@ class DiskBlobScope implements BlobScope {
    * no free space but an entry.
    */
   async canMoveTo(to: MovableBlobArea): Promise<boolean> {
-    const from = this.#placement();
-    const toDir = scopePlacement(to, this.#root(this.#canvasId)).directory;
+    const from = this.#placement(this.#area, true);
+    const toDir = this.#placement(to, true).directory;
     const name = `${TEMP_PREFIX}${randomUUID()}`;
     const probe = path.join(from.directory, name);
     const landed = path.join(toDir, name);
@@ -398,7 +500,7 @@ class DiskBlobScope implements BlobScope {
   ): Promise<boolean> {
     const placement = this.#placement();
     const safe = this.#assertMember(placement, name);
-    const toDir = scopePlacement(to, this.#root(this.#canvasId)).directory;
+    const toDir = this.#placement(to, true).directory;
     const full = blobPath(placement.directory, safe);
     const landed = blobPath(toDir, safe);
     await mkdir(toDir, { recursive: true });
@@ -410,9 +512,17 @@ class DiskBlobScope implements BlobScope {
         // the hold in `held` runs from now, not from the age that got the
         // file set aside. Done first, so a failure leaves the file in place
         // and merely younger.
-        const now = new Date();
-        await utimes(full, now, now);
-        await renameOverWithRetry(full, landed);
+        if (!this.maintenance || to === 'held') {
+          const now = new Date();
+          await utimes(full, now, now);
+        }
+        if (this.maintenance) {
+          const receipt = this.#archived ? await marker(full) : null;
+          await serializePublish(landed, () =>
+            publishAttachment(full, landed, to === 'held'),
+          );
+          if (receipt) await unlink(receipt);
+        } else await renameOverWithRetry(full, landed);
         return true;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException | null)?.code;
@@ -423,6 +533,8 @@ class DiskBlobScope implements BlobScope {
   }
 
   async deleteAll(): Promise<void> {
+    if (this.maintenance)
+      throw new Error('Attachment archive is outside Space deletion');
     this.#assertActiveWorkspace();
     let root: string;
     if (this.deletionTarget) {
@@ -475,6 +587,15 @@ export class DiskBlobStore implements BlobStore {
   }
 
   async close(): Promise<void> {}
+
+  attachmentScopes(target: ArchiveTarget) {
+    const pair = (mode: ArchiveTarget | 'legacy') => {
+      const scope = (area: MovableBlobArea): BlobScope =>
+        new DiskBlobScope(area, target.canvasId, this.#root, undefined, mode);
+      return { artifacts: scope('artifacts'), held: scope('held') };
+    };
+    return { ...pair(target), legacy: pair('legacy') };
+  }
 
   space(canvasId: string): SpaceBlobs {
     const scope = (area: SpaceBlobArea): BlobScope =>

@@ -10,7 +10,7 @@ import {
   type CompactionPlan,
 } from '@agenetes/agenetes';
 
-import { archiveEvents, type ArchiveTarget } from './archive.js';
+import { archiveEvents, type ArchiveTarget } from '../../storage/index.js';
 import { serveWorkerJobs } from '../../web/worker-protocol.js';
 
 export interface Inspection {
@@ -63,7 +63,14 @@ serveWorkerJobs<Inspection, Inspected | null>(
     }
     const bytes = statSync(file).size;
     const copy = archive
-      ? archiveEvents(archive, file, threadId, plan.through, pace)
+      ? archiveEvents(
+          archive,
+          file,
+          threadId,
+          plan.through,
+          pace,
+          compactionFileStamp,
+        )
       : undefined;
     if (compactionFileStamp(file) !== stamp) return null;
     return { plan, bytes, archive: copy };

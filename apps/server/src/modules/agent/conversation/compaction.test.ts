@@ -12,6 +12,7 @@ import {
   readFileSync,
   readdirSync,
   writeFileSync,
+  utimesSync,
   existsSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,14 +20,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { FileEventLogStore } from '@agenetes/agenetes';
+import { compactionFileStamp, FileEventLogStore } from '@agenetes/agenetes';
 import fastify from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { historyActionSchema } from '@huabu/shared';
 
-import { authorizeArchive, archiveEvents, directoryId } from './archive.js';
-import * as archive from './archive.js';
 import { compactConversations } from './compaction.js';
 import { startMaintenance } from './maintenance.js';
 import {
@@ -37,8 +36,15 @@ import {
 import { safeJoin } from '../../../utils/fs.js';
 import { createLocalIdentityService } from '../../identity/local.js';
 import { setRequestIdentity } from '../../identity/request.js';
+import * as archive from '../../storage/backends/disk/archive-store.js';
+import {
+  authorizeArchive,
+  archiveEvents,
+  directoryId,
+} from '../../storage/backends/disk/archive-store.js';
 import {
   getServerRecords,
+  space,
   withSpaceDirHandlesReleased,
 } from '../../storage/index.js';
 import {
@@ -281,6 +287,7 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
     'idle',
     1,
     () => {},
+    compactionFileStamp,
   );
   linkSync(
     copy.dest,
@@ -289,6 +296,7 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
       'HuabuArchives',
       'workspace',
       canvasId,
+      'conversations',
       'idle',
       '.a14c725d-6148-47bc-8849-f1a7ea26c983.partial',
     ),
@@ -304,7 +312,16 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
       .completed,
   ).toBe(1);
   expect(
-    readdirSync(safeJoin(temp, 'HuabuArchives', 'workspace', canvasId, 'idle')),
+    readdirSync(
+      safeJoin(
+        temp,
+        'HuabuArchives',
+        'workspace',
+        canvasId,
+        'conversations',
+        'idle',
+      ),
+    ).filter((name) => name.endsWith('.events.jsonl')),
   ).toHaveLength(2);
 });
 
@@ -328,6 +345,7 @@ it('never falls back to deletion for a changed target or conflicting archive', a
     'idle',
     1,
     () => {},
+    compactionFileStamp,
   );
   writeFileSync(copy.dest, 'conflict');
   for (const directoryId of [target.directoryId, 'changed']) {
@@ -409,6 +427,134 @@ it('defaults off, requires consent, runs manually without a schedule and skips m
     await app.close();
   }
 });
+
+it('requires explicit takeover and does not extend legacy deletion consent to attachments', async () => {
+  await setup();
+  vi.stubEnv('HUABU_ARTIFACT_SWEEP', 'report');
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(new Date(2026, 1, 1, 12, 0));
+  const app = fastify();
+  const mentions = vi.fn(async () => new Map<string, string>());
+  const maintenance = startMaintenance(app, {
+    mentions,
+    stamps: async () => new Map(),
+    stale: async () => ({ threads: new Map(), undated: 0 }),
+    remove: async () => false,
+  });
+  await app.ready();
+  try {
+    const { revision, legacySweep } = await maintenance();
+    expect(legacySweep).toBe('report');
+    const configure = {
+      action: 'configure',
+      revision,
+      policy: {
+        conversations: false,
+        attachments: true,
+        conversationDays: 0,
+        attachmentDays: 14,
+        retentionDays: null,
+      },
+    } as const;
+    await expect(maintenance(configure)).rejects.toThrow('replacement');
+    const adopted = await maintenance({ ...configure, confirmed: true });
+    expect(adopted.legacySweep).toBeUndefined();
+    await expect(
+      maintenance({
+        action: 'delete',
+        confirmed: true,
+        revision: adopted.revision,
+      }),
+    ).rejects.toThrow('scope');
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(async () => {
+      await maintenance({
+        action: 'schedule',
+        revision: adopted.revision,
+        time: '03:00',
+        enabled: false,
+      });
+    });
+    expect(mentions).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+  }
+});
+
+it('previews both cleaners without writing, then expires only verified managed copies', async () => {
+  const ns = await setup();
+  const app = fastify();
+  const maintenance = startMaintenance(app);
+  await app.ready();
+  const day = 86_400_000;
+  const name = 'artifact-first000-0000-4000-8000-000000000000.png';
+  try {
+    await events.appendTurnStart(ns, 'scan', null);
+    await space(canvasId).artifacts.put(name, Buffer.from('abc'));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + day * 16);
+    const { revision, directory } = await maintenance();
+    if (!directory) throw new Error('Expected archive path');
+    const policy = {
+      conversations: true,
+      attachments: true,
+      conversationDays: 7,
+      attachmentDays: 14,
+      retentionDays: 30,
+    };
+    const configure = { action: 'configure', revision, policy } as const;
+    expect(historyActionSchema.safeParse(configure).success).toBe(false);
+    await expect(maintenance(configure)).rejects.toThrow('confirmed');
+    await maintenance({ ...configure, confirmed: true });
+    async function run(action: 'run' | 'scan') {
+      await maintenance({ action, revision: (await maintenance()).revision });
+      await vi.waitFor(
+        async () => expect((await maintenance()).running).toBe(false),
+        { timeout: 10000 },
+      );
+      return (await maintenance()).last;
+    }
+    const both = {
+      completed: 2,
+      failed: 0,
+      attachments: { completed: 1, bytes: 3 },
+      conversations: { completed: 1 },
+    };
+    expect(await run('scan')).toMatchObject({ ...both, preview: true });
+    expect(existsSync(directory)).toBe(false);
+    expect(await events.readRecords(ns, 'scan')).toHaveLength(1);
+    expect(await space(canvasId).artifacts.head(name)).not.toBeNull();
+    expect(await run('run')).toMatchObject({ ...both, preview: false });
+    const root = safeJoin(directory, 'HuabuArchives', revision, canvasId);
+    const thread = safeJoin(root, 'conversations', 'scan');
+    const attachment = safeJoin(root, 'attachments', name);
+    const archived = readdirSync(thread).find((file) =>
+      file.endsWith('.events.jsonl'),
+    );
+    if (!archived) throw new Error('Missing archived log');
+    const copy = safeJoin(thread, archived);
+    const foreign = safeJoin(thread, `42-${'a'.repeat(64)}.events.jsonl`);
+    writeFileSync(foreign, 'unmanaged');
+    utimesSync(foreign, 1, 1);
+    expect(readFileSync(attachment, 'utf8')).toBe('abc');
+    vi.setSystemTime(Date.now() + day * 31);
+    expect(await run('scan')).toMatchObject({
+      preview: true,
+      expired: { count: 2 },
+    });
+    expect(existsSync(copy)).toBe(true);
+    expect(existsSync(attachment)).toBe(true);
+    expect(await run('run')).toMatchObject({
+      expired: { count: 2 },
+      failed: 0,
+    });
+    expect(existsSync(copy)).toBe(false);
+    expect(existsSync(attachment)).toBe(false);
+    expect(readFileSync(foreign, 'utf8')).toBe('unmanaged');
+  } finally {
+    await app.close();
+  }
+}, 30000);
 
 it('defers a repair exceeding the foreground transaction budget', async () => {
   const ns = await setup();

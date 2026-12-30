@@ -42,7 +42,7 @@
  * agent or a person, possibly to be loaded by a page under a name computed at
  * run time, and this module cannot tell.
  *
- * A pass also removes the conversations nobody can reach — owned by no node
+ * Outside Disk maintenance, a pass also removes the conversations nobody can reach — owned by no node
  * and unused for {@link SweepOptions.unusedAgeMs}. They are found first and
  * left out of what counts as use, so what only they mentioned goes with them
  * (see `agent/conversation/stale-conversations.ts`). One that turns out to be
@@ -71,8 +71,10 @@ import { InboxStore } from '../../agent/inbox-store.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
+  getArchiveStore,
   getStructuredStore,
   space,
+  type ArchiveTarget,
   type BlobInfo,
   type BlobScope,
 } from '../../storage/index.js';
@@ -171,6 +173,11 @@ export interface SweepOptions {
   readonly unusedAgeMs: number;
   /** How long a set-aside artifact waits before it is deleted. */
   readonly holdMs: number;
+  /** Disk maintenance retains all conversations and never expires legacy holds. */
+  readonly maintenance?: {
+    readonly target: Omit<ArchiveTarget, 'canvasId'>;
+    readonly permanent: boolean;
+  };
   readonly signal?: AbortSignal;
   readonly now?: () => number;
 }
@@ -193,7 +200,7 @@ export interface SweepReport {
   setAside: SweepTally;
   /** Moved from `held` back to `artifacts`, being in use again. */
   restored: SweepTally;
-  /** Deleted from `held`. */
+  /** Expired from `held` or permanently deleted from `artifacts`. */
   deleted: SweepTally;
   /** Left in `held`, waiting out the hold. */
   waiting: SweepTally;
@@ -430,15 +437,18 @@ async function feedSpace(
   conversations: SweepConversations,
   report: SweepReport,
   seen: Seen,
-  before: number,
+  before: number | null,
   signal: AbortSignal | undefined,
 ): Promise<SpaceRead | null> {
   const read = await feedSpaceState(canvasId, scanner);
   if (!read) return null;
-  const found = await conversations.stale(canvasId, new Set(read.threadIds), {
-    before,
-    signal,
-  });
+  const found =
+    before === null
+      ? { threads: new Map<string, string>(), undated: 0 }
+      : await conversations.stale(canvasId, new Set(read.threadIds), {
+          before,
+          signal,
+        });
   report.conversationsUndated += found.undated;
   const stamps = await conversations.mentions(canvasId, scanner, {
     skip: new Set(found.threads.keys()),
@@ -494,10 +504,16 @@ async function removeStale(
   return removed;
 }
 
+interface SweepScopes {
+  readonly artifacts: BlobScope;
+  readonly held: BlobScope;
+}
+
 interface SpaceBlobsFound {
   readonly canvasId: string;
+  readonly scopes: SweepScopes;
   readonly artifacts: readonly BlobInfo[];
-  readonly held: readonly BlobInfo[];
+  readonly held: readonly { blob: BlobInfo; scopes: SweepScopes }[];
 }
 
 /**
@@ -600,14 +616,13 @@ function createTextFollower(
   return async () => {
     for (;;) {
       let progressed = false;
-      for (const { canvasId, artifacts, held } of found) {
-        const blobs = space(canvasId);
+      for (const { canvasId, artifacts, held, scopes: blobs } of found) {
         const live = new Set(artifacts.map((blob) => blob.name));
         const candidates = [
           ...artifacts.map((blob) => ({ blob, scope: blobs.artifacts })),
           ...held
-            .filter((blob) => !live.has(blob.name))
-            .map((blob) => ({ blob, scope: blobs.held })),
+            .filter(({ blob }) => !live.has(blob.name))
+            .map(({ blob, scopes }) => ({ blob, scope: scopes.held })),
         ];
         for (const { blob, scope } of candidates) {
           const key = `${canvasId}\0${blob.name}`;
@@ -638,23 +653,35 @@ function createTextFollower(
   };
 }
 
+function discard(
+  scope: BlobScope,
+  blob: BlobInfo,
+  maintenance: SweepOptions['maintenance'],
+) {
+  return maintenance
+    ? scope.deleteIfUnchanged(blob.name, blob.updatedAt)
+    : scope.delete(blob.name);
+}
+
 /**
  * Copy one blob into another area, leaving the original where it is. Resolves
- * to whether the copy was made: not when the original is gone, or was
+ * to the copy, or null when the original is gone, or was
  * written again while it was copied, in which case the copy is dropped.
  */
 async function copy(
   from: BlobScope,
   to: BlobScope,
   blob: BlobInfo,
-): Promise<boolean> {
+  maintenance: SweepOptions['maintenance'],
+): Promise<BlobInfo | null> {
   const opened = await from.open(blob.name);
-  if (!opened) return false;
-  await to.put(blob.name, opened.body);
+  if (!opened) return null;
+  const written = await to.put(blob.name, opened.body);
   const current = await from.head(blob.name);
-  if (current?.updatedAt === blob.updatedAt) return true;
-  await to.delete(blob.name);
-  return false;
+  if (current?.updatedAt === blob.updatedAt && written.size === blob.size)
+    return written;
+  await discard(to, written, maintenance);
+  return null;
 }
 
 /** Whether a write failed because the disk has no room left. */
@@ -666,8 +693,10 @@ function isNoSpace(err: unknown): boolean {
  * Whether this Space can move blobs between `artifacts` and `held` by renaming
  * them, which needs no free space. A full disk is when that matters most.
  */
-async function movesInPlace(canvasId: string): Promise<boolean> {
-  const { artifacts, held } = space(canvasId);
+async function movesInPlace({
+  artifacts,
+  held,
+}: SweepScopes): Promise<boolean> {
   return (
     (await artifacts.canMoveTo?.('held')) === true &&
     (await held.canMoveTo?.('artifacts')) === true
@@ -679,14 +708,15 @@ async function movesInPlace(canvasId: string): Promise<boolean> {
  * disk too full even to create `held` leaves the file where it is, for the
  * next pass, and does not end this one.
  */
-async function renameAside(canvasId: string, blob: BlobInfo): Promise<boolean> {
+async function renameAside(
+  canvasId: string,
+  blob: BlobInfo,
+  artifacts: BlobScope,
+): Promise<boolean> {
   try {
     return (
-      (await space(canvasId).artifacts.moveIfUnchanged?.(
-        blob.name,
-        blob.updatedAt,
-        'held',
-      )) === true
+      (await artifacts.moveIfUnchanged?.(blob.name, blob.updatedAt, 'held')) ===
+      true
     );
   } catch (err) {
     if (!isNoSpace(err)) throw err;
@@ -701,14 +731,16 @@ async function renameAside(canvasId: string, blob: BlobInfo): Promise<boolean> {
 /** Something the final look at the Workspace decides about. */
 interface Pending {
   readonly canvasId: string;
+  readonly scopes: SweepScopes;
   readonly blob: BlobInfo;
   /**
    * `aside`: to be moved to `held`; `moved` says whether by renaming it when
    * decided, or by a copy made beforehand with the original still in place.
    * `expired`: waiting in `held`.
+   * `permanent`: delete directly from `artifacts` after the same second look.
    */
-  readonly kind: 'aside' | 'expired';
-  readonly moved?: 'rename' | 'copy';
+  readonly kind: 'aside' | 'expired' | 'permanent';
+  readonly moved?: 'rename' | BlobInfo;
 }
 
 /** The names of the files a pass handled in one Space, for the log. */
@@ -819,17 +851,26 @@ interface Inventory {
 async function listBlobs(
   canvasIds: readonly string[],
   signal: AbortSignal | undefined,
+  maintenance: SweepOptions['maintenance'],
 ): Promise<Inventory> {
   const found: SpaceBlobsFound[] = [];
+  const attachments = maintenance ? getArchiveStore().attachments : undefined;
+  if (maintenance && !attachments)
+    throw new Error('Attachment maintenance unavailable');
   const names = new Set<string>();
   let longestName = 0;
   for (const canvasId of canvasIds) {
     signal?.throwIfAborted();
-    const blobs = space(canvasId);
+    const blobs =
+      maintenance && attachments
+        ? attachments({ ...maintenance.target, canvasId })
+        : space(canvasId);
     const artifacts = await blobs.artifacts.list();
-    const held = await blobs.held.list();
-    found.push({ canvasId, artifacts, held });
-    for (const blob of [...artifacts, ...held]) {
+    const held: { blob: BlobInfo; scopes: SweepScopes }[] = [];
+    for (const scopes of 'legacy' in blobs ? [blobs, blobs.legacy] : [blobs])
+      for (const blob of await scopes.held.list()) held.push({ blob, scopes });
+    found.push({ canvasId, scopes: blobs, artifacts, held });
+    for (const blob of [...artifacts, ...held.map((item) => item.blob)]) {
       names.add(blob.name);
       longestName = Math.max(longestName, blob.name.length);
     }
@@ -839,6 +880,7 @@ async function listBlobs(
 
 /** What the second look at the Workspace needs of the pass that precedes it. */
 interface SecondLook {
+  readonly maintenance: SweepOptions['maintenance'];
   readonly canvasIds: readonly string[];
   readonly conversations: SweepConversations;
   /** What the pass saw of each conversation when it finished reading. */
@@ -869,7 +911,7 @@ async function decide(
     // Every name, not only the batch's, and listed afresh: a page that a node
     // took up or an upload that arrived since the pass read keeps its
     // images, whichever batch they are in.
-    const inventory = await listBlobs(look.canvasIds, signal);
+    const inventory = await listBlobs(look.canvasIds, signal, look.maintenance);
     const final = createMentionScanner(inventory.names);
     // What an unchanged conversation named is not read again, but a page it
     // named may have been edited since: its names are roots all the same.
@@ -899,37 +941,48 @@ async function decide(
         signal,
       )();
 
-    for (const { canvasId, blob, kind, moved } of batch) {
+    for (const { canvasId, blob, kind, moved, scopes: blobs } of batch) {
       signal?.throwIfAborted();
       // Each removal acts on the Workspace the pass started in.
       sameWorkspace();
-      const blobs = space(canvasId);
       const record = doneOf(done, canvasId);
       const unused = steady && !final.mentioned.has(blob.name);
-      if (kind === 'expired') {
-        if (unused && (await blobs.held.delete(blob.name))) {
+      if (kind !== 'aside') {
+        const scope = kind === 'expired' ? blobs.held : blobs.artifacts;
+        if (unused && (await discard(scope, blob, look.maintenance))) {
           add(report.deleted, blob);
           record.deleted.push(blob.name);
-        } else {
+        } else if (kind === 'expired') {
           add(report.waiting, blob);
         }
         continue;
       }
       // Written again since it was listed: the new bytes are not old, and
       // are not moved or removed.
-      if (
-        unused &&
-        (moved === 'rename'
-          ? await renameAside(canvasId, blob)
-          : await blobs.artifacts.deleteIfUnchanged(blob.name, blob.updatedAt))
-      ) {
+      if (!moved) continue;
+      let retired = false;
+      if (unused && moved === 'rename') {
+        retired = await renameAside(canvasId, blob, blobs.artifacts);
+      } else if (unused && moved !== 'rename') {
+        // The verified copy must still be present and owned at retirement.
+        if (
+          !look.maintenance ||
+          (await blobs.held.head(blob.name))?.updatedAt === moved.updatedAt
+        )
+          retired = await blobs.artifacts.deleteIfUnchanged(
+            blob.name,
+            blob.updatedAt,
+          );
+      }
+      if (retired) {
         add(report.setAside, blob);
         record.aside.push(blob.name);
         continue;
       }
       // A renamed file has no copy to drop: `held` may hold an older one
       // that the next pass reads like any other.
-      if (moved === 'copy') await blobs.held.delete(blob.name);
+      if (moved !== 'rename')
+        await discard(blobs.held, moved, look.maintenance);
     }
   });
 }
@@ -945,7 +998,7 @@ export async function sweepWorkspace(
   source: SweepConversations,
   options: SweepOptions,
 ): Promise<SweepReport> {
-  const { signal, mode, unusedAgeMs, holdMs } = options;
+  const { signal, mode, unusedAgeMs, holdMs, maintenance } = options;
   const now = (options.now ?? Date.now)();
   const report = emptyReport();
   const conversations = noteDamage(source, report);
@@ -958,7 +1011,11 @@ export async function sweepWorkspace(
   };
 
   const canvasIds = await getStructuredStore().spaces().listIds();
-  const { found, names, longestName } = await listBlobs(canvasIds, signal);
+  const { found, names, longestName } = await listBlobs(
+    canvasIds,
+    signal,
+    maintenance,
+  );
   for (const { artifacts } of found)
     for (const blob of artifacts) add(report.artifacts, blob);
   report.spaces = found.length;
@@ -978,7 +1035,7 @@ export async function sweepWorkspace(
       conversations,
       report,
       seen,
-      before,
+      maintenance ? null : before,
       signal,
     );
     if (!read) continue;
@@ -1048,17 +1105,24 @@ export async function sweepWorkspace(
   const judging = report.skippedSpaces === 0;
 
   const pending: Pending[] = [];
-  const putBack: { canvasId: string; blob: BlobInfo }[] = [];
-  for (const { canvasId, artifacts, held } of found) {
-    for (const blob of held) {
+  const putBack: { canvasId: string; blob: BlobInfo; scopes: SweepScopes }[] =
+    [];
+  for (const { canvasId, artifacts, held, scopes } of found) {
+    const live = new Set(artifacts.map((blob) => blob.name));
+    for (const { blob, scopes: source } of held) {
       if (used.has(blob.name)) {
-        putBack.push({ canvasId, blob });
+        if (!maintenance || !live.has(blob.name)) {
+          putBack.push({ canvasId, blob, scopes: source });
+          live.add(blob.name);
+        }
       } else if (
         judging &&
+        source === scopes &&
+        !maintenance?.permanent &&
         blob.updatedAt > 0 &&
         now - blob.updatedAt >= holdMs
       ) {
-        pending.push({ canvasId, blob, kind: 'expired' });
+        pending.push({ canvasId, blob, scopes, kind: 'expired' });
       } else {
         add(report.waiting, blob);
       }
@@ -1069,7 +1133,13 @@ export async function sweepWorkspace(
       if (!(blob.updatedAt > 0 && now - blob.updatedAt >= unusedAgeMs))
         add(report.recent, blob);
       else if (!GENERATED_NAME.test(blob.name)) add(report.foreign, blob);
-      else if (judging) pending.push({ canvasId, blob, kind: 'aside' });
+      else if (judging)
+        pending.push({
+          canvasId,
+          blob,
+          scopes,
+          kind: maintenance?.permanent ? 'permanent' : 'aside',
+        });
     }
   }
   const done = new Map<string, Done>();
@@ -1080,7 +1150,7 @@ export async function sweepWorkspace(
       doneOf(done, canvasId).restored.push(blob.name);
     }
     for (const { canvasId, blob, kind } of pending) {
-      if (kind === 'expired') {
+      if (kind !== 'aside') {
         add(report.deleted, blob);
         doneOf(done, canvasId).deleted.push(blob.name);
       } else {
@@ -1095,14 +1165,13 @@ export async function sweepWorkspace(
 
   // A file that is in use again goes back first: it is being served from
   // nowhere until it does.
-  for (const { canvasId, blob } of putBack) {
+  for (const { canvasId, blob, scopes: blobs } of putBack) {
     signal?.throwIfAborted();
     sameWorkspace();
-    const blobs = space(canvasId);
     // One in `artifacts` under the same name is the one in use: this is a
     // copy left by a pass that stopped half way.
     if (!(await blobs.artifacts.head(blob.name))) {
-      const rename = await movesInPlace(canvasId);
+      const rename = await movesInPlace(blobs);
       try {
         const back = rename
           ? await blobs.held.moveIfUnchanged?.(
@@ -1110,7 +1179,7 @@ export async function sweepWorkspace(
               blob.updatedAt,
               'artifacts',
             )
-          : await copy(blobs.held, blobs.artifacts, blob);
+          : await copy(blobs.held, blobs.artifacts, blob, maintenance);
         if (!back) continue;
       } catch (err) {
         if (!isNoSpace(err)) throw err;
@@ -1125,11 +1194,12 @@ export async function sweepWorkspace(
       doneOf(done, canvasId).restored.push(blob.name);
       // A rename leaves nothing behind in `held`.
       if (rename) continue;
-    }
-    await blobs.held.delete(blob.name);
+    } else if (maintenance) continue;
+    await discard(blobs.held, blob, maintenance);
   }
 
   const look: SecondLook = {
+    maintenance,
     canvasIds,
     conversations,
     seen,
@@ -1150,7 +1220,7 @@ export async function sweepWorkspace(
 
   // What has waited out its hold goes first: on a full disk that is what
   // makes room for the rest.
-  await decideAll(pending.filter((item) => item.kind === 'expired'));
+  await decideAll(pending.filter((item) => item.kind !== 'aside'));
 
   // A file is moved by renaming it where the Space's areas allow it, at the
   // moment it is decided. Elsewhere it is copied now, which is the slow part
@@ -1161,12 +1231,12 @@ export async function sweepWorkspace(
   const toMove: Pending[] = [];
   let outOfRoom = false;
   for (const item of pending) {
-    if (item.kind === 'expired') continue;
+    if (item.kind !== 'aside') continue;
     signal?.throwIfAborted();
     sameWorkspace();
     let rename = inPlace.get(item.canvasId);
     if (rename === undefined) {
-      rename = await movesInPlace(item.canvasId);
+      rename = await movesInPlace(item.scopes);
       inPlace.set(item.canvasId, rename);
     }
     if (rename) {
@@ -1174,10 +1244,15 @@ export async function sweepWorkspace(
       continue;
     }
     if (outOfRoom) continue;
-    const blobs = space(item.canvasId);
+    const blobs = item.scopes;
     try {
-      if (await copy(blobs.artifacts, blobs.held, item.blob))
-        toMove.push({ ...item, moved: 'copy' });
+      const copied = await copy(
+        blobs.artifacts,
+        blobs.held,
+        item.blob,
+        maintenance,
+      );
+      if (copied) toMove.push({ ...item, moved: copied });
     } catch (err) {
       if (!isNoSpace(err)) throw err;
       log.warn(

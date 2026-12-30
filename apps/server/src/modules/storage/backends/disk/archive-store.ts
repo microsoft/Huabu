@@ -15,20 +15,14 @@ import {
   writeFileSync,
   readdirSync,
 } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { compactionFileStamp } from '@agenetes/agenetes';
+import { assertPrivatePath } from '../../../../security/private-config.js';
+import { resolveDirectChildPath } from '../../../../utils/fs.js';
 
-import { assertPrivatePath } from '../../../security/private-config.js';
-import { resolveDirectChildPath } from '../../../utils/fs.js';
-
-export interface ArchiveTarget {
-  directory: string;
-  directoryId: string;
-  workspace: string;
-  canvasId: string;
-}
+import type { ArchiveTarget } from '../../ports/archive.js';
 
 export function directoryId(directory: string) {
   if (!path.isAbsolute(directory) || path.normalize(directory) !== directory)
@@ -60,17 +54,42 @@ export function archiveHome() {
   return homedir();
 }
 
-function privateChild(parent: string, name: string) {
+function privateChild(parent: string, name: string, create = true) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name))
+    throw new Error('Invalid archive identifier');
   const child = resolveDirectChildPath(parent, name);
   const existing = lstatSync(child, { throwIfNoEntry: false });
   if (existing?.isSymbolicLink()) throw new ArchiveLinkError();
   if (!existing) {
+    if (!create) return child;
     mkdirSync(child, { mode: 0o700 });
+    syncDirectory(parent);
   }
   assertPrivatePath(child, true);
   directoryId(child);
-  syncDirectory(parent);
   return child;
+}
+
+export function archiveFolder(
+  target: ArchiveTarget,
+  kind: 'attachments' | 'conversations',
+  create: boolean,
+) {
+  let dir = target.directory;
+  if (
+    target.directoryId
+      ? directoryId(dir) !== target.directoryId
+      : create || lstatSync(dir, { throwIfNoEntry: false })
+  )
+    throw new ArchiveLinkError();
+  for (const segment of [
+    'HuabuArchives',
+    target.workspace,
+    target.canvasId,
+    kind,
+  ])
+    dir = privateChild(dir, segment, create);
+  return dir;
 }
 
 export class ArchiveLinkError extends Error {
@@ -96,10 +115,13 @@ export function prepareHomeArchive(
   home: string,
   workspace: string,
   expected: string,
+  preview = false,
 ) {
   const directory = archivePath(home);
   if (directory !== expected) throw new ArchiveLinkError();
   checkArchiveLocation(directory, workspace);
+  if (preview && !lstatSync(directory, { throwIfNoEntry: false }))
+    return { directory, directoryId: '' };
   const parent = resolveDirectChildPath(realpathSync(home), '.huabu');
   if (!lstatSync(parent, { throwIfNoEntry: false })) {
     mkdirSync(parent, { mode: 0o700 });
@@ -156,17 +178,14 @@ export function archiveEvents(
   threadId: string,
   through: number,
   pace: () => void,
+  compactionFileStamp: (file: string) => string,
 ) {
-  const { directory, workspace, canvasId } = target;
+  const { directory } = target;
   const sourceStamp = compactionFileStamp(file);
-  if (directoryId(directory) !== target.directoryId)
-    throw new Error('Archive volume changed');
-  let dir = directory;
-  for (const segment of ['HuabuArchives', workspace, canvasId, threadId]) {
-    if (!/^[A-Za-z0-9_-]+$/.test(segment))
-      throw new Error('Invalid archive identifier');
-    dir = privateChild(dir, segment);
-  }
+  const dir = privateChild(
+    archiveFolder(target, 'conversations', true),
+    threadId,
+  );
   const tmp = resolveDirectChildPath(dir, `.${randomUUID()}.partial`);
   const fd = openSync(tmp, 'wx', 0o600);
   let published = false;
@@ -178,6 +197,7 @@ export function archiveEvents(
     } finally {
       closeSync(fd);
     }
+
     if (compactionFileStamp(file) !== sourceStamp)
       throw new Error('Source changed during archive');
     const dest = resolveDirectChildPath(dir, `${through}-${hash}.events.jsonl`);
@@ -213,5 +233,69 @@ export function archiveEvents(
     return { dest, stamp };
   } finally {
     if (!published) unlinkSync(tmp);
+  }
+}
+
+// Only a successful retirement enrolls a copy in retention. A replacement
+// at the same path or an unpublished retry has no matching receipt.
+function receipt(dest: string, stamp: string) {
+  const key = createHash('sha256')
+    .update(dest)
+    .update('\0')
+    .update(stamp)
+    .digest('hex');
+  return resolveDirectChildPath(path.dirname(dest), `.${key}.retired`);
+}
+
+export function recordRetirement(copy: ReturnType<typeof archiveEvents>) {
+  writeFileSync(receipt(copy.dest, copy.stamp), '', {
+    mode: 0o600,
+    flag: 'wx',
+  });
+}
+
+export async function expireConversations(
+  target: ArchiveTarget,
+  cutoff: number,
+  preview: boolean,
+  signal: AbortSignal,
+  tally: { count: number; bytes: number },
+  fileStamp: (file: string) => string,
+) {
+  const root = archiveFolder(target, 'conversations', false);
+  if (!lstatSync(root, { throwIfNoEntry: false })) return;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    signal.throwIfAborted();
+    if (!entry.isDirectory() || !/^[A-Za-z0-9_-]+$/.test(entry.name)) continue;
+    const dir = privateChild(root, entry.name, false);
+    for (const name of await readdir(dir)) {
+      if (!/^\d+-[a-f0-9]{64}\.events\.jsonl$/.test(name)) continue;
+      const file = resolveDirectChildPath(dir, name);
+      const stamp = fileStamp(file);
+      const marker = receipt(file, stamp);
+      const stat = lstatSync(marker, { throwIfNoEntry: false });
+      if (
+        !stat?.isFile() ||
+        stat.nlink !== 1 ||
+        stat.size !== 0 ||
+        stat.mtimeMs > cutoff
+      )
+        continue;
+      assertPrivatePath(marker, false);
+      assertPrivatePath(file, false);
+      const bytes = lstatSync(file).size;
+      if (!preview) {
+        if (
+          directoryId(target.directory) !== target.directoryId ||
+          realpathSync(dir) !== dir ||
+          fileStamp(file) !== stamp
+        )
+          throw new ArchiveLinkError();
+        unlinkSync(file);
+        unlinkSync(marker);
+      }
+      tally.count++;
+      tally.bytes += bytes;
+    }
   }
 }

@@ -87,6 +87,9 @@ export const maintenanceRecords = z.record(
     .omit({
       running: true,
       zone: true,
+      stage: true,
+      attachmentsAvailable: true,
+      legacySweep: true,
     })
     .extend({
       directoryId: z.string().nullable(),
