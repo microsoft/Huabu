@@ -559,6 +559,8 @@ export const agentRequestSchema = z
       }
       if (
         !request.content.trim() &&
+        !request.attachments?.length &&
+        !request.invokedSkills?.length &&
         !request.quotedComments?.some((item) => item.comment.trim())
       ) {
         context.addIssue({

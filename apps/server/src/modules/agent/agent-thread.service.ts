@@ -388,6 +388,8 @@ export class AgentThreadService {
     threadId: string,
     messageId: string,
   ): Promise<AgentMessageStatus> {
+    // A Steer can settle while the store is returning an older pending row.
+    const steering = this.inbox.isSteering(canvasId, threadId, messageId);
     const message = canvasId
       ? await this.inbox.store.get(canvasId, threadId, messageId)
       : null;
@@ -397,6 +399,9 @@ export class AgentThreadService {
         ...identity,
         received: true,
         status: message.status === 'pending' ? 'queued' : 'dispatching',
+        ...(steering || this.inbox.isSteering(canvasId, threadId, messageId)
+          ? { steerPending: true as const }
+          : {}),
       };
     const history = await agenetes.history(
       canvasAcpNamespace(canvasId),

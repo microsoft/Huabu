@@ -21,6 +21,7 @@ import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
+import { canSteerInboxTurn } from '@/store/chatDelivery';
 import {
   patchThread,
   selectThreadBinding,
@@ -123,6 +124,7 @@ import {
   beginSteerAttempt,
   cancelSteerAttempts,
   endSteerAttempt,
+  markSteerReplied,
   endSteering,
   isPlainSteerTurn,
   resetSteerStateForTests,
@@ -1778,24 +1780,36 @@ export async function steerAgentTurn(
     );
     let queued = false;
     let injected = false;
+    let awaitingReply = false;
     try {
-      if (!turn) return;
+      if (!turn || !canSteerInboxTurn(turn)) return;
       if (!turn.serverOwned)
         await submitQueuedAgentTurn(turn.prepared, turnId, false);
       if (attempt.aborted) return;
+      awaitingReply = true;
       const result = await agentInboxApi.steer(
         session.ownerCanvasId,
         session.threadId,
         turnId,
       );
+      awaitingReply = false;
+      markSteerReplied(turnId);
       queued = result.outcome === 'queued' && !attempt.aborted;
       injected = result.outcome === 'injected';
       await refreshServerInbox(session);
     } catch (error) {
       console.error('Inbox steer failed', error);
-      toast(error instanceof Error ? error.message : String(error), {
-        tone: 'danger',
-      });
+      // Transport loss is not a rejection. The queue reports reconciliation.
+      if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        awaitingReply = false;
+      if (!awaitingReply)
+        toast(error instanceof Error ? error.message : String(error), {
+          tone: 'danger',
+        });
     } finally {
       const chat = useChatStore.getState();
       const owner = chat.threadsById[session.threadId]?.serverInboxCanvasId;
@@ -1805,6 +1819,8 @@ export async function steerAgentTurn(
         (owner === undefined || owner === session.ownerCanvasId)
       ) {
         if (injected) chat.removeQueuedTurn(session.threadId, turnId);
+        else if (awaitingReply && !attempt.aborted)
+          chat.markQueuedTurnSteerAmbiguous(session.threadId, turnId);
         else chat.clearQueuedTurnSteer(session.threadId, turnId);
       }
       endSteerAttempt(turnId);

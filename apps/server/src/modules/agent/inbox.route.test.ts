@@ -82,6 +82,115 @@ afterEach(async () => {
 });
 
 describe('Inbox HTTP surface', () => {
+  it('updates pending Chat input in place and dispatches the edited envelope', async () => {
+    const url = '/api/agent/inbox/thread-a/messages/edit?canvasId=canvas-inbox';
+    const quotedComments = ['one', 'two'].map((comment) => ({
+      comment,
+      quote: `quote ${comment}`,
+      contextBefore: 'before',
+      contextAfter: 'after',
+      source: {
+        kind: 'note',
+        canvasId: 'canvas-inbox',
+        nodeId: comment,
+        snapshotRevision: 'rev',
+      },
+    }));
+    const attachments = [{ type: 'text', source: 'upload', content: 'keep' }];
+    const request = {
+      threadId: 'thread-a',
+      requestId: 'edit',
+      canvasId: 'canvas-inbox',
+      content: 'before',
+      quotedComments,
+      attachments,
+      noWait: true,
+      resumeInbox: false,
+    };
+    await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
+    const submitted = await server.inject({
+      method: 'POST',
+      url: '/api/agent',
+      payload: request,
+    });
+    expect(submitted.statusCode, submitted.body).toBe(202);
+    const before = await agentInbox.store.snapshot('canvas-inbox', 'thread-a');
+    const payload = {
+      expectedContent: 'before',
+      expectedComments: ['one', 'two'],
+      content: 'after',
+      comments: [{ index: 1, comment: 'revised' }],
+    };
+    const edited = await server.inject({ method: 'PATCH', url, payload });
+    expect(edited.statusCode, edited.body).toBe(200);
+    const retained = [{ ...quotedComments[1], comment: 'revised' }];
+    expect(edited.json()).toEqual({
+      paused: true,
+      revision: before.revision + 1,
+      messages: [
+        {
+          ...before.messages[0],
+          edited: true,
+          content: 'after',
+          request: { ...request, content: 'after', quotedComments: retained },
+        },
+      ],
+    });
+    const stale = await server.inject({ method: 'PATCH', url, payload });
+    expect(stale.statusCode).toBe(409);
+    await agentInbox.store.pause('canvas-inbox', 'thread-a', false);
+    const claimed = await agentInbox.store.head('canvas-inbox', 'thread-a');
+    expect(claimed?.payload.edited).toBe(true);
+    expect(claimed?.payload.envelope.user).toMatchObject({
+      text: 'after',
+      quotedComments: retained,
+      attachments,
+    });
+    const late = await server.inject({
+      method: 'PATCH',
+      url,
+      payload: {
+        ...payload,
+        expectedContent: 'after',
+        expectedComments: ['revised'],
+        comments: [],
+      },
+    });
+    expect(late.statusCode).toBe(409);
+  });
+
+  it('validates edit scope, authorization, and quote indices before writing', async () => {
+    const url = '/api/agent/inbox/thread-a/messages/edit?canvasId=canvas-inbox';
+    const comment = { index: 0, comment: 'revised' };
+    const edit = {
+      expectedContent: 'before',
+      expectedComments: ['one'],
+      content: '',
+      comments: [comment],
+    };
+    for (const comments of [
+      [{ ...comment, comment: ' ' }],
+      [comment, comment],
+      [{ ...comment, index: 1 }],
+      [{ ...comment, quote: 'forged' }],
+    ]) {
+      const invalid = await server.inject({
+        method: 'PATCH',
+        url,
+        payload: { ...edit, comments },
+      });
+      expect(invalid.statusCode).toBe(400);
+    }
+    const authorize = vi
+      .spyOn(agentInbox, 'authorizeTarget')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Forbidden'), { statusCode: 403 }),
+      );
+    const denied = await server.inject({ method: 'PATCH', url, payload: edit });
+    expect(denied.statusCode).toBe(403);
+    expect(authorize).toHaveBeenCalledWith('canvas-inbox', 'thread-a');
+  });
+
   it('confirms receipt without resuming, cancelling, or stopping a waiting message', async () => {
     await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
     const stop = vi.spyOn(agentThreadService, 'stopConversation');
@@ -616,15 +725,29 @@ describe('Inbox HTTP surface', () => {
     const stop = vi
       .spyOn(agentThreadService, 'stopAndWait')
       .mockResolvedValue({ stopped: true, acceptance: null });
-    vi.spyOn(agentInbox, 'authorizeTarget').mockRejectedValueOnce(
-      Object.assign(new Error('Agent is unavailable to this user'), {
+    const status = () =>
+      agentThreadService.messageStatus(
+        'canvas-inbox',
+        'thread-a',
+        'private-steer',
+      );
+    vi.spyOn(agentInbox, 'authorizeTarget').mockImplementationOnce(async () => {
+      expect(await status()).toMatchObject({
+        status: 'queued',
+        steerPending: true,
+      });
+      expect(agentInbox.isSteering('canvas-inbox', 'thread-a', 'other')).toBe(
+        false,
+      );
+      throw Object.assign(new Error('Agent is unavailable to this user'), {
         statusCode: 403,
-      }),
-    );
+      });
+    });
     const url =
       '/api/agent/inbox/thread-a/messages/private-steer/steer?canvasId=canvas-inbox';
     const refused = await server.inject({ method: 'POST', url });
     expect(refused.statusCode, refused.body).toBe(403);
+    expect(await status()).not.toHaveProperty('steerPending');
     expect(await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).toEqual(
       before,
     );

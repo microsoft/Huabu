@@ -346,6 +346,7 @@ export function buildHistoryFromTurns(
         isCanvasIntent(envelope.user.inputKind) ||
         envelope.user.text.trim() ||
         envelope.user.quotedComments?.length ||
+        invokedSkills.length > 0 ||
         attachments.length > 0 ||
         selectedNodeIds.length > 0
       ) {

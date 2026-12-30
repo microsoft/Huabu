@@ -173,6 +173,21 @@ function makeEnvelope(text: string): ChatEnvelope {
   } as unknown as ChatEnvelope;
 }
 
+it('retains a user turn reduced to only invoked skills', () => {
+  const envelope = makeEnvelope('');
+  envelope.skills.invokedIds = ['review'];
+  const messages: ChatHistoryItem[] = [];
+  buildHistoryFromTurns(
+    [{ request: createChatSubmission(envelope), transcript: [] }],
+    messages,
+  );
+  expect(messages[0]).toMatchObject({
+    role: 'user',
+    content: '',
+    invokedSkills: ['review'],
+  });
+});
+
 it.each([false, true])(
   'round-trips frozen Sigil references without duplicating an existing attachment: %s',
   (hasAttachment) => {

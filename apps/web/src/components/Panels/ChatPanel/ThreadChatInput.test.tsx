@@ -19,6 +19,7 @@ import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/api/agentInbox', () => ({
   agentInboxApi: {
+    edit: vi.fn(),
     remove: vi.fn(),
     get: vi.fn(async () => ({ paused: false, messages: [] })),
     steer: vi.fn(async () => ({ outcome: 'queued' })),
@@ -26,7 +27,9 @@ vi.mock('@/api/agentInbox', () => ({
 }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { status?: string }) => options?.status ?? key,
+  }),
 }));
 
 vi.mock('@/components/Nodes/NodeRef/NodeRef', () => ({
@@ -79,9 +82,408 @@ afterEach(() => {
   root = undefined;
   container = undefined;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('ThreadChatInput', () => {
+  it.each([false, true])('rechecks with pending poll: %s', async (overlap) => {
+    vi.useFakeTimers();
+    const session = {
+      threadId: 'receipt',
+      ownerCanvasId: 'canvas',
+      canvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    const row = {
+      id: 'a',
+      threadId: session.threadId,
+      source: 'chat' as const,
+      status: 'pending' as const,
+      content: 'Queued task',
+      createdAt: 1,
+      sequence: 1,
+    };
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 1,
+      paused: false,
+      messages: [row],
+    });
+    await refreshServerInbox(session);
+    chat.promoteQueuedTurnToSteer(session.threadId, 'a');
+    chat.markQueuedTurnSteerAmbiguous(session.threadId, 'a');
+    const departed = { revision: 2, paused: false, messages: [] };
+    vi.mocked(agentInboxApi.get)
+      .mockResolvedValueOnce(departed)
+      .mockResolvedValueOnce(departed);
+    const status = vi.spyOn(agentApi, 'messageStatus');
+    const first =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof agentApi.messageStatus>>
+      >();
+    const second =
+      Promise.withResolvers<
+        Awaited<ReturnType<typeof agentApi.messageStatus>>
+      >();
+    status
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const identity = {
+      threadId: session.threadId,
+      requestId: 'a',
+      messageId: 'a',
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    const header = container.querySelector('section [role="status"]');
+    expect(header?.textContent).toBe('chat.queueChecking');
+    expect(container.querySelector('li')?.textContent).toContain('Queued task');
+    await act(async () =>
+      first.resolve({ ...identity, status: 'unknown', received: null }),
+    );
+    expect(header?.textContent).toBe('chat.queueUncertain');
+    if (overlap) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(status).toHaveBeenCalledTimes(2);
+    }
+    const recheck = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'chat.queueCheck',
+    );
+    await act(async () => recheck?.click());
+    expect(header?.textContent).toBe('chat.queueChecking');
+    const disclosure = container.querySelector<HTMLButtonElement>(
+      'li button[aria-expanded]',
+    );
+    act(() => disclosure?.click());
+    expect(
+      container.querySelector('[data-chat-prompt-content]')?.textContent,
+    ).toBe('Queued task');
+    expect(
+      container.querySelector('li textarea, li button:not([aria-expanded])'),
+    ).toBeNull();
+    await act(async () =>
+      second.resolve({ ...identity, status: 'accepted', received: true }),
+    );
+    expect(container.querySelector('section')).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(agentInboxApi.steer).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('shares polls on failure: %s', async (fails) => {
+    vi.useFakeTimers();
+    const session = {
+      threadId: 'two',
+      canvasId: 'canvas',
+      ownerCanvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 1,
+      paused: false,
+      messages: ['a', 'b'].map((id, sequence) => ({
+        id,
+        sequence,
+        threadId: session.threadId,
+        content: id,
+        source: 'chat',
+        status: 'pending',
+        createdAt: 1,
+      })),
+    });
+    await refreshServerInbox(session);
+    for (const id of ['a', 'b']) {
+      chat.promoteQueuedTurnToSteer(session.threadId, id);
+      chat.markQueuedTurnSteerAmbiguous(session.threadId, id);
+    }
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 2,
+      paused: false,
+      messages: [],
+    });
+    const gate = Promise.withResolvers<void>();
+    const status = vi
+      .spyOn(agentApi, 'messageStatus')
+      .mockImplementation(async (threadId, _canvas, id) => {
+        if (id === 'b') await gate.promise;
+        else if (fails) throw new Error('Receipt unavailable');
+        return {
+          threadId,
+          requestId: id,
+          messageId: id,
+          received: true,
+          status: 'accepted',
+        } as const;
+      });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    expect(container.querySelectorAll('li')).toHaveLength(fails ? 2 : 1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    await act(async () => gate.resolve());
+    if (fails) {
+      expect(container.textContent).toContain('Receipt unavailable');
+      expect(container.querySelectorAll('li')).toHaveLength(1);
+    } else expect(container.querySelector('section')).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+
+  it('edits a comment-only Chat row in place and serializes changes against the last acknowledgement', async () => {
+    const session = {
+      threadId: 'edit',
+      canvasId: 'canvas',
+      ownerCanvasId: 'canvas',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setDraft(session.threadId, 'independent');
+    const snapshot = (revision: number, content: string, comment: string) => ({
+      paused: true,
+      revision,
+      messages: [
+        {
+          id: 'a',
+          sequence: 1,
+          threadId: session.threadId,
+          source: 'chat' as const,
+          status: 'pending' as const,
+          createdAt: 1,
+          content,
+          ...(revision > 1 ? { edited: true as const } : {}),
+          request: {
+            content,
+            quotedComments: [
+              {
+                quote: 'Keep this quote',
+                comment,
+                contextBefore: '',
+                contextAfter: '',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce(
+      snapshot(1, '', 'Original'),
+    );
+    const response = Promise.withResolvers<ReturnType<typeof snapshot>>();
+    const edit = vi
+      .mocked(agentInboxApi.edit)
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce(snapshot(3, 'Body', 'Revised'));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    const summary = () =>
+      container?.querySelector<HTMLButtonElement>('li button[aria-expanded]');
+    expect(summary()?.textContent).toContain('Original');
+    act(() => summary()?.click());
+    act(() =>
+      container
+        ?.querySelector<HTMLButtonElement>(
+          '[aria-label="messages.editQuotedComment"]',
+        )
+        ?.click(),
+    );
+    const fill = (selector: string, value: string) => {
+      const field = container?.querySelector<HTMLTextAreaElement>(selector);
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, value);
+      field?.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    act(() => fill('textarea[name="quoted-comment"]', 'Revised'));
+    act(() => fill('[aria-label="chat.editQueued"]', 'Body'));
+    expect(edit).toHaveBeenCalledOnce();
+    await act(async () =>
+      container?.querySelector<HTMLTextAreaElement>('form textarea')?.focus(),
+    );
+    act(() => summary()?.click());
+    expect(summary()?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => response.resolve(snapshot(2, '', 'Revised')));
+    expect(edit).toHaveBeenLastCalledWith('canvas', 'edit', 'a', {
+      content: 'Body',
+      expectedContent: '',
+      expectedComments: ['Revised'],
+      comments: [{ index: 0, comment: 'Revised' }],
+    });
+    expect(summary()?.textContent).toContain('Body');
+    act(() => summary()?.click());
+    expect(
+      container.querySelector<HTMLTextAreaElement>(
+        '[aria-label="chat.editQueued"]',
+      )?.value,
+    ).toBe('Body');
+    const thread = useChatStore.getState().threadsById.edit;
+    expect(thread.queuedTurns[0].prepared.quotedComments?.[0]).toMatchObject({
+      quote: 'Keep this quote',
+      comment: 'Revised',
+    });
+    expect(thread.queuePaused).toBe(true);
+    expect(selectThreadDraft(useChatStore.getState(), 'edit')).toBe(
+      'independent',
+    );
+  });
+
+  it.each([
+    ['failed', true, 0, 'chat.queuePaused · chat.queueFailed'],
+    ['failed', false, 0, 'chat.queueFailed'],
+    ['uncertain', false, 0, 'chat.queueUncertain'],
+    ['failed', true, 1, 'chat.queuePaused'],
+    ['uncertain', true, 1, 'chat.queuePaused'],
+  ] as const)(
+    'chooses the FIFO action for %s with paused=%s at index %i',
+    async (status, paused, index, label) => {
+      const session = {
+        threadId: 'thread-test',
+        canvasId: 'canvas-test',
+        ownerCanvasId: 'canvas-test',
+        conversationView: null,
+      };
+      useChatStore.getState().setHistoryLoaded(session.threadId, true);
+      vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+        revision: 1,
+        paused,
+        messages: ['first', 'next'].map((id, sequence) => ({
+          id,
+          sequence,
+          threadId: session.threadId,
+          source: 'chat',
+          request: { content: id },
+          status: sequence === index ? status : 'pending',
+          createdAt: 1,
+          content: id,
+        })),
+      });
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          <ChatSessionProvider value={session}>
+            <ThreadChatInput
+              onSubmit={vi.fn()}
+              onStop={vi.fn()}
+              mode="operate"
+            />
+          </ChatSessionProvider>,
+        );
+      });
+      expect(
+        container.querySelector('section [role="status"]')?.textContent,
+      ).toBe(label);
+      expect(container.textContent?.includes('chat.resumeQueue')).toBe(
+        index === 1,
+      );
+      if (status === 'failed' && index === 0) {
+        act(() =>
+          useChatStore.getState().setMessages(session.threadId, [
+            {
+              id: 'history',
+              role: 'user',
+              content: 'first',
+              requestId: 'first',
+              historyTurnId: 'turn',
+              delivery: 'undelivered',
+            },
+          ]),
+        );
+        expect(container.querySelectorAll('li')).toHaveLength(1);
+        expect(
+          container.querySelector('section [role="status"]')?.textContent,
+        ).toBe(label);
+        expect(container.textContent).toContain('chat.queueRetry');
+      }
+      expect(container.textContent).not.toContain('chat.queuePending');
+      expect(container.textContent).toContain('next');
+    },
+  );
+
+  it('keeps the last sendable local text when only a Skill remains', () => {
+    const session = {
+      threadId: 'local',
+      canvasId: '',
+      ownerCanvasId: '',
+      conversationView: null,
+    };
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'local-row',
+      status: 'pending',
+      prepared: {
+        session,
+        inputKind: 'text',
+        content: 'Keep',
+        mode: 'operate',
+        agentBinding: { kind: 'internal' },
+        settings: { modelId: null, reasoningEffort: null },
+        invokedSkills: ['review'],
+        sources: { canvasId: '', canvasContext: { selectedNodes: [] } },
+      },
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    act(() =>
+      container
+        ?.querySelector<HTMLButtonElement>('li button[aria-expanded]')
+        ?.click(),
+    );
+    const field = container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="chat.editQueued"]',
+    );
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, '');
+      field?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'chat.queueEditEmpty',
+    );
+    expect(
+      useChatStore.getState().threadsById.local.queuedTurns[0].prepared.content,
+    ).toBe('Keep');
+  });
+
   it('renders queued snapshots as user messages with their full context without a reload warning', () => {
     const session = {
       threadId: 'thread-test',
@@ -153,16 +555,16 @@ describe('ThreadChatInput', () => {
       'li button[aria-expanded]',
     );
     expect(preview?.getAttribute('aria-expanded')).toBe('false');
-    expect(preview?.getAttribute('aria-label')).toBe(
-      'chat.expandQueuedMessage',
+    expect(preview?.getAttribute('aria-label')).toContain(
+      'chat.expandQueuedMessage: 1 · Full queued request',
     );
     expect(
       container.querySelector('[data-queue-preview]')?.textContent,
     ).toContain('Full queued request');
     expect(container.querySelector('[data-chat-user-message]')).toBeNull();
     act(() => preview?.click());
-    expect(preview?.getAttribute('aria-label')).toBe(
-      'chat.collapseQueuedMessage',
+    expect(preview?.getAttribute('aria-label')).toContain(
+      'chat.collapseQueuedMessage: 1 · Full queued request',
     );
     const message = container.querySelector('[data-chat-user-message]');
     expect(
@@ -183,7 +585,7 @@ describe('ThreadChatInput', () => {
     const row = container.querySelector('li');
     // The list has one heading even while the follow-up awaits admission.
     expect(
-      container.querySelector('section > div > [role="status"]')?.textContent,
+      container.querySelector('section [role="status"]')?.textContent,
     ).toBe('chat.queuePending');
     expect(row?.querySelector('[role="status"]')).toBeNull();
     expect(container.textContent).not.toContain('chat.queueCount');
@@ -205,8 +607,10 @@ describe('ThreadChatInput', () => {
       );
       expect(row?.querySelector('[role="status"]')).toBeNull();
       expect(
-        container.querySelector('section > div > [role="status"]')?.textContent,
-      ).toBe('chat.queuePending');
+        container.querySelector('section [role="status"]')?.textContent,
+      ).toBe(
+        turnStatus === 'sending' ? 'chat.queueSending' : 'chat.queuePending',
+      );
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
@@ -326,10 +730,9 @@ describe('ThreadChatInput', () => {
         )
         ?.click();
     act(toggleAll);
-    expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
-      2,
-    );
+    expect(container.querySelector('ol')?.hidden).toBe(true);
     act(toggleAll);
+    expect(container.querySelector('ol')?.hidden).toBe(false);
     expect(container.querySelectorAll('[data-chat-user-message]')).toHaveLength(
       0,
     );
@@ -575,6 +978,25 @@ describe('ThreadChatInput', () => {
           sequence: 1,
           createdAt: 1,
           content: 'Same text',
+          request: {
+            content: 'Same text',
+            quotedComments: [
+              {
+                quote: 'Original passage',
+                comment: 'Check this',
+                contextBefore: '',
+                contextAfter: '',
+              },
+            ],
+            attachments: [
+              {
+                type: 'image',
+                source: 'upload',
+                url: '/image.png',
+                label: 'Attached image',
+              },
+            ],
+          },
         },
       ],
     });
@@ -594,7 +1016,23 @@ describe('ThreadChatInput', () => {
       useChatStore.getState().threadsById[session.threadId].queuedTurns,
     ).toEqual([]);
     expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
-    expect(container.querySelector('li button')).toBeNull();
+    const preview = container.querySelector<HTMLButtonElement>(
+      'li button[aria-expanded]',
+    );
+    act(() => preview?.click());
+    expect(preview?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('li blockquote')?.textContent).toBe(
+      'Original passage',
+    );
+    expect(container.textContent).toContain('Check this');
+    expect(container.textContent).toContain('Attached image');
+    expect(
+      container.querySelector(
+        'li textarea, li [aria-label="chat.steerQueuedLabel"], li [title="chat.removeFromQueue"]',
+      ),
+    ).toBeNull();
+    act(() => preview?.click());
+    expect(container.querySelector('[data-chat-user-message]')).toBeNull();
     const user = {
       id: 'a:0',
       historyTurnId: 'a',

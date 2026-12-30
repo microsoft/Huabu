@@ -3,7 +3,11 @@
 
 import { z } from 'zod';
 
-import { agentRequestSchema, agentTurnAcceptedSchema } from './agent.js';
+import {
+  agentRequestSchema,
+  agentTurnAcceptedSchema,
+  quotedCommentSchema,
+} from './agent.js';
 
 export const inboxParamsSchema = z.object({
   threadId: z.string().min(1).max(128),
@@ -19,12 +23,36 @@ export const inboxControlSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('pause') }).strict(),
   z.object({ operation: z.literal('resume') }).strict(),
 ]);
+export const inboxEditSchema = z
+  .object({
+    content: z.string(),
+    comments: z.array(
+      z
+        .object({
+          index: z.number().int().nonnegative(),
+          comment: quotedCommentSchema.shape.comment,
+        })
+        .strict(),
+    ),
+    expectedContent: z.string(),
+    expectedComments: z.array(quotedCommentSchema.shape.comment),
+  })
+  .strict()
+  .refine(({ comments, expectedComments }) =>
+    comments.every(
+      ({ index }, i) =>
+        index < expectedComments.length &&
+        index > (comments[i - 1]?.index ?? -1),
+    ),
+  );
+export type InboxEdit = z.infer<typeof inboxEditSchema>;
 export const inboxMessageSchema = z.object({
   id: z.string(),
   threadId: z.string(),
   sequence: z.number().int(),
   status: z.enum(['pending', 'dispatching', 'uncertain', 'failed']),
   content: z.string(),
+  edited: z.literal(true).optional(),
   request: agentRequestSchema.optional(),
   source: z.enum(['chat', 'rfs', 'automation']),
   createdAt: z.number(),
@@ -56,6 +84,7 @@ export const agentMessageStatusSchema = z.union([
     ]),
     acceptance: agentTurnAcceptedSchema.optional(),
     turnAccepted: z.literal(true).optional(),
+    steerPending: z.literal(true).optional(),
     error: z.string().optional(),
   }),
   z.object({

@@ -196,43 +196,35 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   await expect(queue.getByRole('listitem')).toHaveCount(2);
   await expect(queue.locator('[data-chat-user-message]')).toHaveCount(0);
   expect(await queue.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(
-    100,
+    140,
   );
   const short = queue.getByRole('listitem').last();
   await expect(short.locator('[data-queue-preview]')).toHaveText(
     'A second queued task',
   );
-  await expect(short.locator('button[aria-expanded]')).toHaveCount(0);
-  await expect(queue.getByRole('button', { name: 'Expand all' })).toHaveCount(
-    0,
+  const preview = queue.locator('li button[aria-expanded]').first();
+  await expect(preview).toHaveAccessibleName(
+    /^Edit queued message: 1 · Review/,
   );
-  const preview = queue.locator('li button[aria-expanded]');
-  await expect(preview).toHaveAccessibleName('Expand message');
-  const left = await queue
-    .locator('[data-queue-preview]')
-    .first()
-    .evaluate((el) => el.getBoundingClientRect().left);
+  const edited = 'Review the implementation, including failure paths.';
+  await input.fill('Independent draft');
   await preview.click();
-  await expect(preview).toHaveAccessibleName('Collapse message');
-  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(1);
-  expect(
-    Math.abs(
-      (await queue
-        .locator('[data-chat-prompt-content]')
-        .evaluate((el) => el.getBoundingClientRect().left)) - left,
-    ),
-  ).toBeLessThanOrEqual(1);
+  const editor = queue.getByRole('textbox', { name: 'Edit queued message' });
+  await expect(editor).toHaveValue(longTask);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveCSS('border-top-width', '0px');
+  await editor.fill(edited);
+  await page.screenshot({ path: testInfo.outputPath('queue-edit.png') });
+  await editor.press('Escape');
+  await expect(preview).toBeFocused();
+  await expect(preview).toContainText(edited);
+  await expect(input).toHaveValue('Independent draft');
   await expect(queue.getByRole('status')).toHaveText(['Queued']);
-  await expect(queue.locator('[data-chat-prompt-content]').first()).toHaveText(
-    longTask,
-  );
   await expect(queue).not.toContainText('Queued messages are lost on reload.');
   const firstRow = queue.getByRole('listitem').first();
-  const removeOverlay = firstRow
-    .locator('.group\\/queued-message > .absolute')
-    .filter({
-      has: page.getByRole('button', { name: 'Remove from queue' }),
-    });
+  const removeOverlay = firstRow.locator(':scope > .absolute').filter({
+    has: page.getByRole('button', { name: 'Remove from queue' }),
+  });
   const firstRemove = firstRow.getByRole('button', {
     name: 'Remove from queue',
   });
@@ -240,14 +232,10 @@ test('queues, removes, pauses and resumes through the real composer', async ({
   await page.mouse.move(1, 1);
   await expect(removeOverlay).toHaveCSS('position', 'absolute');
   await expect(removeOverlay).toHaveCSS('opacity', '0');
-  const messageBounds = await firstRow
-    .locator('[data-chat-user-message]')
-    .boundingBox();
+  const messageBounds = await preview.boundingBox();
   await preview.hover();
   await expect(removeOverlay).toHaveCSS('opacity', '1');
-  expect(
-    await firstRow.locator('[data-chat-user-message]').boundingBox(),
-  ).toEqual(messageBounds);
+  expect(await preview.boundingBox()).toEqual(messageBounds);
   await page.mouse.move(1, 1);
   await expect(removeOverlay).toHaveCSS('opacity', '0');
   await firstRemove.focus();
@@ -284,8 +272,8 @@ test('queues, removes, pauses and resumes through the real composer', async ({
         '[data-chat-message-id="alignment-answer"]',
       );
       const row = element.querySelector('li');
-      const status = element.querySelector('[role="status"]');
-      const bubble = row?.querySelector('[data-chat-user-bubble]');
+      const status = element.querySelector('button[aria-controls]');
+      const bubble = row;
       if (!message || !status || !bubble)
         throw new Error('Missing message alignment targets');
       const messageStyle = getComputedStyle(message);
@@ -354,34 +342,67 @@ test('queues, removes, pauses and resumes through the real composer', async ({
     });
   }
   await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await page.screenshot({ path: testInfo.outputPath('queue-dark.png') });
+  await page.screenshot({
+    path: testInfo.outputPath('queue-dark.png'),
+    animations: 'disabled',
+  });
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
-  await preview.click();
-  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(0);
+  await short.locator('button[aria-expanded]').click();
+  await editor.fill('Changed second task');
+  await input.focus();
+  await expect(short).toContainText('Changed second task');
   await page.setViewportSize({ width: 380, height: 800 });
   await input.fill('Check the next step. '.repeat(5));
   await input.press('Enter');
   await expect(queue.getByRole('listitem')).toHaveCount(3);
-  await queue.getByRole('button', { name: 'Expand all' }).click();
-  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(2);
+  await queue.getByRole('button', { name: 'Collapse queue' }).click();
+  await expect(queue.getByRole('list')).toBeHidden();
   await page.setViewportSize({ width: 900, height: 800 });
-  await expect(queue.locator('[data-chat-user-message]')).toHaveCount(1);
-  await expect(queue.getByRole('button', { name: 'Collapse all' })).toHaveCount(
-    0,
-  );
+  await expect(queue.getByRole('list')).toBeHidden();
   await page.setViewportSize({ width: 380, height: 800 });
-  await queue.getByRole('button', { name: 'Collapse all' }).click();
+  await queue.getByRole('button', { name: 'Expand queue' }).click();
   await queue.getByRole('listitem').last().hover();
   await queue.getByRole('button', { name: 'Remove from queue' }).last().click();
   await expect(queue.getByRole('listitem')).toHaveCount(2);
   await queue.getByRole('listitem').last().hover();
   await queue.getByRole('button', { name: 'Remove from queue' }).last().click();
   await expect(queue.getByRole('listitem')).toHaveCount(1);
+  await page.evaluate(async () => {
+    const path = '/src/store/chatStore.ts';
+    const { useChatStore } = (await import(path)) as typeof ChatModule;
+    useChatStore.getState().setQuotedComments('queue-e2e', [
+      {
+        quote: 'Queue paused (2)',
+        comment: 'Remove the count',
+        contextBefore: '',
+        contextAfter: '',
+      },
+    ]);
+  });
+  await input.press('Enter');
+  const commentRow = queue.getByRole('listitem').last();
+  await expect(commentRow.locator('[data-queue-preview]')).toHaveText(
+    'Remove the count',
+  );
+  await commentRow.locator('button[aria-expanded]').click();
+  await commentRow.getByText('Remove the count', { exact: true }).click();
+  const comment = commentRow.locator('textarea[name="quoted-comment"]');
+  await comment.fill('Keep the status');
+  await comment.press('Escape');
+  await expect(commentRow.locator('blockquote')).toHaveText('Queue paused (2)');
+  await page.screenshot({ path: testInfo.outputPath('queue-comment.png') });
+  await input.focus();
+  await expect(commentRow.locator('[data-queue-preview]')).toHaveText(
+    'Keep the status',
+  );
+  await commentRow.hover();
+  await commentRow.getByRole('button', { name: 'Remove from queue' }).click();
+  await expect(queue.getByRole('listitem')).toHaveCount(1);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.evaluate(() =>
     (window as Window & { queueHarness?: QueueHarness }).queueHarness?.finish(),
   );
-  await expect(queue).toContainText('Queue paused (1)');
+  await expect(queue.getByRole('status')).toHaveText('Queue paused');
   const resume = queue.getByRole('button', { name: 'Resume queue' });
   await expect(resume).toBeEnabled();
   await resume.focus();
@@ -393,5 +414,5 @@ test('queues, removes, pauses and resumes through the real composer', async ({
       () =>
         (window as Window & { queueHarness?: QueueHarness }).queueHarness?.sent,
     ),
-  ).toEqual(['First task', longTask]);
+  ).toEqual(['First task', edited]);
 });

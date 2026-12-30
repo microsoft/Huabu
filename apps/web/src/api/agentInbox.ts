@@ -6,6 +6,7 @@ import { routes } from './_routes';
 
 import type {
   AgentRequest,
+  InboxEdit,
   InboxReceipt,
   InboxPollResponse,
   InboxSnapshot,
@@ -32,6 +33,15 @@ export const agentInboxApi = {
       method: 'POST',
       json: { operation },
     }),
+  edit: (canvasId: string, threadId: string, id: string, edit: InboxEdit) =>
+    apiFetch<InboxSnapshot>(
+      routes.agentInbox(
+        canvasId,
+        threadId,
+        `/messages/${encodeURIComponent(id)}`,
+      ),
+      { method: 'PATCH', json: edit },
+    ),
   remove: (canvasId: string, threadId: string, id: string) =>
     apiFetch<InboxSnapshot>(
       routes.agentInbox(

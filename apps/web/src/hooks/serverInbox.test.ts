@@ -5,10 +5,12 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentTurnFailedError } from '@/api/_client';
+import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import useCanvasStore from '@/store/canvasStore';
 import {
+  queueActions,
+  queueBlocker,
   visibleQueue,
   transcriptDelivery,
   failedMessageActions,
@@ -54,6 +56,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   remove: vi.fn(),
   steer: vi.fn(),
+  messageStatus: vi.fn(),
   control: vi.fn(),
   stream: vi.fn(),
   stop: vi.fn(),
@@ -69,7 +72,11 @@ vi.mock('@/api/agentInbox', () => ({
   },
 }));
 vi.mock('@/api/agent', () => ({
-  agentApi: { streamMessage: mocks.stream, stopThread: mocks.stop },
+  agentApi: {
+    streamMessage: mocks.stream,
+    stopThread: mocks.stop,
+    messageStatus: mocks.messageStatus,
+  },
 }));
 vi.mock('@/store/spaceDocumentStore', async (original) => ({
   ...(await original<typeof SpaceDocumentStore>()),
@@ -155,9 +162,78 @@ beforeEach(() => {
   }));
   mocks.get.mockResolvedValue({ paused: false, messages: [] });
   mocks.steer.mockResolvedValue({ outcome: 'queued' });
+  mocks.messageStatus.mockImplementation(
+    async (threadId, _canvas, messageId) => ({
+      threadId,
+      messageId,
+      requestId: messageId,
+      received: null,
+      status: 'unknown',
+    }),
+  );
 });
 
 describe('server-owned Inbox UI', () => {
+  it.each(['failed', 'uncertain'] as const)(
+    'guards the %s FIFO head independently of error text and Steer ordering',
+    async (status) => {
+      const { threadId, ownerCanvasId } = session;
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(threadId, true);
+      const turns = () =>
+        useChatStore.getState().threadsById[threadId].queuedTurns;
+      const tail = { ...remote('tail'), sequence: 2 };
+      mocks.get.mockResolvedValueOnce({
+        revision: 1,
+        paused: true,
+        messages: [{ ...remote('head'), status }, tail],
+      });
+      await refreshServerInbox(session);
+      expect(
+        queueActions(turns()[0], {
+          streaming: true,
+          stopping: false,
+          disabled: false,
+        }),
+      ).toMatchObject({
+        issue: status,
+        retry: status === 'failed',
+        steer: false,
+        remove: true,
+      });
+      chat.promoteQueuedTurnToSteer(threadId, 'head');
+      await steerAgentTurn(session, 'head');
+      expect(mocks.steer).not.toHaveBeenCalled();
+      chat.promoteQueuedTurnToSteer(threadId, 'tail');
+      expect(turns()[0].id).toBe('tail');
+      expect(queueBlocker(turns(), ownerCanvasId)).toBe(status);
+      expect(queueBlocker(turns(), 'other')).toBeUndefined();
+      resumeAgentTurnQueue(session);
+      expect(mocks.control).not.toHaveBeenCalled();
+      expect(selectThreadQueuePaused(useChatStore.getState(), threadId)).toBe(
+        true,
+      );
+      mocks.remove.mockResolvedValueOnce({
+        revision: 2,
+        paused: true,
+        messages: [tail],
+      });
+      await removeInboxTurn(session, 'head');
+      expect(queueBlocker(turns(), ownerCanvasId)).toBeUndefined();
+      mocks.control.mockResolvedValueOnce({
+        revision: 3,
+        paused: false,
+        messages: [tail],
+      });
+      resumeAgentTurnQueue(session);
+      expect(mocks.control).toHaveBeenCalledExactlyOnceWith(
+        ownerCanvasId,
+        threadId,
+        'resume',
+      );
+    },
+  );
+
   it('moves only the accepted request to the transcript before history or a stale dispatching echo', async () => {
     const { threadId, ownerCanvasId } = session;
     const chat = useChatStore.getState();
@@ -1932,6 +2008,161 @@ describe('server-owned Inbox UI', () => {
     },
   );
 
+  it('ends sending without claiming delivery when departure precedes a lost Steer reply', async () => {
+    const { threadId, ownerCanvasId } = session;
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(threadId, true);
+    mocks.get.mockResolvedValueOnce({
+      revision: 1,
+      paused: false,
+      messages: [remote('a')],
+    });
+    await refreshServerInbox(session);
+    chat.promoteQueuedTurnToSteer(threadId, 'a');
+    const reply = Promise.withResolvers<never>();
+    mocks.steer.mockReturnValueOnce(reply.promise);
+    const operation = steerAgentTurn(session, 'a');
+    mocks.get.mockResolvedValueOnce({
+      revision: 2,
+      paused: true,
+      messages: [remote('a')],
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[threadId].queuedTurns[0].steer,
+    ).toBe(true);
+    mocks.get.mockResolvedValueOnce({
+      revision: 3,
+      paused: false,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    const current = () => useChatStore.getState().threadsById[threadId];
+    expect(transcriptDelivery(current(), ownerCanvasId).steerRequestId).toBe(
+      'a',
+    );
+    reply.reject(new Error('Connection lost'));
+    await operation;
+    expect(current().queuedTurns).toEqual([]);
+    expect(
+      transcriptDelivery(current(), ownerCanvasId).steerRequestId,
+    ).toBeUndefined();
+    expect(visibleQueue(current(), ownerCanvasId)).toMatchObject([
+      {
+        placement: 'awaitingSteer',
+        attempt: { id: 'a', steerAmbiguous: true },
+      },
+    ]);
+    chat.setMessages(threadId, [
+      {
+        id: 'history',
+        role: 'user',
+        requestId: 'a',
+        historyTurnId: 'a',
+        content: 'a',
+      },
+    ]);
+    expect(visibleQueue(current(), ownerCanvasId)).toEqual([]);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['departure', 'failed'],
+    ['disconnect', 'failed'],
+    ['departure', 'cancelled'],
+  ])(
+    'recovers a lost Steer receipt with %s first and %s outcome without replay',
+    async (first, status) => {
+      const { threadId, ownerCanvasId } = session;
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(threadId, true);
+      mocks.get.mockResolvedValueOnce({
+        revision: 1,
+        paused: false,
+        messages: [remote('a')],
+      });
+      await refreshServerInbox(session);
+      chat.promoteQueuedTurnToSteer(threadId, 'a');
+      const reply = Promise.withResolvers<never>();
+      mocks.steer.mockReturnValueOnce(reply.promise);
+      const operation = steerAgentTurn(session, 'a');
+      const disconnect = async () => {
+        reply.reject(new Error('Disconnected'));
+        await operation;
+      };
+      if (first === 'disconnect') await disconnect();
+      mocks.get.mockResolvedValueOnce({
+        revision: 2,
+        paused: false,
+        messages: [],
+      });
+      await refreshServerInbox(session);
+      if (first === 'departure') await disconnect();
+      mocks.get.mockResolvedValue(null);
+      await refreshServerInbox(session);
+      const rows = () =>
+        visibleQueue(
+          useChatStore.getState().threadsById[threadId],
+          ownerCanvasId,
+        );
+      expect(rows()).toMatchObject([
+        { placement: 'awaitingSteer', requestId: 'a' },
+      ]);
+      expect(mocks.messageStatus).toHaveBeenCalledWith(
+        threadId,
+        ownerCanvasId,
+        'a',
+      );
+      const receipt = {
+        threadId,
+        requestId: 'a',
+        messageId: 'a',
+        received: true,
+        status,
+        acceptance:
+          status === 'failed'
+            ? { threadId, requestId: 'parent', turnStartSeq: 7 }
+            : undefined,
+      };
+      mocks.messageStatus.mockResolvedValueOnce({
+        ...receipt,
+        messageId: 'other',
+      });
+      await expect(refreshServerInbox(session)).rejects.toThrow(
+        'no matching request',
+      );
+      expect(rows()).toHaveLength(1);
+      mocks.messageStatus.mockResolvedValueOnce(receipt);
+      await refreshServerInbox(session);
+      expect(rows()).toEqual([]);
+      expect(useChatStore.getState().threadsById[threadId].messages).toEqual(
+        [],
+      );
+      expect(mocks.steer).toHaveBeenCalledOnce();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('restores controls immediately after a definitive Steer rejection', async () => {
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 1,
+      messages: [remote('a')],
+    });
+    await refreshServerInbox(session);
+    useChatStore.getState().promoteQueuedTurnToSteer(session.threadId, 'a');
+    mocks.steer.mockRejectedValueOnce(new ApiError(403, {}, 'Forbidden'));
+    await steerAgentTurn(session, 'a');
+    const [turn] =
+      useChatStore.getState().threadsById[session.threadId].queuedTurns;
+    expect(
+      queueActions(turn, { streaming: true, stopping: false, disabled: false })
+        .steer,
+    ).toBe(true);
+    expect(mocks.messageStatus).not.toHaveBeenCalled();
+  });
+
   it('restores a removable queued row after a rejected server Steer even when polling is unchanged', async () => {
     useChatStore.getState().setDraft(session.threadId, 'Draft');
     mocks.get.mockResolvedValueOnce({
@@ -1947,6 +2178,26 @@ describe('server-owned Inbox UI', () => {
     );
     mocks.get.mockResolvedValue(null);
     await steerAgentTurn(session, 'refused-steer');
+    mocks.messageStatus.mockResolvedValueOnce({
+      threadId: session.threadId,
+      messageId: 'refused-steer',
+      requestId: 'refused-steer',
+      received: true,
+      status: 'queued',
+      steerPending: true,
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        .steerAmbiguous,
+    ).toBe(true);
+    mocks.messageStatus.mockResolvedValueOnce({
+      threadId: session.threadId,
+      messageId: 'refused-steer',
+      requestId: 'refused-steer',
+      received: true,
+      status: 'queued',
+    });
     await refreshServerInbox(session);
     const thread = useChatStore.getState().threadsById[session.threadId];
     expect(thread.queuedTurns[0]).toMatchObject({
@@ -1955,6 +2206,7 @@ describe('server-owned Inbox UI', () => {
       serverOwned: true,
     });
     expect(thread.queuedTurns[0]?.steer).not.toBe(true);
+    expect(thread.queuedTurns[0]?.steerAmbiguous).not.toBe(true);
     expect(thread.serverInboxPollRevision).toBe(8);
     expect(mocks.submit).not.toHaveBeenCalled();
     expect(mocks.steer).toHaveBeenCalledOnce();

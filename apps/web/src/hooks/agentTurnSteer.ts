@@ -24,7 +24,7 @@ export function isSteering(threadId: string): boolean {
 /** Queued messages whose steer is being decided, so a second click is a no-op. */
 const steerAttempts = new Map<
   string,
-  { scope: string; controller: AbortController }
+  { scope: string; controller: AbortController; replied?: boolean }
 >();
 
 /** A cancellable attempt; absent while one for this message is already running. */
@@ -36,6 +36,18 @@ export function beginSteerAttempt(
   const controller = new AbortController();
   steerAttempts.set(turnId, { scope, controller });
   return controller.signal;
+}
+export function markSteerReplied(turnId: string): void {
+  const attempt = steerAttempts.get(turnId);
+  if (attempt) attempt.replied = true;
+}
+export function hasPendingSteer(turnId: string, scope: string): boolean {
+  const attempt = steerAttempts.get(turnId);
+  return (
+    attempt?.scope === scope &&
+    !attempt.replied &&
+    !attempt.controller.signal.aborted
+  );
 }
 export function cancelSteerAttempts(scope: string): string[] {
   const cancelled: string[] = [];
