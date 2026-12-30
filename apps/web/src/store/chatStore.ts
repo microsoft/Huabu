@@ -349,7 +349,7 @@ export interface ChatState {
   promoteQueuedTurnToSteer: (threadId: string, id: string) => void;
   /** A steer for this queued turn did not go out: it is an ordinary queued message again. */
   clearQueuedTurnSteer: (threadId: string, id: string) => void;
-  /** A steer for this queued turn got no answer: it is an ordinary turn again. */
+  /** Retain the request identity until delivery is reconciled. */
   markQueuedTurnSteerAmbiguous: (threadId: string, id: string) => void;
   setQueuedTurnStatus: (
     threadId: string,
@@ -1069,7 +1069,10 @@ export const useChatStore = create<ChatState>()(
             threadId,
             {
               queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
-                turn.id === id && turn.steer ? { ...turn, steer: false } : turn,
+                turn.id === id &&
+                (turn.steer || (turn.serverOwned && turn.steerAmbiguous))
+                  ? { ...turn, steer: false, steerAmbiguous: false }
+                  : turn,
               ),
             },
             { clearSteer: id },
@@ -1078,13 +1081,18 @@ export const useChatStore = create<ChatState>()(
 
       markQueuedTurnSteerAmbiguous: (threadId, id) =>
         set((state) =>
-          patchThread(state, threadId, {
-            queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
-              turn.id === id
-                ? { ...turn, steer: false, steerAmbiguous: true }
-                : turn,
-            ),
-          }),
+          patchThread(
+            state,
+            threadId,
+            {
+              queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
+                turn.id === id && (!turn.serverOwned || turn.steer)
+                  ? { ...turn, steer: false, steerAmbiguous: true }
+                  : turn,
+              ),
+            },
+            { clearSteer: id },
+          ),
         ),
 
       setQueuedTurnStatus: (threadId, id, status, inboxError) =>

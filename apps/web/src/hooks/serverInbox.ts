@@ -1,7 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { agentApi } from '@/api/agent';
 import { agentInboxApi } from '@/api/agentInbox';
+import { visibleQueue } from '@/store/chatDelivery';
 import {
   invalidatedHistory,
   patchThread,
@@ -35,7 +37,62 @@ export async function refreshServerInbox(
   session: ChatSession,
   forceFullSnapshot = false,
 ): Promise<InboxSnapshot | undefined> {
-  return syncServerInbox(session, forceFullSnapshot);
+  const snapshot = await syncServerInbox(session, forceFullSnapshot);
+  const { threadId, ownerCanvasId } = session;
+  const thread = useChatStore.getState().threadsById[threadId];
+  if (
+    !ownerCanvasId ||
+    thread?.serverInboxCanvasId !== ownerCanvasId ||
+    thread.isStopping
+  )
+    return snapshot;
+  // A lost POST reply need not change the Inbox revision. Check even on a 304.
+  const waiting = visibleQueue(thread, ownerCanvasId).filter(
+    ({ attempt }) => attempt.serverOwned && attempt.steerAmbiguous,
+  );
+  await Promise.all(
+    waiting.map(async ({ id, attempt }) => {
+      const status = await agentApi.messageStatus(
+        threadId,
+        ownerCanvasId,
+        attempt.id,
+      );
+      const chat = useChatStore.getState();
+      const current = chat.threadsById[threadId];
+      const record = current?.records.get(id);
+      if (
+        current?.serverInboxCanvasId !== ownerCanvasId ||
+        current.queueControlToken !== thread.queueControlToken ||
+        current.isStopping ||
+        record?.attempt !== attempt
+      )
+        return;
+      if (
+        status.threadId !== threadId ||
+        status.requestId !== attempt.id ||
+        status.messageId !== attempt.id ||
+        (status.received &&
+          status.acceptance &&
+          status.acceptance.threadId !== threadId)
+      )
+        throw new Error('Steer reconciliation returned no matching request');
+      if (record.placement === 'queue' && status.status === 'queued') {
+        chat.clearQueuedTurnSteer(threadId, attempt.id);
+        return;
+      }
+      if (record.placement !== 'awaitingSteer') return;
+      // A parent acceptance proves injection even if that turn later failed.
+      if (
+        status.received &&
+        (status.acceptance ||
+          status.turnAccepted ||
+          status.status === 'accepted' ||
+          status.status === 'completed')
+      )
+        chat.removeQueuedTurn(threadId, attempt.id);
+    }),
+  );
+  return snapshot;
 }
 
 async function syncServerInbox(
@@ -197,6 +254,9 @@ async function syncServerInbox(
           id: message.id,
           serverOwned: true,
           inbox: { sequence: message.sequence, status: message.status },
+          steerAmbiguous:
+            previous?.steerAmbiguous &&
+            (message.status === 'pending' || message.status === 'dispatching'),
           steer:
             previous?.steer &&
             !snapshot.paused &&

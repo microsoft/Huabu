@@ -183,7 +183,8 @@ export function reconcileRecords(
       }
       if (
         record.placement === 'awaitingSteer' ||
-        (attempt.steer && patch.serverInboxPollRevision !== undefined)
+        ((attempt.steer || attempt.steerAmbiguous) &&
+          patch.serverInboxPollRevision !== undefined)
       ) {
         records.set(id, { ...record, placement: 'awaitingSteer' });
         continue;

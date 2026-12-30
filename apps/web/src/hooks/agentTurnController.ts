@@ -1779,16 +1779,19 @@ export async function steerAgentTurn(
     );
     let queued = false;
     let injected = false;
+    let awaitingReply = false;
     try {
       if (!turn || !canSteerInboxTurn(turn)) return;
       if (!turn.serverOwned)
         await submitQueuedAgentTurn(turn.prepared, turnId, false);
       if (attempt.aborted) return;
+      awaitingReply = true;
       const result = await agentInboxApi.steer(
         session.ownerCanvasId,
         session.threadId,
         turnId,
       );
+      awaitingReply = false;
       queued = result.outcome === 'queued' && !attempt.aborted;
       injected = result.outcome === 'injected';
       await refreshServerInbox(session);
@@ -1806,6 +1809,8 @@ export async function steerAgentTurn(
         (owner === undefined || owner === session.ownerCanvasId)
       ) {
         if (injected) chat.removeQueuedTurn(session.threadId, turnId);
+        else if (awaitingReply && !attempt.aborted)
+          chat.markQueuedTurnSteerAmbiguous(session.threadId, turnId);
         else chat.clearQueuedTurnSteer(session.threadId, turnId);
       }
       endSteerAttempt(turnId);
