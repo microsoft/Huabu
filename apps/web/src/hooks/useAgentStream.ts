@@ -56,7 +56,6 @@ export interface AgentSubmitOptions {
 
 export interface UseAgentStreamReturn {
   isLoading: boolean;
-  setIsLoading: (threadId: string, loading: boolean) => void;
   startStream: (
     prompt: string,
     mode: AgentMode,
@@ -77,7 +76,6 @@ export function useAgentStream(
   const isLoading = useChatStore((state) =>
     selectThreadIsLoading(state, session.threadId),
   );
-  const setIsLoading = useChatStore((state) => state.setThreadLoading);
   const canDispatch = useCallback(() => {
     if (!previewTabId) return true;
     const target =
@@ -290,5 +288,5 @@ export function useAgentStream(
     [canDispatch, session],
   );
   const stopStream = useCallback(() => stopAgentTurn(session), [session]);
-  return { isLoading, setIsLoading, startStream, retryStream, stopStream };
+  return { isLoading, startStream, retryStream, stopStream };
 }

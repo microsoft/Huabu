@@ -15,6 +15,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/_client';
+import {
+  RecentChatHistories,
+  useRecentChatHistory,
+} from '@/components/Panels/ChatPanel/RecentChatHistories';
+import * as sync from '@/store/canvasSyncSubscription';
 import { useChatPreferencesStore } from '@/store/chatPreferencesStore';
 import { selectThreadHistoryLoaded, useChatStore } from '@/store/chatStore';
 import {
@@ -23,10 +28,17 @@ import {
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
 import {
+  activateTab,
+  closeTab,
+  createEmptyWorkspace,
+  openTarget,
+} from '@/store/previewWorkspace/model';
+import {
   messageListViewKey,
   readMessageListScrollBookmark,
   rememberMessageListScrollAnchor,
 } from '@/store/previewWorkspace/scrollMemory';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import {
   claimAgentStream,
@@ -255,6 +267,147 @@ afterEach(() => {
   root = undefined;
   container = undefined;
   vi.unstubAllGlobals();
+});
+
+it('discards a legacy response invalidated before effect cleanup, even if it redirects', async () => {
+  seedStore(false);
+  useChatStore.getState().setHistoryLoaded(THREAD_ID, false);
+  const stale = Promise.withResolvers<unknown>();
+  const fresh = Promise.withResolvers<unknown>();
+  apiMocks.fetchHistoryPage
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise);
+  await renderHarness();
+  await act(async () => {
+    useChatStore.setState((state) => ({
+      threadsById: {
+        ...state.threadsById,
+        [THREAD_ID]: { ...state.threadsById[THREAD_ID], historyRevision: 2 },
+      },
+    }));
+    stale.resolve({ threadId: 'obsolete-target', turns: [], hasMore: false });
+    await stale.promise;
+  });
+  expect(
+    useChatStore.getState().threadsById['obsolete-target'],
+  ).toBeUndefined();
+  expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    fresh.resolve({ threadId: THREAD_ID, turns: [], hasMore: false }),
+  );
+  expect(selectThreadHistoryLoaded(useChatStore.getState(), THREAD_ID)).toBe(
+    true,
+  );
+});
+
+it('keeps four distinct readers, reuses a live attachment and releases the displaced reader', async () => {
+  const baseline = { epoch: 'space', revision: 0 };
+  const subscribe = vi
+    .spyOn(sync, 'subscribeHistoryChanges')
+    .mockImplementation((_canvas, _id, receive) => {
+      receive(baseline);
+      return () => {};
+    });
+  const original = usePreviewWorkspaceStore.getState();
+  useChatStore.setState({ threadsById: {}, threadMap: {} });
+  apiMocks.fetchHistoryPage.mockImplementation(async (threadId: string) => ({
+    threadId,
+    turns: [],
+    hasMore: false,
+    checkpoint: { ...baseline, running: threadId === 'a' },
+  }));
+  apiMocks.reconnectStream.mockImplementation(() => new Promise(() => {}));
+  function View({ id, tabId = id }: { id: string; tabId?: string }) {
+    const update = useRecentChatHistory(
+      { ...SESSION, threadId: id },
+      tabId,
+    )?.updateHistoryViewport;
+    useEffect(() => update?.([`${tabId}:visible`]), [tabId, update]);
+    return null;
+  }
+  let workspace = createEmptyWorkspace('group');
+  for (const id of 'abcde')
+    workspace = openTarget(
+      workspace,
+      {
+        kind: 'chat',
+        canvasId: CANVAS_ID,
+        threadId: id,
+      },
+      {},
+      { tabId: id },
+    ).workspace;
+  container = document.createElement('div');
+  root = createRoot(container);
+  const show = async (id: string) => {
+    await act(async () => {
+      workspace = activateTab(workspace, id);
+      usePreviewWorkspaceStore.setState({ canvasId: CANVAS_ID, workspace });
+      root?.render(
+        <RecentChatHistories>
+          <View key={id} id={id} />
+        </RecentChatHistories>,
+      );
+    });
+  };
+  try {
+    for (const id of 'abcdabcd') await show(id);
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(4);
+    expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
+    expect(hasAgentStreamClaim(CANVAS_ID, 'a')).toBe(true);
+    await show('e');
+    expect(hasAgentStreamClaim(CANVAS_ID, 'a')).toBe(false);
+    const pinned = Object.entries(useChatStore.getState().threadsById)
+      .filter(([, thread]) => Object.keys(thread.historyViewports ?? {}).length)
+      .map(([id]) => id);
+    expect(pinned).toEqual(['b', 'c', 'd', 'e']);
+    await show('a');
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(6);
+    workspace = openTarget(
+      workspace,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS_ID,
+        nodeId: 'node-a',
+        threadId: 'a',
+      },
+      { openToSide: true },
+      { tabId: 'alias' },
+    ).workspace;
+    await act(async () => {
+      usePreviewWorkspaceStore.setState({ workspace });
+      root?.render(
+        <RecentChatHistories>
+          <View key="a" id="a" />
+          <View key="alias" id="a" tabId="alias" />
+        </RecentChatHistories>,
+      );
+    });
+    expect(useChatStore.getState().threadsById.a.historyViewports).toEqual({
+      a: ['a:visible'],
+      alias: ['alias:visible'],
+    });
+    workspace = closeTab(workspace, 'a');
+    await act(async () => {
+      usePreviewWorkspaceStore.setState({ workspace });
+      root?.render(
+        <RecentChatHistories>
+          <View key="alias" id="a" tabId="alias" />
+        </RecentChatHistories>,
+      );
+    });
+    expect(hasAgentStreamClaim(CANVAS_ID, 'a')).toBe(true);
+    expect(apiMocks.reconnectStream).toHaveBeenCalledTimes(2);
+    expect(useChatStore.getState().threadsById.a.historyViewports).toEqual({
+      alias: ['alias:visible'],
+    });
+    expect(subscribe.mock.calls.filter(([, id]) => id === 'a')).toHaveLength(2);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    subscribe.mockRestore();
+    usePreviewWorkspaceStore.setState(original, true);
+  }
 });
 
 describe('bounded history refill and completion', () => {
@@ -1715,6 +1868,15 @@ describe('useChatHistory paging', () => {
   it('retries an inactive attachment while the same owner invocation is still running', async () => {
     vi.useFakeTimers();
     seedStore(false);
+    useChatStore.setState((state) => ({
+      threadsById: {
+        [THREAD_ID]: {
+          ...state.threadsById[THREAD_ID],
+          messages: [{ role: 'assistant', id: 'past', segments: [] }],
+          historyCheckpoint: { epoch: 'past', revision: 1, running: false },
+        },
+      },
+    }));
     const session: ChatSession = {
       ...SESSION,
       ownerCanvasId: 'remote',

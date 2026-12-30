@@ -22,7 +22,13 @@
  */
 
 import clsx from 'clsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { resolveArtifactUrl } from '@/api/artifact';
@@ -53,6 +59,8 @@ import type { MilkdownBlockDragEvent, MilkdownLinkActivation } from './types';
 import type { NoteImageSizes } from '@huabu/shared';
 
 export interface MilkdownPreviewProps {
+  /** Show the source while a chat row's editor remounts after Activity reveal. */
+  showPendingText?: boolean;
   markdown: string;
   className?: string;
   /** Accessible name for the rendered read-only rich-text surface. */
@@ -175,6 +183,7 @@ export function MilkdownPreview(
   }, [renderMermaid]);
   useSearchSource(containerRef, markdown, 'markdown', instanceRef);
   const lastSyncedRef = useRef(markdown);
+  const currentMarkdown = useEffectEvent(() => markdown);
   const pendingMarkdownRef = useRef<string | null>(null);
   const selectingWithMouseRef = useRef(false);
   // Keep the latest drag callback in a ref so the mount effect stays
@@ -224,6 +233,7 @@ export function MilkdownPreview(
     // See the file-level comment for why Shadow DOM isolation was
     // removed.
     const mountRoot: HTMLElement = container;
+    lastSyncedRef.current = currentMarkdown();
 
     const detachDrag = attachBlockDragListeners({
       mountRoot,
@@ -550,6 +560,7 @@ export function MilkdownPreview(
           linkActivation === 'modifier' ? String(followModifierHeld) : undefined
         }
         className={clsx('[&_a]:pointer-events-auto', className, {
+          'invisible absolute': props.showPendingText && !touchInstance,
           'milkdown-preview-host': enableBlockDrag,
           'milkdown-touch-blocks':
             enableBlockDrag && touchMode && getTouchDragPayload,
@@ -569,6 +580,9 @@ export function MilkdownPreview(
         onCutCapture={onCutCapture}
         onDropCapture={onDropCapture}
       />
+      {props.showPendingText && !touchInstance && (
+        <div className="wrap-anywhere whitespace-pre-wrap">{markdown}</div>
+      )}
       {enableBlockDrag &&
       touchMode &&
       getTouchDragPayload &&

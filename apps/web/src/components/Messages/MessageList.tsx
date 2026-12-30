@@ -28,11 +28,14 @@ import {
 import {
   captureMessageListScrollAnchor,
   messageAnchorDelta,
+  readChatViewport,
   readMessageListScrollBookmark,
   rememberMessageListScrollAnchor,
+  rememberChatViewport,
 } from '@/store/previewWorkspace/scrollMemory';
 
 import { AIMessage } from './AIMessage';
+import { isMessageListNearBottom } from './messageListScroll';
 import { StatusMessage } from './StatusMessage';
 import { UserMessage } from './UserMessage';
 
@@ -43,6 +46,7 @@ import type { ChatHistoryPage } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { CanvasSearchSource } from '@huabu/shared';
 import type {
+  ListProps,
   ListRange,
   ScrollSeekPlaceholderProps,
   VirtuosoHandle,
@@ -186,7 +190,20 @@ function ScrollPlaceholder({
   );
 }
 
-const VIRTUAL_COMPONENTS = { ScrollSeekPlaceholder: ScrollPlaceholder };
+function PositionedRows({
+  context,
+  ...props
+}: ListProps & { context: { placeRows: () => void } }) {
+  // Virtuoso commits its own range and padding after the parent layout effect.
+  // Position those rows before paint rather than waiting for ResizeObserver.
+  useLayoutEffect(() => context.placeRows());
+  return <div {...props} />;
+}
+
+const VIRTUAL_COMPONENTS = {
+  List: PositionedRows,
+  ScrollSeekPlaceholder: ScrollPlaceholder,
+};
 
 export const MessageList = memo(function MessageList(props: MessageListProps) {
   // A different thread must never inherit another thread's virtual measurements.
@@ -228,6 +245,11 @@ function VirtualMessageList({
   const list = useRef<VirtuosoHandle>(null);
   const responseRow = useRef<HTMLDivElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  // Activity detaches refs while hidden, but the scroll parent is still the
+  // same node. Clearing it would unmount Virtuoso and lose measured rows.
+  const attachScroller = useCallback((node: HTMLDivElement | null) => {
+    if (node) setScroller(node);
+  }, []);
   const [listHeight, setListHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [layoutVersion, setLayoutVersion] = useState(0);
@@ -260,7 +282,11 @@ function VirtualMessageList({
     const previousFirst = indexState.ids[0];
     const prepended = previousFirst ? ids.indexOf(previousFirst) : -1;
     const removed = ids[0] ? indexState.ids.indexOf(ids[0]) : -1;
-    first += prepended >= 0 ? -prepended : Math.max(0, removed);
+    // Virtuoso defers prepends to compensate the current scroll position.
+    // A refreshed window that grows at both ends is not a history prepend:
+    // deferring it would briefly publish the old range without the new tail.
+    if (prepended <= 0 || ids.at(-1) === indexState.ids.at(-1))
+      first += prepended >= 0 ? -prepended : Math.max(0, removed);
     setIndexState({
       ids,
       first,
@@ -357,8 +383,7 @@ function VirtualMessageList({
         !positioning.current &&
         !seeking.current &&
         tailRendered &&
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
-          50,
+        isMessageListNearBottom(scroller),
     );
   }, [
     scroller,
@@ -403,6 +428,10 @@ function VirtualMessageList({
     if (!next) return;
     updateReadingAnchor(next);
     rememberMessageListScrollAnchor(scroller, viewKey, next);
+    rememberChatViewport(viewKey, {
+      scrollTop: scroller.scrollTop,
+      atBottom: isMessageListNearBottom(scroller),
+    });
   }, [scroller, viewKey, updateReadingAnchor]);
 
   useLayoutEffect(() => {
@@ -487,6 +516,17 @@ function VirtualMessageList({
     [scroller],
   );
 
+  const rowContext = useMemo(
+    () => ({
+      ids,
+      first,
+      placeRows: () => {
+        if (placementRequest.current) correctAnchor();
+      },
+    }),
+    [ids, first, correctAnchor],
+  );
+
   const settlePosition = useCallback(() => {
     cancelAnimationFrame(pendingFrame.current);
     clearTimeout(settleTimer.current);
@@ -504,12 +544,10 @@ function VirtualMessageList({
         placementRequest.current = false;
         positioning.current = false;
         ready.current = true;
-        if (scroller)
-          atBottom.current =
-            scroller.scrollHeight -
-              scroller.scrollTop -
-              scroller.clientHeight <=
-            50;
+        if (scroller) {
+          atBottom.current = isMessageListNearBottom(scroller);
+          if (atBottom.current) setHasNew(false);
+        }
         saveAnchor();
         reportLatestVisible();
         setLayoutVersion((version) => version + 1);
@@ -609,16 +647,20 @@ function VirtualMessageList({
       // A second navigation click can arrive before the target settles.
       if (id) updateReadingAnchor(bookmark ?? { messageId: id, offsetTop: 0 });
       else anchor.current = undefined;
-      list.current?.scrollToIndex({
-        index,
-        align: id ? 'start' : 'end',
-        offset: 0,
-        behavior: 'auto',
-      });
+      // A retained row is already positioned by correctAnchor. A second
+      // index-based jump would race the measured offset as editors remount.
+      if (!bookmark)
+        list.current?.scrollToIndex({
+          index,
+          align: id ? 'start' : 'end',
+          offset: 0,
+          behavior: 'auto',
+        });
       if (!id) setHasNew(false);
+      if (!id || bookmark) correctAnchor();
       settlePosition();
     },
-    [ids, settlePosition, updateReadingAnchor],
+    [ids, correctAnchor, settlePosition, updateReadingAnchor],
   );
 
   useLayoutEffect(
@@ -681,8 +723,8 @@ function VirtualMessageList({
     if (isActive && !olderHistoryError && !allowHistoryLoad.current) jump();
   }, [isLoadingOlderHistory, isActive, olderHistoryError, jump]);
 
-  // Activity detaches layout effects. Save the anchor before hidden dimensions
-  // can overwrite it, then restore by message identity rather than pixel totals.
+  // Use the last visible scroll/placement snapshot. During Activity cleanup
+  // the next tab can already share the layout and shrink this viewport.
   useLayoutEffect(() => {
     if (
       !scroller ||
@@ -734,15 +776,16 @@ function VirtualMessageList({
       }
       onOpenPositionHandled?.(openPositionRequestNonce);
     } else if (!ready.current && !following.current) {
-      if (saved && !ids.includes(saved.messageId)) {
-        jump();
-      } else {
-        jump(saved?.messageId, saved);
-      }
+      if (
+        saved &&
+        !readChatViewport(viewKey)?.atBottom &&
+        ids.includes(saved.messageId)
+      ) {
+        jump(saved.messageId, saved);
+      } else jump();
     }
     return () => {
       following.current = false;
-      saveAnchor();
       if (anchor.current) onVisibleMessagesChange?.([anchor.current.messageId]);
       seeking.current = false;
       setIsSeeking(false);
@@ -829,6 +872,7 @@ function VirtualMessageList({
       updateAway();
       reportLatestVisible();
       if (placementRequest.current || following.current) {
+        if (placementRequest.current) correctAnchor();
         settlePosition();
         return;
       }
@@ -843,6 +887,8 @@ function VirtualMessageList({
       // Passive reflow must not reserve the next two frames: a wheel input
       // can move the reader before a deferred correction runs.
       correctAnchor(keepBottom);
+      atBottom.current = isMessageListNearBottom(scroller);
+      saveAnchor();
     });
     const rows = scroller.querySelectorAll<HTMLElement>(
       '[data-chat-message-id]',
@@ -869,6 +915,7 @@ function VirtualMessageList({
     isLoading,
     isActive,
     correctAnchor,
+    saveAnchor,
     settlePosition,
     byId,
     updateVisibleLoading,
@@ -877,6 +924,7 @@ function VirtualMessageList({
   ]);
 
   useEffect(() => {
+    if (!isHistoryReady) return;
     const tail = messages.at(-1);
     const previous = previousTail.current;
     // A history refresh reconstructs even unchanged persisted messages.
@@ -890,7 +938,7 @@ function VirtualMessageList({
     )
       setHasNew(true);
     previousTail.current = tail;
-  }, [messages]);
+  }, [messages, isHistoryReady]);
 
   const visibleIds = useMemo(() => {
     if (!range) return [];
@@ -1332,7 +1380,8 @@ function VirtualMessageList({
   };
 
   const pageError = historyPageError ?? olderHistoryError;
-  const showScrollLoading = !pageError && (seekLoading || visibleMissing);
+  const showScrollLoading =
+    !pageError && !isHistoryLoading && (seekLoading || visibleMissing);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pageError ? (
@@ -1360,7 +1409,7 @@ function VirtualMessageList({
       ) : null}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard handlers extend native scrolling to unloaded history. */}
       <div
-        ref={setScroller}
+        ref={attachScroller}
         role="log"
         aria-label={t('messages.listLabel')}
         aria-live="off"
@@ -1403,11 +1452,7 @@ function VirtualMessageList({
             distance >= scroller.clientHeight
           )
             setSeekLoading(true);
-          const nowAtBottom =
-            scroller.scrollHeight -
-              scroller.scrollTop -
-              scroller.clientHeight <=
-            50;
+          const nowAtBottom = isMessageListNearBottom(scroller);
           atBottom.current = nowAtBottom;
           updateAway();
           reportLatestVisible();
@@ -1477,7 +1522,7 @@ function VirtualMessageList({
           <Virtuoso
             ref={list}
             components={VIRTUAL_COMPONENTS}
-            context={indexState}
+            context={rowContext}
             scrollSeekConfiguration={scrollSeekConfiguration}
             customScrollParent={scroller}
             data={ids}

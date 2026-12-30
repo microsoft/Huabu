@@ -587,8 +587,12 @@ describe('tab strip', () => {
 
   it('forgets a Chat scroll position when its tab is explicitly closed', () => {
     const threadId = 'thread-close-scroll';
-    const viewKey = messageListViewKey(CANVAS_ID, threadId);
-    store().openPreviewTarget({ kind: 'chat', canvasId: CANVAS_ID, threadId });
+    const tabId = store().openPreviewTarget({
+      kind: 'chat',
+      canvasId: CANVAS_ID,
+      threadId,
+    });
+    const viewKey = messageListViewKey(CANVAS_ID, threadId, tabId);
     rememberMessageListScrollPosition(viewKey, 420);
     render([]);
 

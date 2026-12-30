@@ -30,6 +30,7 @@ export function selectRetainedPreviewTabs(
   workspace: CanvasPreviewWorkspace,
   retainableTabIds: ReadonlySet<string>,
   browserPdfTabIds?: ReadonlySet<string>,
+  recentChatTabs: readonly string[] = [],
 ): PreviewTab[] {
   const activeTabId = group.activeTabId;
   if (!activeTabId) return [];
@@ -49,6 +50,8 @@ export function selectRetainedPreviewTabs(
   inactiveBrowserPdfTabs.sort((a, b) => b.lastActiveSeq - a.lastActiveSeq);
 
   const retainedIds = new Set<string>([activeTabId]);
+  for (const id of recentChatTabs)
+    if (retainableTabIds.has(id)) retainedIds.add(id);
   if (warmTab) retainedIds.add(warmTab.id);
   for (const tab of inactiveBrowserPdfTabs.slice(
     0,

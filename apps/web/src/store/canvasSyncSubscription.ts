@@ -15,6 +15,8 @@ import type {
   CanvasPresenceEventData,
   CanvasPresencePage,
   CanvasSyncEvent,
+  HistoryChange,
+  HistoryPosition,
 } from '@huabu/shared';
 
 type Listener = (event: CanvasSyncEvent) => void;
@@ -36,6 +38,8 @@ interface Subscription {
    */
   presencePages: Map<string, CanvasPresencePage> | null;
   version?: number;
+  history?: HistoryPosition;
+  historyListeners: Map<(change?: HistoryChange['data']) => void, string>;
 }
 
 const subscriptions = new Map<string, Subscription>();
@@ -74,7 +78,12 @@ function notifyPresence(
 }
 
 function release(canvasId: string, subscription: Subscription): void {
-  if (subscription.listeners.size + subscription.presenceListeners.size > 0)
+  if (
+    subscription.listeners.size +
+      subscription.presenceListeners.size +
+      subscription.historyListeners.size >
+    0
+  )
     return;
   subscription.controller.abort();
   if (subscriptions.get(canvasId) === subscription)
@@ -89,6 +98,7 @@ function acquire(canvasId: string): Subscription {
       controller: new AbortController(),
       listeners: new Set(),
       presenceListeners: new Set(),
+      historyListeners: new Map(),
       presencePages: null,
     };
     subscriptions.set(canvasId, subscription);
@@ -110,10 +120,30 @@ function acquire(canvasId: string): Subscription {
             );
           if (!response.body)
             throw new Error('Canvas sync response has no stream');
-          await readTypedSSEStream<CanvasSyncEvent | CanvasPresenceEvent>(
+          await readTypedSSEStream<
+            CanvasSyncEvent | CanvasPresenceEvent | HistoryChange
+          >(
             response,
             (event) => {
               if (signal.aborted) return;
+              if (event.type === 'history') {
+                const { epoch, revision, threadId, running } = event.data;
+                if (
+                  !epoch ||
+                  !Number.isSafeInteger(revision) ||
+                  revision < 0 ||
+                  (threadId !== undefined &&
+                    (typeof running !== 'boolean' ||
+                      current.history?.epoch !== epoch ||
+                      revision !== current.history.revision + 1))
+                ) {
+                  throw new Error('History stream gap');
+                }
+                current.history = { epoch, revision };
+                for (const [receive, thread] of current.historyListeners)
+                  if (!threadId || threadId === thread) receive(event.data);
+                return;
+              }
               if (event.type === 'presence') {
                 trackPresence(current, event.data);
                 notifyPresence(current, (listener) =>
@@ -156,6 +186,8 @@ function acquire(canvasId: string): Subscription {
         }
         if (signal.aborted) return;
         current.presencePages = null;
+        current.history = undefined;
+        for (const receive of current.historyListeners.keys()) receive();
         notifyPresence(current, (listener) => listener.onDisconnect());
         await new Promise<void>((resolve) => {
           const finish = () => {
@@ -171,6 +203,28 @@ function acquire(canvasId: string): Subscription {
     })();
   }
   return subscription;
+}
+
+export function subscribeHistoryChanges(
+  canvasId: string,
+  threadId: string,
+  receive: (change?: HistoryChange['data']) => void,
+): () => void {
+  const current = acquire(canvasId);
+  current.historyListeners.set(receive, threadId);
+  if (current.history) receive(current.history);
+  return () => {
+    current.historyListeners.delete(receive);
+    release(canvasId, current);
+  };
+}
+
+export function observesHistory(canvasId: string, threadId: string) {
+  const current = subscriptions.get(canvasId);
+  return (
+    !!current?.history &&
+    [...current.historyListeners.values()].includes(threadId)
+  );
 }
 
 /** Canvas rendering and conversation observation share one transport per Space. */

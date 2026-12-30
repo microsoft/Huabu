@@ -204,14 +204,17 @@ export function resolveConversationOwnerSource(
   return entry?.owner?.nodeId === owner.nodeId ? entry.owner.source : undefined;
 }
 
-export function useConversationOwnerSource(view: AgentConversationView | null) {
+export function useConversationOwnerSource(
+  view: AgentConversationView | null,
+  observe = true,
+) {
   const canvasId = view?.conversationOwner.canvasId;
   const nodeId = view?.conversationOwner.nodeId;
   const threadId = view?.conversationOwner.threadId;
   useEffect(() => {
-    if (!canvasId || !nodeId || !threadId) return;
+    if (!observe || !canvasId || !nodeId || !threadId) return;
     return subscribeConversationOwner(canvasId, nodeId, threadId);
-  }, [canvasId, nodeId, threadId]);
+  }, [canvasId, nodeId, threadId, observe]);
   const primaryLocal = useCanvasStore((state) =>
     view?.conversationOwner.canvasId === state.canvasId
       ? (state.nodes.find(
@@ -241,7 +244,7 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
   const local = canvasId === activeCanvasId ? primaryLocal : pooledLocal;
   return useMemo(() => {
     if (!local) return remote;
-    if (!remote) return local;
+    if (!observe || !remote) return local;
     // Keep local editable drafts; lifecycle comes from the same observation as remote views.
     return {
       ...local,
@@ -249,7 +252,7 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
       invocationToken: remote.invocationToken,
       viewed: remote.viewed,
     };
-  }, [local, remote]);
+  }, [local, remote, observe]);
 }
 
 async function applyConversationOwnerPatch(

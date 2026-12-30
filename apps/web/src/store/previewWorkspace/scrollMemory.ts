@@ -91,14 +91,17 @@ export function remapMessageListScrollAnchor(
   viewKey: string,
   aliases: ReadonlyMap<string, string>,
 ): void {
-  const position = scrollPositionByViewKey.get(viewKey);
-  const previous = position?.messageAnchor;
-  const messageId = previous && aliases.get(previous.messageId);
-  if (!position || !previous || !messageId) return;
-  scrollPositionByViewKey.set(viewKey, {
-    ...position,
-    messageAnchor: { ...previous, messageId },
-  });
+  if (!aliases.size) return;
+  for (const [key, position] of scrollPositionByViewKey) {
+    if (key !== viewKey && !key.startsWith(`${viewKey}\0`)) continue;
+    const previous = position.messageAnchor;
+    const messageId = previous && aliases.get(previous.messageId);
+    if (!previous || !messageId) continue;
+    scrollPositionByViewKey.set(key, {
+      ...position,
+      messageAnchor: { ...previous, messageId },
+    });
+  }
 }
 
 export function readChatViewport(
@@ -156,8 +159,10 @@ function removeReference(viewKey: string): void {
 export function messageListViewKey(
   ownerCanvasId: string,
   threadId: string,
+  tabId?: string,
 ): string {
-  return `chat:${ownerCanvasId}:${threadId}`;
+  const conversation = `chat:${ownerCanvasId}:${threadId}`;
+  return tabId ? `${conversation}\0${tabId}` : conversation;
 }
 
 export function nodePreviewViewKey(canvasId: string, nodeId: string): string {

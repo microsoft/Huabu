@@ -5,6 +5,7 @@ import deepEqual from 'fast-deep-equal';
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { ApiError } from '@/api/_client';
 import { agentApi } from '@/api/agent';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
+import { observesHistory } from '@/store/canvasSyncSubscription';
 import {
   HISTORY_PAGE_TURNS,
   keepUnsentMessages,
@@ -32,6 +34,7 @@ import {
   selectThreadMessages,
   selectThreadIsLoading,
   selectThreadTurnPhase,
+  patchThread,
   useChatStore,
 } from '@/store/chatStore';
 import {
@@ -284,6 +287,8 @@ function applyInitialHistoryPage(
 }
 
 interface LatestHistoryWindow {
+  requestedThreadId: string;
+  revision?: number;
   response: AgentHistoryPageResponse;
   hadCachedHistory: boolean;
   overlapsCache: boolean;
@@ -295,6 +300,8 @@ async function fetchLatestHistoryWindow(
   canvasId: string,
   limit: number,
 ): Promise<LatestHistoryWindow> {
+  const revision =
+    useChatStore.getState().threadsById[threadId]?.historyRevision;
   const cachedTurnIds = new Set(
     selectThreadMessages(useChatStore.getState(), threadId).flatMap(
       (message) => (message.historyTurnId ? [message.historyTurnId] : []),
@@ -364,6 +371,8 @@ async function fetchLatestHistoryWindow(
   }
 
   return {
+    requestedThreadId: threadId,
+    revision,
     response: { ...latest, turns: bodies.flat(), before, hasMore },
     hadCachedHistory,
     overlapsCache,
@@ -371,10 +380,27 @@ async function fetchLatestHistoryWindow(
   };
 }
 
+function isCurrentHistoryWindow(window: LatestHistoryWindow) {
+  return (
+    useChatStore.getState().threadsById[window.requestedThreadId]
+      ?.historyRevision === window.revision
+  );
+}
+
 function applyLatestHistoryWindow(
   window: LatestHistoryWindow,
   canvasId: string,
 ): void {
+  const { threadId, checkpoint } = window.response;
+  // A notification can precede the HTTP response, including while React
+  // hasn't yet cleaned up the effect which started the read.
+  if (!isCurrentHistoryWindow(window)) return;
+  useChatStore.setState((state) =>
+    patchThread(state, threadId, {
+      historyCheckpoint: checkpoint,
+      ...(checkpoint?.running === false && { completedTurnId: undefined }),
+    }),
+  );
   const incoming = historyTurnsToMessages(
     window.response.turns,
     window.response.threadId,
@@ -481,8 +507,10 @@ export function useChatHistory(
   setIsLoading: (threadId: string, loading: boolean) => void,
   previewTabId?: string,
   ownerUnavailable = false,
+  source: 'panel' | 'space' | 'reconnecting' = 'panel',
 ): ChatHistoryWindow {
   const { threadId, canvasId } = session;
+  const currentTab = useEffectEvent(() => previewTabId);
   const [historyViewId] = useState(() => createId('history-view'));
   const updateHistoryViewport = useCallback(
     (ids: string[]) => {
@@ -571,11 +599,13 @@ export function useChatHistory(
         message.receivedInboxCanvasId === ownerCanvasId,
     )?.id;
   });
+  const standalone = source === 'panel';
   useLayoutEffect(() => {
-    if (!threadId || !ownerCanvasId) return;
+    if (!standalone || !threadId || !ownerCanvasId) return;
     return useChatStore.getState().retainHistoryView(threadId, historyViewId);
-  }, [threadId, ownerCanvasId, historyViewId]);
+  }, [threadId, ownerCanvasId, historyViewId, standalone]);
   const [attachAttempt, setAttachAttempt] = useState(0);
+  const attachRetryAt = useRef(0);
   /** When the user last asked for a failed initial load to run again. */
   const retriedAt = useRef(0);
   const reloadHistory = useCallback(() => {
@@ -601,7 +631,10 @@ export function useChatHistory(
     state.setHistoryError(threadId, null);
     state.setHistoryLoaded(threadId, false);
   }, [threadId, ownerCanvasId, setRefreshError]);
-  const ownerSource = useConversationOwnerSource(effectiveConversationView);
+  const ownerSource = useConversationOwnerSource(
+    effectiveConversationView,
+    source === 'panel',
+  );
   const ownerStatus = ownerSource?.status;
   const ownerInvocationToken = ownerSource?.invocationToken;
   const ownerHistoryKey = effectiveConversationView
@@ -616,6 +649,9 @@ export function useChatHistory(
   const isStreaming = useChatStore((state) =>
     selectThreadIsLoading(state, threadId),
   );
+  const serverRunning = useChatStore(
+    (state) => state.threadsById[threadId]?.historyCheckpoint?.running,
+  );
   const needsOwnerRefresh =
     (ownerStatus === 'done' || ownerStatus === 'error') &&
     ownerHistoryKey !== hydratedOwnerKey;
@@ -624,7 +660,7 @@ export function useChatHistory(
   // Wait for canvasId to be available — on initial mount the canvas may
   // not have loaded yet, causing a request without canvasId that 404s.
   useEffect(() => {
-    if (!ownerCanvasId) return;
+    if (!ownerCanvasId || source === 'reconnecting') return;
     // Snapshot the thread we're loading for. If the user switches threads
     // mid-fetch, we still want to land the response on the originating
     // thread (cache survives navigation) rather than the current one.
@@ -645,6 +681,11 @@ export function useChatHistory(
     const action = selectThreadLastAction(currentState, tid);
 
     const fetchValidatedHistory = async () => {
+      const retryIn = attachRetryAt.current - Date.now();
+      if (retryIn > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryIn));
+        if (cancelled) return;
+      }
       if (effectiveConversationView && !ownerUnavailable) {
         try {
           await validateConversationView(effectiveConversationView, {
@@ -652,8 +693,9 @@ export function useChatHistory(
           });
         } catch (error) {
           if (error instanceof ConversationIntegrityError) {
-            if (previewTabId && canvasId === ownerCanvasId) {
-              usePreviewWorkspaceStore.getState().closeTab(previewTabId);
+            const tab = currentTab();
+            if (tab && canvasId === ownerCanvasId) {
+              usePreviewWorkspaceStore.getState().closeTab(tab);
               return;
             }
           }
@@ -668,6 +710,8 @@ export function useChatHistory(
           HISTORY_PAGE_TURNS,
         );
         return {
+          requestedThreadId: tid,
+          revision: historyRevision,
           response,
           hadCachedHistory: false,
           overlapsCache: false,
@@ -684,7 +728,7 @@ export function useChatHistory(
 
     fetchValidatedHistory()
       .then((window) => {
-        if (cancelled || !window) return;
+        if (cancelled || !window || !isCurrentHistoryWindow(window)) return;
         const res = window.response;
         resetOnHydration.current = false;
 
@@ -693,8 +737,9 @@ export function useChatHistory(
         const overrideTid =
           res.threadId && res.threadId !== tid ? res.threadId : null;
         const finalTid = overrideTid ?? tid;
-        if (overrideTid && !effectiveConversationView && previewTabId) {
-          usePreviewWorkspaceStore.getState().replaceTabTarget(previewTabId, {
+        const tab = currentTab();
+        if (overrideTid && !effectiveConversationView && tab) {
+          usePreviewWorkspaceStore.getState().replaceTabTarget(tab, {
             kind: 'chat',
             canvasId,
             threadId: overrideTid,
@@ -719,7 +764,12 @@ export function useChatHistory(
         const shown = RETRY_FEEDBACK_MS - (Date.now() - retriedAt.current);
         if (shown > 0)
           await new Promise((resolve) => setTimeout(resolve, shown));
-        if (cancelled) return;
+        if (
+          cancelled ||
+          useChatStore.getState().threadsById[tid]?.historyRevision !==
+            historyRevision
+        )
+          return;
         console.warn(`Could not load ${action} history:`, err);
         useChatStore
           .getState()
@@ -736,7 +786,6 @@ export function useChatHistory(
     threadId,
     ownerCanvasId,
     effectiveConversationView,
-    previewTabId,
     canvasId,
     historyError,
     isHistoryLoaded,
@@ -746,6 +795,7 @@ export function useChatHistory(
     needsOwnerRefresh,
     ownerHistoryKey,
     ownerUnavailable,
+    source,
   ]);
 
   const loadOlderHistory = useCallback(() => {
@@ -1004,8 +1054,13 @@ export function useChatHistory(
       ownerCanvasId,
       threadId,
     );
+    const confirmedIdle =
+      serverRunning === false &&
+      !standalone &&
+      observesHistory(ownerCanvasId, threadId);
     if (
-      ownerStatus !== 'running' &&
+      !serverRunning &&
+      (ownerStatus !== 'running' || confirmedIdle) &&
       !historyLooksIncomplete &&
       !hasOutstandingRequest
     )
@@ -1029,8 +1084,9 @@ export function useChatHistory(
           await validateConversationView(ownerView, { allowObserved: true });
         } catch (error) {
           if (error instanceof ConversationIntegrityError) {
-            if (previewTabId) {
-              usePreviewWorkspaceStore.getState().closeTab(previewTabId);
+            const tab = currentTab();
+            if (tab) {
+              usePreviewWorkspaceStore.getState().closeTab(tab);
             }
             return;
           }
@@ -1039,13 +1095,15 @@ export function useChatHistory(
       }
       if (cancelled) return;
 
-      const refreshed = await fetchLatestHistoryWindow(
-        ownerThreadId,
-        ownerCanvasId,
-        HISTORY_PAGE_TURNS,
-      );
-      if (cancelled) return;
-      applyLatestHistoryWindow(refreshed, ownerCanvasId);
+      if (!serverRunning) {
+        const refreshed = await fetchLatestHistoryWindow(
+          ownerThreadId,
+          ownerCanvasId,
+          HISTORY_PAGE_TURNS,
+        );
+        if (cancelled || !isCurrentHistoryWindow(refreshed)) return;
+        applyLatestHistoryWindow(refreshed, ownerCanvasId);
+      }
 
       const assistantId = createId('message');
       const userMessageId = [
@@ -1187,7 +1245,7 @@ export function useChatHistory(
           ownerCanvasId,
           HISTORY_PAGE_TURNS,
         );
-        if (!cancelled) {
+        if (!cancelled && isCurrentHistoryWindow(finalHistory)) {
           applyLatestHistoryWindow(finalHistory, ownerCanvasId);
           if (outcome) settleTurnInkInterpretation(streamContext, outcome);
           setIsLoading(ownerThreadId, false);
@@ -1204,6 +1262,7 @@ export function useChatHistory(
         console.error('[useChatHistory] reconnect failed', error);
         const ownerStillRunning = ownerStatus === 'running';
         if (
+          serverRunning ||
           ownerStillRunning ||
           historyLooksIncomplete ||
           hasOutstandingRequest
@@ -1215,7 +1274,10 @@ export function useChatHistory(
             ownerThreadId,
             Math.min(delay * 2, MAX_ATTACH_RETRY_MS),
           );
-          await waitForRetry(delay, claim.signal);
+          // Hide a broken live projection immediately; back off the next read,
+          // not the invalidation, so a gap never looks like a completed reply.
+          if (serverRunning) attachRetryAt.current = Date.now() + delay;
+          else await waitForRetry(delay, claim.signal);
         }
         if (cancelled || claim.signal.aborted) return;
         useChatStore.getState().setHistoryLoaded(ownerThreadId, false);
@@ -1256,10 +1318,11 @@ export function useChatHistory(
     ownerStatus,
     ownerInvocationToken,
     effectiveConversationView,
-    previewTabId,
     addMessage,
     setIsLoading,
     attachAttempt,
+    serverRunning,
+    standalone,
     ownerUnavailable,
   ]);
 

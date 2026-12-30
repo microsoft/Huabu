@@ -124,7 +124,7 @@ async function syncServerInbox(
       if (
         revision !== thread.serverInboxPollRevision ||
         thread.isStreaming ||
-        thread.serverInboxPollRevision === thread.serverInboxRevision
+        thread.serverInboxPollRevision === (thread.serverInboxRevision ?? 0)
       )
         return state;
       return patchThread(state, session.threadId, {

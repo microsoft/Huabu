@@ -237,6 +237,7 @@ async function pumpAgentStream(
       callbacks.onEvent(event);
     },
     signal,
+    { checkSequence: true },
   );
 
   return terminal;

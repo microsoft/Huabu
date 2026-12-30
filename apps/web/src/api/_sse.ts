@@ -24,6 +24,7 @@ export type SSEEventHandler<T = unknown> = (event: SSEEvent<T>) => void;
 
 export interface SSEReadOptions {
   inactivityTimeoutMs?: number;
+  checkSequence?: boolean;
 }
 
 async function readWithInactivityTimeout(
@@ -67,6 +68,7 @@ export async function readSSEStream<T = Record<string, unknown>>(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let sequence = 0;
 
   try {
     while (true) {
@@ -85,6 +87,11 @@ export async function readSSEStream<T = Record<string, unknown>>(
       for (const part of parts) {
         const event = parseSSEChunk<T>(part);
         if (event) {
+          if (options.checkSequence) {
+            const id = /^id: (.*)$/m.exec(part)?.[1];
+            if ((sequence || id !== undefined) && id !== String(++sequence))
+              throw new Error('Agent stream sequence gap');
+          }
           onEvent(event);
         } else if (part.includes('event:') || part.includes('data:')) {
           throw new Error('Malformed SSE event');
