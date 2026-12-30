@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   historyTurn: vi.fn(),
   record: vi.fn(() => undefined),
   isActive: vi.fn(() => false),
+  hasStartedTurn: vi.fn(() => false),
   waitForTurnStart: vi.fn(),
   activeAcceptance: vi.fn(),
   tail: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../agent/agent-thread.service.js', () => ({
   AgentThreadBusyError: class extends Error {},
   agentThreadService: {
     isActive: mocks.isActive,
+    hasStartedTurn: mocks.hasStartedTurn,
     waitForTurnStart: mocks.waitForTurnStart,
     activeAcceptance: mocks.activeAcceptance,
   },
@@ -108,7 +110,7 @@ describe('GET /agent/history/:threadId/page', () => {
     try {
       mocks.historyPage
         .mockImplementationOnce(() => {
-          mocks.isActive.mockReturnValue(true);
+          mocks.hasStartedTurn.mockReturnValue(true);
           publishHistoryChange('space', 'thread-a', true);
           return { groups: [], hasMore: true };
         })
@@ -131,6 +133,28 @@ describe('GET /agent/history/:threadId/page', () => {
     expect(historyPosition('space')).toBeUndefined();
   });
 
+  it('does not certify cancelled preparation as running or retry for unrelated turns', async () => {
+    const close = subscribeHistoryChanges('space', () => {});
+    try {
+      mocks.isActive.mockReturnValue(true);
+      mocks.waitForTurnStart.mockResolvedValueOnce(false);
+      mocks.historyPage.mockImplementation(() => {
+        publishHistoryChange('space', 'thread-b', true);
+        return { groups: [], hasMore: false };
+      });
+      const response = await request(
+        '/agent/history/thread-a/page?canvasId=space&limit=3',
+      );
+      expect(response.json().checkpoint).toMatchObject({
+        running: false,
+        revision: 0,
+      });
+      expect(mocks.historyPage).toHaveBeenCalledTimes(1);
+    } finally {
+      close();
+    }
+  });
+
   beforeEach(() => {
     mocks.history.mockReset();
     mocks.historyPage.mockReset();
@@ -138,6 +162,7 @@ describe('GET /agent/history/:threadId/page', () => {
     mocks.record.mockReset();
     mocks.record.mockReturnValue(undefined);
     mocks.isActive.mockReturnValue(false);
+    mocks.hasStartedTurn.mockReturnValue(false);
   });
 
   it.each([true, false])(

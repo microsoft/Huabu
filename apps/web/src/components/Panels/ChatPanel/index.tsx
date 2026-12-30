@@ -402,6 +402,16 @@ const ChatPanelBody = ({
     !ownerUnavailable &&
     !isHistoryLoaded &&
     !ownsAgentPost(ownerCanvasId, threadId);
+  const visibleMessages = useMemo(
+    () =>
+      verifying
+        ? messages.filter(
+            (message) =>
+              message.role === 'user' && message.delivery === 'undelivered',
+          )
+        : messages,
+    [messages, verifying],
+  );
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError,
   );
@@ -1209,7 +1219,7 @@ const ChatPanelBody = ({
           <MessageList
             steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
-            messages={verifying ? [] : messages}
+            messages={visibleMessages}
             historyPages={historyPages}
             onLoadHistoryPage={historyWindow?.loadHistoryPage}
             onVisibleMessagesChange={historyWindow?.updateHistoryViewport}

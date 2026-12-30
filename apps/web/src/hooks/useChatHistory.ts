@@ -285,6 +285,7 @@ function applyInitialHistoryPage(
 }
 
 interface LatestHistoryWindow {
+  requestedThreadId: string;
   revision?: number;
   response: AgentHistoryPageResponse;
   hadCachedHistory: boolean;
@@ -368,12 +369,20 @@ async function fetchLatestHistoryWindow(
   }
 
   return {
+    requestedThreadId: threadId,
     revision,
     response: { ...latest, turns: bodies.flat(), before, hasMore },
     hadCachedHistory,
     overlapsCache,
     pages,
   };
+}
+
+function isCurrentHistoryWindow(window: LatestHistoryWindow) {
+  return (
+    useChatStore.getState().threadsById[window.requestedThreadId]
+      ?.historyRevision === window.revision
+  );
 }
 
 function applyLatestHistoryWindow(
@@ -383,12 +392,7 @@ function applyLatestHistoryWindow(
   const { threadId, checkpoint } = window.response;
   // A notification can precede the HTTP response, including while React
   // hasn't yet cleaned up the effect which started the read.
-  if (
-    checkpoint &&
-    useChatStore.getState().threadsById[threadId]?.historyRevision !==
-      window.revision
-  )
-    return;
+  if (!isCurrentHistoryWindow(window)) return;
   useChatStore.setState((state) =>
     patchThread(state, threadId, {
       historyCheckpoint: checkpoint,
@@ -701,6 +705,7 @@ export function useChatHistory(
           HISTORY_PAGE_TURNS,
         );
         return {
+          requestedThreadId: tid,
           revision: historyRevision,
           response,
           hadCachedHistory: false,
@@ -718,7 +723,7 @@ export function useChatHistory(
 
     fetchValidatedHistory()
       .then((window) => {
-        if (cancelled || !window) return;
+        if (cancelled || !window || !isCurrentHistoryWindow(window)) return;
         const res = window.response;
         resetOnHydration.current = false;
 
@@ -753,7 +758,12 @@ export function useChatHistory(
         const shown = RETRY_FEEDBACK_MS - (Date.now() - retriedAt.current);
         if (shown > 0)
           await new Promise((resolve) => setTimeout(resolve, shown));
-        if (cancelled) return;
+        if (
+          cancelled ||
+          useChatStore.getState().threadsById[tid]?.historyRevision !==
+            historyRevision
+        )
+          return;
         console.warn(`Could not load ${action} history:`, err);
         useChatStore
           .getState()
@@ -1080,7 +1090,7 @@ export function useChatHistory(
           ownerCanvasId,
           HISTORY_PAGE_TURNS,
         );
-        if (cancelled) return;
+        if (cancelled || !isCurrentHistoryWindow(refreshed)) return;
         applyLatestHistoryWindow(refreshed, ownerCanvasId);
       }
 
@@ -1224,7 +1234,7 @@ export function useChatHistory(
           ownerCanvasId,
           HISTORY_PAGE_TURNS,
         );
-        if (!cancelled) {
+        if (!cancelled && isCurrentHistoryWindow(finalHistory)) {
           applyLatestHistoryWindow(finalHistory, ownerCanvasId);
           if (outcome) settleTurnInkInterpretation(streamContext, outcome);
           setIsLoading(ownerThreadId, false);

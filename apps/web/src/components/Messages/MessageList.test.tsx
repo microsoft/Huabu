@@ -300,13 +300,16 @@ describe('automatic viewport fill', () => {
 });
 
 describe('manual virtual chat', () => {
-  it('preserves the bottom on viewport resize without following later row growth', () => {
+  it('preserves the bottom on viewport resize without following later row growth', async () => {
+    const { readChatViewport, forgetPreviewScrollPosition } =
+      await import('@/store/previewWorkspace/scrollMemory');
+    const viewKey = 'chat:resize:passive';
     const observers = mockResizeObserver();
     let height = 500;
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
       () => height,
     );
-    render();
+    render({ viewKey });
     const scroller = container.querySelector<HTMLElement>('[role="log"]');
     const row = container.querySelector<HTMLElement>(
       '[data-chat-message-id="assistant"]',
@@ -328,9 +331,12 @@ describe('manual virtual chat', () => {
     act(() => observers.get(scroller)?.());
     expect(top).toBe(600);
     act(() => scroller.dispatchEvent(new Event('scroll')));
+    expect(readChatViewport(viewKey)?.atBottom).toBe(true);
     content += 200;
     act(() => observers.get(row)?.());
     expect(top).toBe(600);
+    expect(readChatViewport(viewKey)?.atBottom).toBe(false);
+    forgetPreviewScrollPosition(viewKey);
   });
 
   it('navigates to the current question while continuous output keeps restarting placement', () => {

@@ -24,12 +24,17 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import type { ChatHistoryWindow } from '@/hooks/useChatHistory';
 import type { ChatSession } from '@/hooks/useChatSession';
+import type { CanvasPreviewWorkspace } from '@/store/previewWorkspace/model';
 import type { HistoryPosition } from '@huabu/shared';
 import type { ReactNode } from 'react';
 
 interface Reader {
   session: ChatSession;
   tabId: string;
+  shared: SharedHistory;
+}
+
+interface SharedHistory {
   window: StoreApi<ChatHistoryWindow | null>;
   position?: HistoryPosition;
 }
@@ -42,6 +47,7 @@ export const RecentHistories = createContext<ReturnType<
   typeof createReaders
 > | null>(null);
 const noReaders = createReaders();
+const noHistory = createStore<ChatHistoryWindow | null>(() => null);
 
 export function useRecentChatTabs() {
   const store = use(RecentHistories) ?? noReaders;
@@ -70,13 +76,14 @@ function follows(reader: Reader) {
       ?.historyCheckpoint;
   return (
     current &&
-    reader.position &&
-    current.epoch === reader.position.epoch &&
-    current.revision >= reader.position.revision
+    reader.shared.position &&
+    current.epoch === reader.shared.position.epoch &&
+    current.revision >= reader.shared.position.revision
   );
 }
 
 function HistoryReader({ reader }: { reader: Reader }) {
+  const { shared } = reader;
   const { threadId, ownerCanvasId } = reader.session;
   const [reconnecting, setReconnecting] = useState(false);
   const history = useChatHistory(
@@ -87,7 +94,10 @@ function HistoryReader({ reader }: { reader: Reader }) {
     reconnecting ? 'reconnecting' : 'space',
   );
   useLayoutEffect(() => {
-    reader.window.setState(history, true);
+    shared.window.setState(history, true);
+  });
+  const onChange = useEffectEvent((initial: boolean, connected: boolean) => {
+    if (!initial && (!connected || !follows(reader))) invalidate(reader);
   });
   useLayoutEffect(() => {
     let initial = true;
@@ -96,7 +106,7 @@ function HistoryReader({ reader }: { reader: Reader }) {
       ownerCanvasId,
       threadId,
       (change) => {
-        if (!change && !reader.position) return;
+        if (!change && !shared.position) return;
         if (change) {
           clearTimeout(fallback);
           setReconnecting(false);
@@ -106,8 +116,8 @@ function HistoryReader({ reader }: { reader: Reader }) {
           setReconnecting(true);
           fallback = setTimeout(() => setReconnecting(false), 1000);
         }
-        reader.position = change;
-        if (!initial && (!change || !follows(reader))) invalidate(reader);
+        shared.position = change;
+        onChange(initial, !!change);
       },
     );
     initial = false;
@@ -115,36 +125,62 @@ function HistoryReader({ reader }: { reader: Reader }) {
       clearTimeout(fallback);
       release();
     };
-  }, [ownerCanvasId, threadId, reader]);
+  }, [ownerCanvasId, threadId, shared]);
   return null;
+}
+
+function retainedReaders(
+  current: Reader[],
+  { tabs, groups }: CanvasPreviewWorkspace,
+) {
+  const open = current.filter(({ tabId, session }) => {
+    const target = tabs[tabId]?.target;
+    return (
+      target?.canvasId === session.ownerCanvasId &&
+      (target.kind === 'node'
+        ? target.nodeId === session.conversationView?.conversationOwner.nodeId
+        : (target.kind === 'chat' || target.kind === 'conversation') &&
+          target.threadId === session.threadId)
+    );
+  });
+  // Rank distinct conversations without moving the live subscription from
+  // one tab to its alias every time focus crosses the split.
+  const recent = new Set<SharedHistory>();
+  for (const { shared } of [...open].sort(
+    (a, b) => tabs[b.tabId].lastActiveSeq - tabs[a.tabId].lastActiveSeq,
+  )) {
+    recent.add(shared);
+    if (recent.size === 4) break;
+  }
+  return open.filter(({ shared, tabId }) => {
+    return (
+      recent.has(shared) || groups.some((group) => group.activeTabId === tabId)
+    );
+  });
 }
 
 function Readers({ store }: { store: ReturnType<typeof createReaders> }) {
   const readers = useStore(store);
-  const tabs = usePreviewWorkspaceStore((state) => state.workspace.tabs);
+  const workspace = usePreviewWorkspaceStore((state) => state.workspace);
   useLayoutEffect(() => {
     const current = store.getState();
-    const open = current.filter(({ tabId, session }) => {
-      const target = tabs[tabId]?.target;
-      return (
-        target?.canvasId === session.ownerCanvasId &&
-        (target.kind === 'node'
-          ? target.nodeId === session.conversationView?.conversationOwner.nodeId
-          : (target.kind === 'chat' || target.kind === 'conversation') &&
-            target.threadId === session.threadId)
-      );
-    });
+    const open = retainedReaders(current, workspace);
     if (open.length !== current.length) store.setState(open, true);
-  }, [readers, store, tabs]);
-  return readers.map((reader) => (
-    <HistoryReader
-      key={JSON.stringify([
-        reader.session.ownerCanvasId,
-        reader.session.threadId,
-      ])}
-      reader={reader}
-    />
-  ));
+  }, [store, workspace]);
+  return readers
+    .filter(
+      (reader, index) =>
+        readers.findIndex((item) => item.shared === reader.shared) === index,
+    )
+    .map((reader) => (
+      <HistoryReader
+        key={JSON.stringify([
+          reader.session.ownerCanvasId,
+          reader.session.threadId,
+        ])}
+        reader={reader}
+      />
+    ));
 }
 
 export function RecentChatHistories({ children }: { children: ReactNode }) {
@@ -168,33 +204,33 @@ export function useRecentChatHistory(session: ChatSession, tabId: string) {
     [threadId, ownerCanvasId],
   );
   const reader = useStore(store, (readers) => readers.find(match));
-  const [empty] = useState(() =>
-    createStore<ChatHistoryWindow | null>(() => null),
-  );
-  const history = useStore(reader?.window ?? empty);
+  const history = useStore(reader?.shared.window ?? noHistory);
   const nodeId = session.conversationView?.conversationOwner.nodeId;
   const currentSession = useEffectEvent(() => session);
   useLayoutEffect(() => {
     const current = store.getState();
-    const previous = current.find(match);
-    const next: Reader =
-      previous &&
-      previous.tabId === tabId &&
-      previous.session.conversationView?.conversationOwner.nodeId === nodeId
-        ? previous
-        : { session: currentSession(), tabId, window: empty };
-    if (!previous || !follows(next)) invalidate(next);
-    if (current[0] === next) return;
-    const recent = [
-      next,
-      ...current.filter((item) => item !== previous && item.tabId !== tabId),
-    ];
-    const groups = usePreviewWorkspaceStore.getState().workspace.groups;
-    const keep = recent.filter(
-      (item, index) =>
-        index < 4 || groups.some((group) => group.activeTabId === item.tabId),
+    const previous = current.find(
+      (item) =>
+        item.tabId === tabId &&
+        match(item) &&
+        item.session.conversationView?.conversationOwner.nodeId === nodeId,
     );
-    store.setState(keep, true);
-  }, [store, tabId, match, nodeId, empty]);
+    const next = previous ?? {
+      session: currentSession(),
+      tabId,
+      shared: current.find(match)?.shared ?? {
+        window: createStore<ChatHistoryWindow | null>(() => null),
+      },
+    };
+    if (!follows(next)) invalidate(next);
+    if (previous) return;
+    store.setState(
+      retainedReaders(
+        [...current.filter((item) => item.tabId !== tabId), next],
+        usePreviewWorkspaceStore.getState().workspace,
+      ),
+      true,
+    );
+  }, [store, tabId, match, nodeId]);
   return history;
 }

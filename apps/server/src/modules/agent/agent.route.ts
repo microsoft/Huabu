@@ -31,7 +31,10 @@ import {
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import conversationOwnerRoutes from './conversation-owner.route.js';
 import conversationTitleRoutes from './conversation-title.route.js';
-import { historyPosition } from './history-changes.js';
+import {
+  historyPosition,
+  isHistoryPositionCurrent,
+} from './history-changes.js';
 import { InkAgentModeError } from './ink-response.js';
 import { ExternalAgentRealizationError } from '../agent/acp/external-agent-realization.js';
 import {
@@ -313,21 +316,18 @@ const agentRoutes: FastifyPluginAsync = async (
         });
       let position =
         before === undefined ? historyPosition(canvasId) : undefined;
-      let running = position && agentThreadService.isActive(threadId, canvasId);
+      let running =
+        position && agentThreadService.hasStartedTurn(threadId, canvasId);
       let page = await readPage();
       // A turn can commit while the folded page and live tail are being read.
       // Never certify that mixed snapshot, even if the notification is delayed.
       for (let attempt = 0; position; attempt++) {
-        const latest = historyPosition(canvasId);
-        if (
-          latest?.epoch === position.epoch &&
-          latest.revision === position.revision
-        )
-          break;
+        if (isHistoryPositionCurrent(canvasId, threadId, position)) break;
         if (attempt === 2)
           throw new Error('History changed repeatedly during read');
-        position = latest;
-        running = position && agentThreadService.isActive(threadId, canvasId);
+        position = historyPosition(canvasId);
+        running =
+          position && agentThreadService.hasStartedTurn(threadId, canvasId);
         page = await readPage();
       }
       const record = await agenetes.record(namespace, threadId);

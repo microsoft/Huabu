@@ -1240,6 +1240,13 @@ export class AgentThreadService {
     }
   }
 
+  hasStartedTurn(threadId: string, canvasId: string): boolean {
+    return (
+      this.currentInvocation(threadId, canvasId)?.turnStartState?.started ===
+      true
+    );
+  }
+
   isActive(threadId: string, canvasId?: string): boolean {
     const active = this.currentInvocation(threadId, canvasId);
     if (!active) return false;

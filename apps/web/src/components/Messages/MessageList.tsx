@@ -544,7 +544,10 @@ function VirtualMessageList({
         placementRequest.current = false;
         positioning.current = false;
         ready.current = true;
-        if (scroller) atBottom.current = isMessageListNearBottom(scroller);
+        if (scroller) {
+          atBottom.current = isMessageListNearBottom(scroller);
+          if (atBottom.current) setHasNew(false);
+        }
         saveAnchor();
         reportLatestVisible();
         setLayoutVersion((version) => version + 1);
@@ -884,6 +887,8 @@ function VirtualMessageList({
       // Passive reflow must not reserve the next two frames: a wheel input
       // can move the reader before a deferred correction runs.
       correctAnchor(keepBottom);
+      atBottom.current = isMessageListNearBottom(scroller);
+      saveAnchor();
     });
     const rows = scroller.querySelectorAll<HTMLElement>(
       '[data-chat-message-id]',
@@ -910,6 +915,7 @@ function VirtualMessageList({
     isLoading,
     isActive,
     correctAnchor,
+    saveAnchor,
     settlePosition,
     byId,
     updateVisibleLoading,
@@ -918,6 +924,7 @@ function VirtualMessageList({
   ]);
 
   useEffect(() => {
+    if (!isHistoryReady) return;
     const tail = messages.at(-1);
     const previous = previousTail.current;
     // A history refresh reconstructs even unchanged persisted messages.
@@ -931,7 +938,7 @@ function VirtualMessageList({
     )
       setHasNew(true);
     previousTail.current = tail;
-  }, [messages]);
+  }, [messages, isHistoryReady]);
 
   const visibleIds = useMemo(() => {
     if (!range) return [];

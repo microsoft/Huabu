@@ -29,6 +29,7 @@ import {
 } from '@/store/conversationTitleStore';
 import {
   activateTab,
+  closeTab,
   createEmptyWorkspace,
   openTarget,
 } from '@/store/previewWorkspace/model';
@@ -268,6 +269,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('discards a legacy response invalidated before effect cleanup, even if it redirects', async () => {
+  seedStore(false);
+  useChatStore.getState().setHistoryLoaded(THREAD_ID, false);
+  const stale = Promise.withResolvers<unknown>();
+  const fresh = Promise.withResolvers<unknown>();
+  apiMocks.fetchHistoryPage
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise);
+  await renderHarness();
+  await act(async () => {
+    useChatStore.setState((state) => ({
+      threadsById: {
+        ...state.threadsById,
+        [THREAD_ID]: { ...state.threadsById[THREAD_ID], historyRevision: 2 },
+      },
+    }));
+    stale.resolve({ threadId: 'obsolete-target', turns: [], hasMore: false });
+    await stale.promise;
+  });
+  expect(
+    useChatStore.getState().threadsById['obsolete-target'],
+  ).toBeUndefined();
+  expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    fresh.resolve({ threadId: THREAD_ID, turns: [], hasMore: false }),
+  );
+  expect(selectThreadHistoryLoaded(useChatStore.getState(), THREAD_ID)).toBe(
+    true,
+  );
+});
+
 it('keeps four distinct readers, reuses a live attachment and releases the displaced reader', async () => {
   const baseline = { epoch: 'space', revision: 0 };
   const subscribe = vi
@@ -285,8 +317,8 @@ it('keeps four distinct readers, reuses a live attachment and releases the displ
     checkpoint: { ...baseline, running: threadId === 'a' },
   }));
   apiMocks.reconnectStream.mockImplementation(() => new Promise(() => {}));
-  function View({ id }: { id: string }) {
-    useRecentChatHistory({ ...SESSION, threadId: id }, id);
+  function View({ id, tabId = id }: { id: string; tabId?: string }) {
+    useRecentChatHistory({ ...SESSION, threadId: id }, tabId);
     return null;
   }
   let workspace = createEmptyWorkspace('group');
@@ -327,6 +359,37 @@ it('keeps four distinct readers, reuses a live attachment and releases the displ
     expect(pinned).toEqual(['b', 'c', 'd', 'e']);
     await show('a');
     expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(6);
+    workspace = openTarget(
+      workspace,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS_ID,
+        nodeId: 'node-a',
+        threadId: 'a',
+      },
+      { openToSide: true },
+      { tabId: 'alias' },
+    ).workspace;
+    await act(async () => {
+      usePreviewWorkspaceStore.setState({ workspace });
+      root?.render(
+        <RecentChatHistories>
+          <View key="a" id="a" />
+          <View key="alias" id="a" tabId="alias" />
+        </RecentChatHistories>,
+      );
+    });
+    workspace = closeTab(workspace, 'alias');
+    await act(async () => {
+      usePreviewWorkspaceStore.setState({ workspace });
+      root?.render(
+        <RecentChatHistories>
+          <View key="a" id="a" />
+        </RecentChatHistories>,
+      );
+    });
+    expect(hasAgentStreamClaim(CANVAS_ID, 'a')).toBe(true);
+    expect(subscribe.mock.calls.filter(([, id]) => id === 'a')).toHaveLength(2);
   } finally {
     act(() => root?.unmount());
     root = undefined;
