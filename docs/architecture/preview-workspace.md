@@ -178,7 +178,7 @@ Ordinary fast scrolling renders cached rows normally. Speed alone never replaces
 
 A history-page refill failure pauses all automatic page refills for that history view until explicit Retry, not just the last failed page. This prevents multiple missing pages from alternately retrying each other's failures. Already-issued requests may settle; loaded bodies remain available, and Retry resumes the normal visible-page refill path.
 
-Invalidating a thread's history, including through inbox updates or inactive-thread eviction, advances its revision and clears the pending older-page indicator atomically. A retained cursor can be requested again after refresh. A late success or failure from the previous revision cannot change the directory or settle the new request, even at the same cursor.
+Invalidating a thread's history, including through inbox updates or inactive-thread eviction, advances its revision and clears the pending older-page indicator atomically. Older-page requests wait until hydration completes before using a retained cursor. A late success or failure from the previous revision cannot change the directory or settle the new request, even at the same cursor.
 
 Refill outcomes are applied only while their captured history revision and page-directory membership remain current. Obsolete successes and failures are ignored before validating message IDs or recording errors, so late requests cannot mark a freshly reloaded directory stale or pause its refills.
 
