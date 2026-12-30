@@ -36,7 +36,7 @@ The CLI defaults to waiting for the answer stream to finish. `--no-wait` waits o
 
 ## Chat queue presentation
 
-Chat shows one collapsible queue before change review and the main composer. A single header keeps status on the left and the applicable action on the right. Per-message states identify the row by its visible number, not its request ID. Checking delivery never resends a message. Only a rejected, retryable submission offers Retry. Queue rows keep their single-line preview width while controls appear; a comment-only request uses its first comment as the preview.
+Chat shows one collapsible queue before change review and the main composer. A single header keeps status on the left and the applicable action on the right. Per-message states identify the row by its visible number, except that a failed head omits the number. When paused, the header preserves the pause label alongside the failure. Manual and automatic checks for the same ambiguous Steer share an in-flight refresh; a manual check shows progress in the same header and never resends the message. Only a rejected, retryable submission offers Retry. Queue rows keep their single-line preview width while controls appear; a comment-only request uses its first comment as the preview.
 
 Pending text Chat rows edit in place, independently of the main draft. Valid changes update the local attempt or serialize against the last acknowledged Inbox edit; Escape and blur close the editor without submitting a turn. Empty or invalid edits leave the last valid version queued. Editing does not pause the consumer: if a claim wins, the edit is rejected rather than replacing or resending the claimed message. Non-Chat rows, canvas intents, in-flight submissions and uncertain deliveries are read-only.
 

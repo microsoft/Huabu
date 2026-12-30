@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -86,13 +87,23 @@ export function ThreadChatInput({
     ({ attempt }) => attempt.serverOwned && attempt.steerAmbiguous,
   )?.attempt.id;
   const [checkedId, setCheckedId] = useState<string>();
+  const checkInbox = useMemo(() => {
+    let pending: ReturnType<typeof refreshServerInbox> | undefined;
+    return (manual = false) => {
+      if (!ambiguousId) return refreshServerInbox(session, manual);
+      pending ??= refreshServerInbox(session, manual).finally(() => {
+        pending = undefined;
+      });
+      return pending;
+    };
+  }, [session, ambiguousId]);
   useEffect(() => {
     if (!hasServerInbox(session)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        await refreshServerInbox(session);
+        await checkInbox();
         if (active) setInboxError(undefined);
       } catch (error) {
         if (active)
@@ -110,7 +121,7 @@ export function ThreadChatInput({
       active = false;
       clearTimeout(timer);
     };
-  }, [session, ambiguousId]);
+  }, [session, ambiguousId, checkInbox]);
   const busy = useChatStore(
     (state) => selectThreadTurnPhase(state, threadId) !== 'idle',
   );
@@ -147,6 +158,7 @@ export function ThreadChatInput({
         <MessageQueue
           key={`${session.ownerCanvasId}:${threadId}`}
           visible={visible}
+          checkInbox={checkInbox}
           autoChecking={ambiguousId !== checkedId ? ambiguousId : undefined}
           controls={{
             paused,
@@ -179,11 +191,13 @@ export function ThreadChatInput({
 
 function MessageQueue({
   visible,
+  checkInbox,
   autoChecking,
   controls,
   onCommit,
 }: {
   visible: ReturnType<typeof visibleQueue>;
+  checkInbox: (manual: boolean) => ReturnType<typeof refreshServerInbox>;
   autoChecking?: string;
   controls: Parameters<typeof queueActions>[1] & { paused: boolean };
   onCommit: ChatInputProps['onCommit'];
@@ -275,7 +289,8 @@ function MessageQueue({
                 (uncertain ? 'text-warning' : failed && 'text-danger'),
             )}
           >
-            {problem
+            {failed && queue.paused ? `${t('chat.queuePaused')} · ` : null}
+            {problem && !(failed && problem === rows[0])
               ? t('chat.queueItemStatus', {
                   index: rows.indexOf(problem) + 1,
                   status: label,
@@ -292,7 +307,7 @@ function MessageQueue({
             disabled={controls.stopping}
             onClick={() => {
               setCheckingId(problem.turn.id);
-              void refreshServerInbox(session, true)
+              void checkInbox(true)
                 .catch(reportError)
                 .finally(() => setCheckingId(undefined));
             }}

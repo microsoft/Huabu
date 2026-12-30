@@ -82,10 +82,12 @@ afterEach(() => {
   root = undefined;
   container = undefined;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('ThreadChatInput', () => {
-  it('keeps automatic and manual receipt checks in the same header without replaying the message', async () => {
+  it.each([false, true])('rechecks with pending poll: %s', async (overlap) => {
+    vi.useFakeTimers();
     const session = {
       threadId: 'receipt',
       ownerCanvasId: 'canvas',
@@ -149,6 +151,12 @@ describe('ThreadChatInput', () => {
       first.resolve({ ...identity, status: 'unknown', received: null }),
     );
     expect(header?.textContent).toBe('chat.queueUncertain');
+    if (overlap) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(status).toHaveBeenCalledTimes(2);
+    }
     const recheck = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent === 'chat.queueCheck',
     );
@@ -262,7 +270,8 @@ describe('ThreadChatInput', () => {
   });
 
   it.each([
-    ['failed', true, 'chat.queueFailed'],
+    ['failed', true, 'chat.queuePaused · chat.queueFailed'],
+    ['failed', false, 'chat.queueFailed'],
     ['uncertain', false, 'chat.queueUncertain'],
   ] as const)(
     'explains a %s head instead of offering Resume or reporting pending',
@@ -301,7 +310,9 @@ describe('ThreadChatInput', () => {
           </ChatSessionProvider>,
         );
       });
-      expect(container.textContent).toContain(label);
+      expect(
+        container.querySelector('section [role="status"]')?.textContent,
+      ).toBe(label);
       expect(container.textContent).not.toContain('chat.resumeQueue');
       expect(container.textContent).not.toContain('chat.queuePending');
       expect(container.textContent).toContain('next');
