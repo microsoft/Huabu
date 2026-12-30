@@ -371,6 +371,61 @@ for (const destination of ['canvas', 'another Frame']) {
   });
 }
 
+test('a partial Hug Frame exit keeps both dragged children aligned', async ({
+  page,
+}) => {
+  const ids = await seed(page, 1, 'hug');
+  await execute(page, [
+    {
+      type: 'CREATE_NODES',
+      nodes: [
+        {
+          nodeType: 'note',
+          parentId: ids.frame,
+          data: {
+            label: 'stationary',
+            content: 'stationary',
+            heightMode: 'fixed',
+          },
+          position: { x: 260, y: 300 },
+          size: { width: 180, height: 120 },
+        },
+      ],
+    },
+  ]);
+  await page.reload();
+  await expect(page.locator('.react-flow__node')).toHaveCount(4);
+  await stableViewport(page);
+  const before = await rects(page, ids);
+  await press(page, blank(before, 1));
+  await move(page, center(before.second));
+  await page.mouse.up();
+  await selection(page, [ids.first, ids.second]);
+  const start = center(before.second);
+  await press(page, start);
+  await page.mouse.move(start.x + 8, start.y);
+  await page.mouse.move(start.x + 280, start.y);
+  await expect
+    .poll(async () => (await rects(page, ids)).frame.x)
+    .toBeGreaterThan(before.frame.x + 200);
+  await page.mouse.move(start.x + 290, start.y);
+  await expect
+    .poll(async () => {
+      const live = await rects(page, ids);
+      return live.second.x - live.first.x;
+    })
+    .toBe(before.second.x - before.first.x);
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const { nodes } = await persisted(page);
+      return [ids.first, ids.second].map(
+        (id) => nodes.find((n) => n.id === id)?.parentId,
+      );
+    })
+    .toEqual([ids.frame, undefined]);
+});
+
 test('inactive inferred Frame press preserves child double-click routing', async ({
   page,
 }) => {

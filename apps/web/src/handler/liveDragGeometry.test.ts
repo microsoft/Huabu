@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  compensateDetachedDragPosition,
+  createDragPositionCompensator,
   getDragPointerPosition,
   mergeLiveDragGeometry,
 } from './liveDragGeometry';
@@ -82,36 +82,44 @@ describe('mergeLiveDragGeometry', () => {
   });
 });
 
-describe('compensateDetachedDragPosition', () => {
-  it('keeps the detached world position stable when the previewed parent moves', () => {
-    const liveNode = {
-      id: 'dragged',
-      type: 'note',
-      parentId: 'frame',
-      position: { x: 400, y: 400 },
-      data: {},
-    } as NestableNode;
-    const projectedNodes = [
-      {
-        id: 'frame',
-        type: 'frame',
-        position: { x: 140, y: 140 },
+describe('createDragPositionCompensator', () => {
+  it.each([undefined, 'frame'])(
+    'keeps the live world position stable with projected parent %s',
+    (parentId) => {
+      const liveNode = {
+        id: 'dragged',
+        type: 'note',
+        parentId: 'frame',
+        position: { x: 400, y: 400 },
         data: {},
-      },
-      {
-        ...liveNode,
-        parentId: undefined,
-        position: { x: 500, y: 500 },
-      },
-    ] as NestableNode[];
+      } as NestableNode;
+      const projectedNodes = [
+        {
+          id: 'frame',
+          type: 'frame',
+          position: { x: 140, y: 140 },
+          data: {},
+        },
+        {
+          ...liveNode,
+          parentId,
+          position: parentId ? { x: 20, y: 64 } : { x: 500, y: 500 },
+        },
+      ] as NestableNode[];
 
-    expect(compensateDetachedDragPosition(liveNode, projectedNodes)).toEqual({
-      x: 360,
-      y: 360,
-    });
-  });
+      const frame = { ...projectedNodes[0], position: { x: 100, y: 100 } };
+      const compensate = createDragPositionCompensator(
+        new Map([[frame.id, frame]]),
+        projectedNodes,
+      );
+      expect(compensate(liveNode)).toEqual({
+        x: 360,
+        y: 360,
+      });
+    },
+  );
 
-  it('does not compensate a drag that remains in its parent', () => {
+  it('does not compensate when the parent origin is unchanged', () => {
     const liveNode = {
       id: 'dragged',
       type: 'note',
@@ -120,16 +128,16 @@ describe('compensateDetachedDragPosition', () => {
       data: {},
     } as NestableNode;
 
-    expect(
-      compensateDetachedDragPosition(liveNode, [
-        {
-          id: 'frame',
-          type: 'frame',
-          position: { x: 100, y: 100 },
-          data: {},
-        } as NestableNode,
-        liveNode,
-      ]),
-    ).toBeNull();
+    const frame = {
+      id: 'frame',
+      type: 'frame',
+      position: { x: 100, y: 100 },
+      data: {},
+    } as NestableNode;
+    const compensate = createDragPositionCompensator(
+      new Map([[frame.id, frame]]),
+      [frame, liveNode],
+    );
+    expect(compensate(liveNode)).toBeNull();
   });
 });
