@@ -13,6 +13,7 @@ import {
 import DesktopTabShell from './DesktopTabShell';
 
 const mocks = vi.hoisted(() => ({
+  platform: 'darwin',
   getState: vi.fn(),
   onState: vi.fn(),
   activate: vi.fn(),
@@ -27,7 +28,9 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('@/hooks/useElectron', () => {
   const bridge = {
-    platform: 'darwin',
+    get platform() {
+      return mocks.platform;
+    },
     titleBarHeight: 36,
     tabs: mocks,
     get protocol() {
@@ -49,6 +52,7 @@ describe('DesktopTabShell minimal Tab presentation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.platform = 'darwin';
     snapshot = {
       workspaceId: 'workspace',
       activeId: 'space-a',
@@ -109,12 +113,10 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     );
     const close = button('desktopTabs.closeTab');
     expect(tab?.parentElement).toBe(close.parentElement);
-    expect(tab?.parentElement?.classList.contains('bg-bg-default')).toBe(true);
+    expect(tab?.parentElement?.classList.contains('bg-hover')).toBe(true);
     expect(container.firstElementChild?.classList.contains('bg-surface')).toBe(
       true,
     );
-    expect(tab?.parentElement?.classList.contains('border-r')).toBe(true);
-    expect(tab?.parentElement?.classList.contains('rounded-md')).toBe(false);
     expect(tab?.classList.contains('enabled:hover:bg-transparent')).toBe(true);
     expect(tab?.classList.contains('text-[13px]')).toBe(true);
     expect(tab?.classList.contains('leading-5')).toBe(true);
@@ -133,6 +135,30 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     expect(mocks.close).toHaveBeenCalledWith('space-a');
     expect(mocks.activate).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['darwin', true, '76px', '8px'],
+    ['win32', true, '8px', '146px'],
+    ['linux', false, '8px', '8px'],
+  ] as const)(
+    'keeps native controls clear of the %s Tab strip',
+    async (platform, rounded, left, right) => {
+      mocks.platform = platform;
+      await render();
+      const strip = container.querySelector('[role="tablist"]')?.parentElement;
+      expect(strip?.style.paddingLeft).toBe(left);
+      expect(strip?.style.paddingRight).toBe(right);
+      for (const tab of [button('navigation.home'), button('Space A')]) {
+        const classes = tab.parentElement?.classList;
+        expect(classes?.contains('rounded-t-lg')).toBe(rounded);
+        expect(classes?.contains('my-1')).toBe(rounded);
+        expect(classes?.contains('border-transparent')).toBe(rounded);
+      }
+      expect(
+        button('Space A').parentElement?.classList.contains('bg-bg-default'),
+      ).toBe(!rounded);
+    },
+  );
 
   function button(label: string): HTMLButtonElement {
     const element = container.querySelector<HTMLButtonElement>(
@@ -233,11 +259,11 @@ describe('DesktopTabShell minimal Tab presentation', () => {
       await act(async () =>
         mocks.onState.mock.calls[0][0]({ ...snapshot, activeId }),
       );
-      expect(home.parentElement?.classList.contains('bg-bg-default')).toBe(
+      expect(home.parentElement?.classList.contains('bg-hover')).toBe(
         activeId === 'home',
       );
       expect(
-        button('Space A').parentElement?.classList.contains('bg-bg-default'),
+        button('Space A').parentElement?.classList.contains('bg-hover'),
       ).toBe(activeId === 'space-a');
       expect(home.parentElement?.classList.contains('pr-1')).toBe(false);
       expect(home.classList.contains('w-10')).toBe(true);
