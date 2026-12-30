@@ -143,6 +143,58 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect((await store.head('canvas-inbox', 'thread-a'))?.id).toBe('b');
     });
 
+    it('restores a selected bitmap only when its last covering comment is removed', async () => {
+      const store = await setup();
+      const message = payload('a');
+      const source = {
+        kind: 'image' as const,
+        canvasId: message.canvasId,
+        nodeId: 'pic',
+        src: 'artifact-photo.png',
+      };
+      const quotes = ['one', 'two'].map((comment) => ({
+        comment,
+        quote: 'Photo',
+        contextBefore: '',
+        contextAfter: '',
+        source,
+      }));
+      message.envelope.user.quotedComments = quotes;
+      message.envelope.focus.selection.selectedIds = ['pic'];
+      message.request = {
+        content: 'a',
+        quotedComments: quotes,
+        canvasContext: {
+          selectedNodes: [
+            { id: 'pic', type: 'image', src: source.src, label: 'Original' },
+          ],
+        },
+      };
+      const target = [message.canvasId, message.threadId, 'a'] as const;
+      await store.enqueue(message.canvasId, 'a', message, 'chat');
+      const body = { content: 'a', expectedContent: 'a' };
+      await store.edit(...target, null, {
+        ...body,
+        expectedComments: ['one', 'two'],
+        comments: [{ index: 1, comment: 'two' }],
+      });
+      expect(
+        (await store.get(...target))?.payload.envelope.focus.selection
+          .imageAttachments,
+      ).toEqual([]);
+      await store.edit(...target, null, {
+        ...body,
+        expectedComments: ['two'],
+        comments: [],
+      });
+      expect(
+        (await store.promote(...target)).payload.envelope.focus.selection
+          .imageAttachments,
+      ).toMatchObject([
+        { originNodeId: 'pic', url: source.src, label: 'Original' },
+      ]);
+    });
+
     it('allows empty text only with retained input and never rewrites Ink', async () => {
       const store = await setup();
       const target = ['canvas-inbox', 'thread-a'] as const;

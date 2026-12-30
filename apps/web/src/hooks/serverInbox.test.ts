@@ -5,7 +5,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AgentTurnFailedError } from '@/api/_client';
+import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import useCanvasStore from '@/store/canvasStore';
 import {
@@ -2057,9 +2057,13 @@ describe('server-owned Inbox UI', () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it.each(['departure', 'disconnect'])(
-    'recovers a lost Steer receipt with %s first without replay',
-    async (first) => {
+  it.each([
+    ['departure', 'failed'],
+    ['disconnect', 'failed'],
+    ['departure', 'cancelled'],
+  ])(
+    'recovers a lost Steer receipt with %s first and %s outcome without replay',
+    async (first, status) => {
       const { threadId, ownerCanvasId } = session;
       const chat = useChatStore.getState();
       chat.setHistoryLoaded(threadId, true);
@@ -2105,8 +2109,11 @@ describe('server-owned Inbox UI', () => {
         requestId: 'a',
         messageId: 'a',
         received: true,
-        status: 'failed',
-        acceptance: { threadId, requestId: 'parent', turnStartSeq: 7 },
+        status,
+        acceptance:
+          status === 'failed'
+            ? { threadId, requestId: 'parent', turnStartSeq: 7 }
+            : undefined,
       };
       mocks.messageStatus.mockResolvedValueOnce({
         ...receipt,
@@ -2126,6 +2133,26 @@ describe('server-owned Inbox UI', () => {
       expect(mocks.submit).not.toHaveBeenCalled();
     },
   );
+
+  it('restores controls immediately after a definitive Steer rejection', async () => {
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 1,
+      messages: [remote('a')],
+    });
+    await refreshServerInbox(session);
+    useChatStore.getState().promoteQueuedTurnToSteer(session.threadId, 'a');
+    mocks.steer.mockRejectedValueOnce(new ApiError(403, {}, 'Forbidden'));
+    await steerAgentTurn(session, 'a');
+    const [turn] =
+      useChatStore.getState().threadsById[session.threadId].queuedTurns;
+    expect(
+      queueActions(turn, { streaming: true, stopping: false, disabled: false })
+        .steer,
+    ).toBe(true);
+    expect(mocks.messageStatus).not.toHaveBeenCalled();
+  });
 
   it('restores a removable queued row after a rejected server Steer even when polling is unchanged', async () => {
     useChatStore.getState().setDraft(session.threadId, 'Draft');

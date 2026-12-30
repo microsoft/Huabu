@@ -96,6 +96,7 @@ export async function refreshServerInbox(
         status.received &&
         (status.acceptance ||
           status.turnAccepted ||
+          status.status === 'cancelled' ||
           status.status === 'accepted' ||
           status.status === 'completed')
       )

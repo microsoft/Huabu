@@ -17,6 +17,7 @@ import {
   REASONING_EFFORT_VALUES,
 } from '@huabu/shared';
 
+import { updateEnvelopeComments } from './conversation/envelope.js';
 import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import {
@@ -719,7 +720,12 @@ export class InboxStore {
           statusCode: 400,
         });
       payload.envelope.user.text = edit.content;
-      payload.envelope.user.quotedComments = quotedComments;
+      updateEnvelopeComments(
+        payload.envelope,
+        canvasId,
+        request.canvasContext?.selectedNodes,
+        quotedComments,
+      );
       const changed = await s.query(
         "UPDATE server_agent_inbox_messages SET payload=? WHERE scope_key=? AND thread_id=? AND id=? AND status='pending' AND payload=? RETURNING id",
         [encodePayload(payload), s.id, threadId, id, original],

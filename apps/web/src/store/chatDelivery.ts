@@ -56,13 +56,17 @@ function blockingStatus(inbox: QueuedAgentTurn['inbox']) {
     : undefined;
 }
 
-export function queueBlocker(turns: readonly QueuedAgentTurn[], owner: string) {
-  let head: QueuedAgentTurn['inbox'];
+function inboxHead(turns: readonly QueuedAgentTurn[], owner: string) {
+  let head: QueuedAgentTurn | undefined;
   for (const turn of turns) {
     if (turn.prepared.session.ownerCanvasId !== owner || !turn.inbox) continue;
-    if (!head || turn.inbox.sequence < head.sequence) head = turn.inbox;
+    if (!head?.inbox || turn.inbox.sequence < head.inbox.sequence) head = turn;
   }
-  return blockingStatus(head);
+  return head;
+}
+
+export function queueBlocker(turns: readonly QueuedAgentTurn[], owner: string) {
+  return blockingStatus(inboxHead(turns, owner)?.inbox);
 }
 
 export function canSteerInboxTurn(turn: QueuedAgentTurn) {
@@ -74,10 +78,12 @@ export function queuePresentation(
   owner: string,
   controls: { paused: boolean; stopping: boolean; disabled: boolean },
 ) {
-  const blocked = queueBlocker(turns, owner);
+  const head = inboxHead(turns, owner);
+  const blocked = blockingStatus(head?.inbox);
   const paused = controls.paused && turns.length > 0;
   return {
     blocked,
+    blocker: blocked ? head : undefined,
     paused,
     canResume:
       paused &&

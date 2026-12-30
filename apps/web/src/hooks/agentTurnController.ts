@@ -1798,7 +1798,13 @@ export async function steerAgentTurn(
     } catch (error) {
       console.error('Inbox steer failed', error);
       // Transport loss is not a rejection. The queue reports reconciliation.
-      if (!awaitingReply || (error instanceof ApiError && error.status < 500))
+      if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        awaitingReply = false;
+      if (!awaitingReply)
         toast(error instanceof Error ? error.message : String(error), {
           tone: 'danger',
         });

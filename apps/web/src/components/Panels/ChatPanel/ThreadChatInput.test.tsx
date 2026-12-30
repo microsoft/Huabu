@@ -270,12 +270,14 @@ describe('ThreadChatInput', () => {
   });
 
   it.each([
-    ['failed', true, 'chat.queuePaused · chat.queueFailed'],
-    ['failed', false, 'chat.queueFailed'],
-    ['uncertain', false, 'chat.queueUncertain'],
+    ['failed', true, 0, 'chat.queuePaused · chat.queueFailed'],
+    ['failed', false, 0, 'chat.queueFailed'],
+    ['uncertain', false, 0, 'chat.queueUncertain'],
+    ['failed', true, 1, 'chat.queuePaused'],
+    ['uncertain', true, 1, 'chat.queuePaused'],
   ] as const)(
-    'explains a %s head instead of offering Resume or reporting pending',
-    async (status, paused, label) => {
+    'chooses the FIFO action for %s with paused=%s at index %i',
+    async (status, paused, index, label) => {
       const session = {
         threadId: 'thread-test',
         canvasId: 'canvas-test',
@@ -290,8 +292,9 @@ describe('ThreadChatInput', () => {
           id,
           sequence,
           threadId: session.threadId,
-          source: 'rfs',
-          status: sequence === 0 ? status : 'pending',
+          source: 'chat',
+          request: { content: id },
+          status: sequence === index ? status : 'pending',
           createdAt: 1,
           content: id,
         })),
@@ -313,7 +316,28 @@ describe('ThreadChatInput', () => {
       expect(
         container.querySelector('section [role="status"]')?.textContent,
       ).toBe(label);
-      expect(container.textContent).not.toContain('chat.resumeQueue');
+      expect(container.textContent?.includes('chat.resumeQueue')).toBe(
+        index === 1,
+      );
+      if (status === 'failed' && index === 0) {
+        act(() =>
+          useChatStore.getState().setMessages(session.threadId, [
+            {
+              id: 'history',
+              role: 'user',
+              content: 'first',
+              requestId: 'first',
+              historyTurnId: 'turn',
+              delivery: 'undelivered',
+            },
+          ]),
+        );
+        expect(container.querySelectorAll('li')).toHaveLength(1);
+        expect(
+          container.querySelector('section [role="status"]')?.textContent,
+        ).toBe(label);
+        expect(container.textContent).toContain('chat.queueRetry');
+      }
       expect(container.textContent).not.toContain('chat.queuePending');
       expect(container.textContent).toContain('next');
     },

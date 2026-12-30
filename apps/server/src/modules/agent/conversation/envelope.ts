@@ -131,6 +131,31 @@ function collectImageAttachments(nodes: WireSelectionNode[]): ChatAttachment[] {
   return attachments;
 }
 
+export function updateEnvelopeComments(
+  envelope: ChatEnvelope,
+  canvasId: string,
+  selectedNodes: WireSelectionNode[] | undefined,
+  comments: QuotedComment[] | undefined,
+) {
+  const previous = envelope.user.quotedComments;
+  if (selectedNodes && previous && (comments?.length ?? 0) < previous.length) {
+    // A covering comment replaced this selected bitmap at admission.
+    const uncovered = commentedImageKeys(previous);
+    for (const key of commentedImageKeys(comments)) uncovered.delete(key);
+    for (const image of collectImageAttachments(selectedNodes)) {
+      if (
+        image.originNodeId &&
+        image.url &&
+        uncovered.delete(
+          commentedImageKey(canvasId, image.originNodeId, image.url),
+        )
+      )
+        envelope.focus.selection.imageAttachments.push(image);
+    }
+  }
+  envelope.user.quotedComments = comments;
+}
+
 /**
  * Walk the wire selection (frame children included) and collect the
  * ids of every `sketch` node. Drives the auto-snapshot step.

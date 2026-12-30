@@ -234,13 +234,17 @@ function MessageQueue({
     turn: message.attempt,
     actions: queueActions(message.attempt, controls),
   }));
-  const problem =
-    rows.find(
-      ({ actions }) => queue.blocked && actions.issue === queue.blocked,
-    ) ??
-    rows.find(({ turn }) => turn.steerAmbiguous || turn.inboxError) ??
-    rows.find(({ turn }) => turn.steer || turn.status === 'sending') ??
-    rows.find(({ actions }) => actions.issue);
+  const blocker = queue.blocker;
+  const problem = blocker
+    ? { turn: blocker, actions: queueActions(blocker, controls) }
+    : queue.canResume && ownerCanvasId
+      ? undefined
+      : (rows.find(({ turn }) => turn.steerAmbiguous || turn.inboxError) ??
+        rows.find(({ turn }) => turn.steer || turn.status === 'sending') ??
+        rows.find(({ actions }) => actions.issue));
+  const problemIndex = rows.findIndex(
+    ({ turn }) => turn.id === problem?.turn.id,
+  );
   const uncertain =
     problem?.actions.issue === 'uncertain' || problem?.turn.steerAmbiguous;
   const checking =
@@ -290,9 +294,9 @@ function MessageQueue({
             )}
           >
             {failed && queue.paused ? `${t('chat.queuePaused')} · ` : null}
-            {problem && !(failed && problem === rows[0])
+            {problemIndex >= 0 && !(failed && problemIndex === 0)
               ? t('chat.queueItemStatus', {
-                  index: rows.indexOf(problem) + 1,
+                  index: problemIndex + 1,
                   status: label,
                 })
               : label}
