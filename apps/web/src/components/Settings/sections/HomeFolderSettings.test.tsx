@@ -32,6 +32,7 @@ import type {
   WorkspaceDescriptor,
   WorkspaceInfo,
 } from '../../../api/workspace';
+import type { HistoryAction, HistorySettings } from '@huabu/shared';
 
 /**
  * Settings' Home folder page and its entry points, over the real Workspace
@@ -67,16 +68,18 @@ const server = vi.hoisted(() => ({
   noPicker: false,
 }));
 const mocks = vi.hoisted(() => ({
-  maintenance: vi.fn(async (action?: { action: string }) => ({
-    revision: 'current',
-    mode: action?.action === 'delete' ? 'delete' : 'archive',
-    directory: null,
-    enabled: false,
-    time: '03:00',
-    zone: 'UTC',
-    running: false,
-    last: null,
-  })),
+  maintenance: vi.fn(
+    async (action?: HistoryAction): Promise<HistorySettings> => ({
+      revision: 'current',
+      mode: action?.action === 'delete' ? 'delete' : 'archive',
+      directory: null,
+      enabled: false,
+      time: '03:00',
+      zone: 'UTC',
+      running: false,
+      last: null,
+    }),
+  ),
   canvasId: 'open-space',
   toast: vi.fn((_message: string, _options?: unknown) => 'toast-id'),
   /** `savedBeforeLeaving`: everything the page owes the Server, saved. */
@@ -797,6 +800,180 @@ describe('folder Workspaces', () => {
       revision: 'current',
     });
     expect(buttonNamed('settings.history.run')?.disabled).toBe(false);
+  });
+
+  const policy = {
+    conversations: true,
+    attachments: false,
+    conversationDays: 0,
+    attachmentDays: 7,
+    retentionDays: null,
+  };
+  const initial: HistorySettings = {
+    revision: 'r1',
+    mode: 'archive',
+    directory: '/archive',
+    enabled: false,
+    time: '03:00',
+    zone: 'UTC',
+    running: false,
+    last: null,
+    policy,
+  };
+  const days = (key: string) => {
+    const input = settings()?.querySelector<HTMLInputElement>(
+      `input[aria-label="settings.history.${key}"]`,
+    );
+    if (!input) throw new Error(`Missing ${key} input`);
+    return input;
+  };
+  const dialogButton = (key: string) =>
+    [...document.querySelectorAll('[role=dialog] button')].find(
+      (button) => button.textContent === key,
+    );
+
+  it('names both selected items when confirming permanent deletion', async () => {
+    mocks.maintenance.mockResolvedValueOnce({
+      ...initial,
+      policy: { ...policy, attachments: true },
+    });
+    await mount();
+    await open();
+    await click(settings()?.querySelectorAll('input[type=radio]')[2]);
+    expect(dialog()?.textContent).toContain(
+      'settings.history.conversations · settings.history.attachments',
+    );
+    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
+    await click(dialogButton('settings.history.accept'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'delete',
+      confirmed: true,
+      attachments: true,
+      revision: initial.revision,
+    });
+  });
+
+  it('keeps conversation maintenance available when attachments are not on Disk', async () => {
+    mocks.maintenance.mockResolvedValueOnce({
+      ...initial,
+      attachmentsAvailable: false,
+    });
+    await mount();
+    await open();
+    expect(settings()?.querySelectorAll('input[type=checkbox]')).toHaveLength(
+      1,
+    );
+    expect(settings()?.textContent).not.toContain(
+      'settings.history.attachmentDays',
+    );
+    await type(days('conversationDays'), '1');
+    await click(buttonNamed('settings.history.apply'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'configure',
+      revision: 'r1',
+      policy: { ...policy, conversationDays: 1 },
+    });
+  });
+
+  it('validates independent ages and confirms replacing the environment sweep', async () => {
+    mocks.maintenance.mockResolvedValueOnce({
+      ...initial,
+      legacySweep: 'report',
+    });
+    await mount();
+    await open();
+    const [conversations, attachments] = document.querySelectorAll(
+      '[data-testid=settings] input[type=checkbox]',
+    );
+    await click(conversations);
+    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
+    await click(attachments);
+    await type(days('attachmentDays'), '0');
+    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
+    await type(days('attachmentDays'), '3650');
+    await type(days('conversationDays'), '0.5');
+    expect(buttonNamed('settings.history.adopt')?.disabled).toBe(true);
+    await type(days('conversationDays'), '0');
+    expect(buttonNamed('settings.history.scan')?.disabled).toBe(true);
+    await click(buttonNamed('settings.history.adopt'));
+    expect(dialog()?.textContent).toContain('settings.history.legacy');
+    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
+    await click(dialogButton('settings.history.adopt'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'configure',
+      revision: 'r1',
+      confirmed: true,
+      policy: {
+        ...policy,
+        conversations: false,
+        attachments: true,
+        attachmentDays: 3650,
+      },
+    });
+  });
+
+  it('confirms the chosen archive lifetime and never applies it on cancel', async () => {
+    mocks.maintenance.mockResolvedValueOnce(initial);
+    await mount();
+    await open();
+    await click(settings()?.querySelectorAll('input[type=radio]')[1]);
+    expect(days('retentionDays').value).toBe('30');
+    await type(days('retentionDays'), '3651');
+    expect(buttonNamed('settings.history.apply')?.disabled).toBe(true);
+    await type(days('retentionDays'), '14');
+    await click(buttonNamed('settings.history.apply'));
+    expect(dialog()?.textContent).toContain(
+      'settings.history.confirmExpiry {"days":14}',
+    );
+    await click(dialogButton('actions.cancel'));
+    expect(mocks.maintenance).toHaveBeenCalledTimes(1);
+    await click(buttonNamed('settings.history.apply'));
+    await click(buttonNamed('settings.history.acceptExpiry'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'configure',
+      revision: 'r1',
+      confirmed: true,
+      policy: { ...policy, retentionDays: 14 },
+    });
+  });
+
+  it('distinguishes a scan from a run and reports bytes by item and stage', async () => {
+    const conversations = { completed: 1, skipped: 0, failed: 0, bytes: 123 };
+    mocks.maintenance
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce({
+        ...initial,
+        last: {
+          ...conversations,
+          mode: 'archive',
+          at: 123,
+          preview: true,
+          conversations,
+          attachments: { ...conversations, bytes: 234 },
+          restored: { count: 1, bytes: 345 },
+          expired: { count: 1, bytes: 456 },
+        },
+      })
+      .mockResolvedValueOnce({ ...initial, running: true, stage: 'expiry' });
+    await mount();
+    await open();
+    await click(buttonNamed('settings.history.scan'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'scan',
+      revision: 'r1',
+    });
+    const report = settings()?.querySelector('[role=status]')?.textContent;
+    expect(report).toContain('settings.history.preview');
+    expect(report).toMatch(
+      /history.conversations.*123.*history.attachments.*234.*history.restored.*345.*history.expired.*456/,
+    );
+    await click(buttonNamed('settings.history.run'));
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'run',
+      revision: 'r1',
+    });
+    expect(settings()?.textContent).toContain('settings.history.expiry');
+    expect(buttonNamed('settings.history.scan')?.disabled).toBe(true);
   });
 
   it('shows the current folder and the ones used before', async () => {

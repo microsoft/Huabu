@@ -20,20 +20,41 @@ import { z } from 'zod';
 
 import { workspaceRoleSchema } from './identity.js';
 
-export const historyResultSchema = z.object({
-  at: z.number(),
-  mode: z.enum(['archive', 'delete']),
+const maintenancePolicy = z
+  .strictObject({
+    conversations: z.boolean(),
+    attachments: z.boolean(),
+    conversationDays: z.number().int().min(0).max(3650),
+    attachmentDays: z.number().int().min(1).max(3650),
+    retentionDays: z.number().int().min(1).max(3650).nullable(),
+  })
+  .refine((value) => value.conversations || value.attachments);
+const maintenanceTally = z.object({ count: z.number(), bytes: z.number() });
+const maintenanceResult = z.object({
   completed: z.number(),
   skipped: z.number(),
   failed: z.number(),
+  bytes: z.number(),
+});
+export const historyResultSchema = maintenanceResult.extend({
+  at: z.number(),
+  mode: z.enum(['archive', 'delete']),
+  preview: z.boolean().optional(),
+  conversations: maintenanceResult.optional(),
+  attachments: maintenanceResult.optional(),
+  restored: maintenanceTally.optional(),
+  expired: maintenanceTally.optional(),
   failureReason: z
     .enum(['archiveLink', 'archiveDirectory', 'interrupted'])
     .optional(),
-  bytes: z.number(),
 });
 export type HistoryResult = z.infer<typeof historyResultSchema>;
 const historyTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 export const historySettingsSchema = z.object({
+  policy: maintenancePolicy.optional(),
+  attachmentsAvailable: z.boolean().optional(),
+  stage: z.enum(['conversations', 'attachments', 'expiry']).optional(),
+  legacySweep: z.enum(['off', 'on', 'report']).optional(),
   revision: z.string(),
   enabled: z.boolean(),
   time: historyTime,
@@ -45,11 +66,23 @@ export const historySettingsSchema = z.object({
 });
 export type HistorySettings = z.infer<typeof historySettingsSchema>;
 export const historyActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('scan'), revision: z.string() }),
+  z
+    .strictObject({
+      action: z.literal('configure'),
+      revision: z.string(),
+      policy: maintenancePolicy,
+      confirmed: z.literal(true).optional(),
+    })
+    .refine(
+      (action) => action.policy.retentionDays === null || action.confirmed,
+    ),
   z.strictObject({ action: z.literal('run'), revision: z.string() }),
   z.strictObject({ action: z.literal('archive'), revision: z.string() }),
   z.strictObject({
     action: z.literal('delete'),
     confirmed: z.literal(true),
+    attachments: z.literal(true).optional(),
     revision: z.string(),
   }),
   z.strictObject({

@@ -9,9 +9,9 @@ import { createId } from '@huabu/shared';
 import {
   artifactSweepMode,
   artifactSweepSettings,
-  startArtifactSweep,
   sweepEveryWorkspace,
 } from './schedule.js';
+import { startMaintenance } from '../../agent/conversation/maintenance.js';
 import { createSpace, space } from '../../storage/index.js';
 import {
   forEachProductProfile,
@@ -92,6 +92,7 @@ forEachProductProfile((profile, label) => {
 
     afterEach(async () => {
       vi.useRealTimers();
+      vi.unstubAllEnvs();
       await mounted?.close();
     });
 
@@ -112,23 +113,23 @@ forEachProductProfile((profile, label) => {
     });
 
     it('runs a minute after start, then daily, until the Server closes', async () => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+      vi.useFakeTimers({
+        toFake: ['Date', 'setTimeout', 'setInterval', 'clearInterval'],
+      });
+      vi.stubEnv('HUABU_ARTIFACT_SWEEP', 'report');
+      vi.setSystemTime(new Date(2026, 1, 1, 12, 0));
       const app = fastify();
       let passes = 0;
       const pass = () =>
         vi.waitFor(() => expect(passes).toBeGreaterThan(0), { timeout: 5000 });
-      startArtifactSweep(
-        app,
-        {
-          mentions: async (id) => {
-            // Asked once per pass for the conversations of no Space.
-            if (id === '') passes += 1;
-            return new Map<string, string>();
-          },
-          ...NOTHING_STALE,
+      const maintenance = startMaintenance(app, {
+        mentions: async (id) => {
+          // Asked once per pass for the conversations of no Space.
+          if (id === '') passes += 1;
+          return new Map<string, string>();
         },
-        'report',
-      );
+        ...NOTHING_STALE,
+      });
       await app.ready();
 
       await vi.advanceTimersByTimeAsync(MINUTE - 1);
@@ -136,33 +137,39 @@ forEachProductProfile((profile, label) => {
       await vi.advanceTimersByTimeAsync(1);
       await pass();
       expect(passes).toBe(1);
+      if (profile.structured.kind === 'disk')
+        await vi.waitFor(async () =>
+          expect((await maintenance()).running).toBe(false),
+        );
 
-      await vi.advanceTimersByTimeAsync(DAY);
+      vi.setSystemTime(Date.now() + DAY);
+      await vi.advanceTimersByTimeAsync(15_000);
       await vi.waitFor(() => expect(passes).toBe(2), { timeout: 5000 });
 
       await app.close();
-      await vi.advanceTimersByTimeAsync(2 * DAY);
+      vi.setSystemTime(Date.now() + 2 * DAY);
+      await vi.advanceTimersByTimeAsync(MINUTE);
       expect(passes).toBe(2);
     });
 
     it('does nothing when switched off', async () => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+      vi.useFakeTimers({
+        toFake: ['Date', 'setTimeout', 'setInterval', 'clearInterval'],
+      });
+      vi.stubEnv('HUABU_ARTIFACT_SWEEP', 'off');
       const app = fastify();
       let asked = 0;
-      startArtifactSweep(
-        app,
-        {
-          mentions: async () => {
-            asked += 1;
-            return new Map<string, string>();
-          },
-          ...NOTHING_STALE,
+      startMaintenance(app, {
+        mentions: async () => {
+          asked += 1;
+          return new Map<string, string>();
         },
-        'off',
-      );
+        ...NOTHING_STALE,
+      });
       await app.ready();
 
-      await vi.advanceTimersByTimeAsync(2 * DAY);
+      vi.setSystemTime(Date.now() + 2 * DAY);
+      await vi.advanceTimersByTimeAsync(MINUTE);
 
       expect(asked).toBe(0);
       await app.close();

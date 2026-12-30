@@ -11,7 +11,7 @@ import { compactionFileStamp } from '@agenetes/agenetes';
 import { resolveDirectChildPath, safeJoin } from '../../../utils/fs.js';
 import { getLogger } from '../../../utils/logger.js';
 import { withCanvasMutex } from '../../canvas/write-coordinator.js';
-import { getStructuredStore } from '../../storage/index.js';
+import { getStructuredStore, getArchiveStore } from '../../storage/index.js';
 import { WorkerLane } from '../../web/worker-lane.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { getWorkspaceDirectory, getWorkspaceKey } from '../../workspace.js';
@@ -24,8 +24,8 @@ import { preserveRecentConversationBeforeHistoryDelete } from '../recent-convers
 import { isConversationBusy } from '../turn-lease.js';
 import { withSoleWriter } from './writer-guard.js';
 
-import type { ArchiveTarget } from './archive.js';
 import type { Inspection, Inspected } from './compaction.worker.js';
+import type { ArchiveTarget } from '../../storage/index.js';
 import type { HistoryResult } from '@huabu/shared';
 
 const log = getLogger('conversation-compaction');
@@ -35,9 +35,10 @@ const lane = new WorkerLane<Inspection, Inspected | null>(
   1,
 );
 const inbox = new InboxStore();
-type Policy =
+type Policy = { preview?: boolean; before?: number } & (
   | { mode: 'delete'; confirmed: true }
-  | { mode: 'archive'; target: Omit<ArchiveTarget, 'canvasId'> };
+  | { mode: 'archive'; target: Omit<ArchiveTarget, 'canvasId'> }
+);
 
 function directory(root: string) {
   const dir = safeJoin(root, 'chat_v2');
@@ -87,6 +88,11 @@ async function compactSpace(
         continue;
       const file = resolveDirectChildPath(dir, entry.name);
       const initialStamp = compactionFileStamp(file);
+      if (
+        policy.before !== undefined &&
+        lstatSync(file).mtimeMs > policy.before
+      )
+        continue;
       const sample = performance.eventLoopUtilization();
       const cancelled = new Int32Array(new SharedArrayBuffer(4));
       const cancel = () => {
@@ -103,7 +109,7 @@ async function compactSpace(
             cancelled,
             stamp: initialStamp,
             archive:
-              policy.mode === 'archive'
+              policy.mode === 'archive' && !policy.preview
                 ? { ...policy.target, canvasId }
                 : undefined,
           },
@@ -124,6 +130,14 @@ async function compactSpace(
           !idle()
         )
           return;
+        if (policy.preview) {
+          if (compactionFileStamp(file) === initialStamp) {
+            result.completed++;
+            result.skipped--;
+            result.bytes += inspected.bytes;
+          }
+          return;
+        }
         await preserveRecentConversationBeforeHistoryDelete(
           namespace,
           threadId,
@@ -144,6 +158,17 @@ async function compactSpace(
           result.completed++;
           result.skipped--;
           result.bytes += inspected.bytes;
+          if (copy) {
+            try {
+              getArchiveStore().recordRetirement(copy);
+            } catch (error) {
+              result.failed++;
+              log.warn(
+                { kind: error instanceof Error ? error.name : 'unknown' },
+                'Archive retained without expiry receipt',
+              );
+            }
+          }
         }
       });
     } catch (error) {

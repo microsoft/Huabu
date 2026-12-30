@@ -1,7 +1,18 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { readdirSync, utimesSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -9,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
-import { sweepWorkspace } from './sweep.js';
+import { sweepWorkspace, type SweepOptions } from './sweep.js';
 import {
   conversationStamps,
   feedConversationMentions,
@@ -18,8 +29,16 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import {
+  archiveFolder,
+  directoryId,
+} from '../../storage/backends/disk/archive-store.js';
 import { canvasRoot } from '../../storage/backends/disk/layout.js';
-import { createSpace, space } from '../../storage/index.js';
+import {
+  createSpace,
+  space,
+  SPACE_MEMORY_BLOB_NAME,
+} from '../../storage/index.js';
 import {
   mountTestWorkspace,
   type MountedTestStorage,
@@ -29,7 +48,11 @@ import type * as NodeFs from 'node:fs';
 import type * as NodeFsPromises from 'node:fs/promises';
 
 /** What the file system is made to refuse, switched per test. */
-const fault = vi.hoisted(() => ({ crossDevice: false, diskFull: false }));
+const fault = vi.hoisted(() => ({
+  crossDevice: false,
+  diskFull: false,
+  corruptCopy: false,
+}));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFsPromises>();
@@ -48,6 +71,11 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFs>();
   return {
     ...actual,
+    createReadStream: ((file, options) => {
+      if (fault.corruptCopy && String(file).includes('.blobtmp-'))
+        actual.appendFileSync(file, 'corruption');
+      return actual.createReadStream(file, options);
+    }) as typeof actual.createReadStream,
     // A write into `held` runs out of room half way.
     createWriteStream: ((file: string, ...rest: unknown[]) => {
       if (!fault.diskFull || !String(file).includes('.held'))
@@ -110,6 +138,7 @@ describe('artifact sweep on a disk with no room to copy', () => {
   beforeEach(async () => {
     fault.crossDevice = false;
     fault.diskFull = false;
+    fault.corruptCopy = false;
     mounted = await mountTestWorkspace(
       { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
       'artifact-sweep-full-',
@@ -123,6 +152,119 @@ describe('artifact sweep on a disk with no room to copy', () => {
 
   afterEach(async () => {
     await mounted?.close();
+  });
+
+  describe('Disk attachment maintenance', () => {
+    let home: string;
+    let directory: string;
+    const target = () => ({
+      directory,
+      directoryId: existsSync(directory) ? directoryId(directory) : '',
+      workspace: 'test-workspace',
+    });
+    const folder = () =>
+      archiveFolder({ ...target(), canvasId }, 'attachments', false);
+    const maintain = (
+      mode: SweepOptions['mode'],
+      permanent = false,
+      holdMs = Infinity,
+    ) =>
+      sweepWorkspace(CONVERSATIONS, {
+        mode,
+        maintenance: { target: target(), permanent },
+        unusedAgeMs: 14 * DAY,
+        holdMs,
+        now: () => Date.now() + 15 * DAY,
+      });
+
+    beforeEach(() => {
+      home = realpathSync(mkdtempSync(`${mounted.workspacePath}-home-`));
+      directory = path.join(home, 'archive');
+    });
+    afterEach(() => {
+      rmSync(home, { recursive: true, force: true });
+    });
+
+    it('previews without creating directories and permanently deletes only unreferenced live files', async () => {
+      const preview = await maintain('report');
+      expect(preview.setAside.count).toBe(2);
+      expect(existsSync(directory)).toBe(false);
+      expect(await names('artifacts')).toHaveLength(2);
+
+      const source = {
+        ...CONVERSATIONS,
+        stale: vi.fn(CONVERSATIONS.stale),
+        mentions: vi.fn<typeof CONVERSATIONS.mentions>(async (id, scanner) => {
+          if (id === canvasId) scanner.feedText(FIRST);
+          return new Map();
+        }),
+      };
+      const report = await sweepWorkspace(source, {
+        mode: 'on',
+        maintenance: { target: target(), permanent: true },
+        holdMs: Infinity,
+        unusedAgeMs: 0,
+      });
+      expect(source.stale).not.toHaveBeenCalled();
+      expect(report.deleted.count).toBe(1);
+      expect(report.setAside.count).toBe(0);
+      expect(await names('artifacts')).toEqual([FIRST]);
+      expect(existsSync(directory)).toBe(false);
+    });
+
+    it('keeps live bytes when verification of the copy on another volume fails', async () => {
+      mkdirSync(directory);
+      fault.crossDevice = true;
+      fault.corruptCopy = true;
+      await expect(maintain('on')).rejects.toThrow('copy verification failed');
+      expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
+      expect(readdirSync(folder())).toEqual([]);
+    });
+
+    it('does not expire a replacement with the same generated filename', async () => {
+      mkdirSync(directory);
+      await maintain('on');
+      const file = path.join(folder(), FIRST);
+      writeFileSync(file, 'new owner');
+      expect((await maintain('on', false, 0)).deleted.count).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe('new owner');
+    });
+
+    it.each([false, true])(
+      'archives and restores while preserving legacy holds (EXDEV: %s)',
+      async (crossDevice) => {
+        mkdirSync(directory);
+        const legacy = png('legacy');
+        const other = png('other');
+        const blobs = space(canvasId);
+        await blobs.held.put(legacy, Buffer.from(legacy));
+        await blobs.held.put(other, Buffer.from(other));
+        const inode = statSync(
+          path.join(canvasRoot(canvasId), '.artifacts', FIRST),
+        ).ino;
+        fault.crossDevice = crossDevice;
+        expect((await maintain('on')).setAside.count).toBe(2);
+        const archived = path.join(folder(), FIRST);
+        expect(readFileSync(archived, 'utf8')).toBe(FIRST);
+        if (!crossDevice) expect(statSync(archived).ino).toBe(inode);
+        expect((await maintain('on')).deleted.count).toBe(0);
+        expect((await maintain('on', true, 0)).deleted.count).toBe(0);
+        await blobs.memory.put(
+          SPACE_MEMORY_BLOB_NAME,
+          Buffer.from(`${FIRST} ${legacy}`),
+        );
+        const unrelated = path.join(folder(), png('unrelated'));
+        writeFileSync(unrelated, 'mine');
+        const report = await maintain('on', false, 0);
+        expect(report.restored.count).toBe(2);
+        expect(report.deleted.count).toBe(1);
+        expect(await blobs.artifacts.read(FIRST)).toEqual(Buffer.from(FIRST));
+        expect(await blobs.artifacts.read(legacy)).toEqual(Buffer.from(legacy));
+        expect(await names('held')).toEqual([other]);
+        expect(readFileSync(unrelated, 'utf8')).toBe('mine');
+        expect(existsSync(archived)).toBe(false);
+      },
+    );
   });
 
   it('moves a file by renaming it, with no copy made', async () => {

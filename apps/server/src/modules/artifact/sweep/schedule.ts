@@ -24,8 +24,6 @@ import {
 import { runInWorkspace } from '../../workspace/context.js';
 import { getProcessWorkspaceHandle } from '../../workspace.js';
 
-import type { FastifyInstance } from 'fastify';
-
 const log = getLogger('artifact-sweep');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -124,53 +122,12 @@ export async function sweepEveryWorkspace(
   return reports;
 }
 
-/**
- * Set the schedule up: it starts when the Server is ready and stops when the
- * Server closes. Call while the Server is still being assembled, which is
- * when hooks may be added.
- */
-export function startArtifactSweep(
-  app: FastifyInstance,
-  conversations: SweepConversations,
-  mode: ArtifactSweepMode = artifactSweepMode(),
-  settings: ArtifactSweepSettings = artifactSweepSettings(),
-): void {
-  if (mode === 'off') return;
-  const stop = new AbortController();
-  let running: Promise<void> | null = null;
-
-  const run = (): void => {
-    if (running || stop.signal.aborted) return;
-    running = sweepEveryWorkspace(conversations, {
-      mode,
-      ...settings,
-      signal: stop.signal,
-    })
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        // A pass that could not read something changed nothing; the next
-        // one starts over.
-        if (!stop.signal.aborted)
-          log.warn({ err: error }, 'Artifact sweep did not finish');
-      })
-      .finally(() => {
-        running = null;
-      });
+/** The shared maintenance clock polls this only for environment-managed sweeps. */
+export function legacySweepClock(start: number) {
+  let next = start + FIRST_RUN_DELAY_MS;
+  return (now: number) => {
+    if (now < next) return false;
+    next = start + (Math.floor((now - start) / DAY_MS) + 1) * DAY_MS;
+    return true;
   };
-
-  let first: NodeJS.Timeout | undefined;
-  let daily: NodeJS.Timeout | undefined;
-  app.addHook('onReady', async () => {
-    first = setTimeout(run, FIRST_RUN_DELAY_MS);
-    first.unref();
-    daily = setInterval(run, DAY_MS);
-    daily.unref();
-  });
-  app.addHook('preClose', async () => {
-    clearTimeout(first);
-    clearInterval(daily);
-    stop.abort();
-    // Storage closes after this hook; a pass must not outlive it.
-    await running;
-  });
 }
