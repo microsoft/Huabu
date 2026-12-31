@@ -87,6 +87,9 @@ function HistoryFixture() {
           scenario && <CompletionControls scenario={scenario} />
         )}
         <MessageList
+          readingLab={
+            new URLSearchParams(location.search).get('reading') === 'lab'
+          }
           messages={thread?.messages ?? []}
           threadId={SESSION.threadId}
           viewKey={messageListViewKey(SESSION.canvasId, SESSION.threadId)}
@@ -294,6 +297,9 @@ function ActivationPanel({
         className="flex min-h-0 flex-1 flex-col"
       >
         <MessageList
+          readingLab={
+            new URLSearchParams(location.search).get('reading') === 'lab'
+          }
           messages={thread.messages}
           isLoading={thread.isLoading}
           isActive={active}

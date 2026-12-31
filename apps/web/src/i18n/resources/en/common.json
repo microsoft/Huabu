@@ -1517,6 +1517,8 @@
     "loadingEarlierTurns": "Loading earlier turns…",
     "backToBottom": "Back to bottom",
     "previousQuestion": "Go to previous question",
+    "browsedQuestions": "Browsed questions",
+    "backToReading": "Return to reading position",
     "returnToReadingPosition": "Back to last reading position",
     "readingPositionUnavailable": "Your previous reading position is no longer available.",
     "newMessage": "New message",

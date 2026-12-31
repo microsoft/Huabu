@@ -1549,6 +1549,8 @@
     "loadingEarlierTurns": "Загрузка предыдущих ходов…",
     "backToBottom": "Прокрутить вниз",
     "previousQuestion": "К предыдущему вопросу",
+    "browsedQuestions": "Просмотренные вопросы",
+    "backToReading": "Вернуться к месту чтения",
     "returnToReadingPosition": "Вернуться к месту чтения",
     "readingPositionUnavailable": "Предыдущее место чтения больше недоступно.",
     "newMessage": "Новое сообщение",

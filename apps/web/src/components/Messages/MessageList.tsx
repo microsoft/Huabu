@@ -36,6 +36,7 @@ import {
 
 import { AIMessage } from './AIMessage';
 import { isMessageListNearBottom } from './messageListScroll';
+import { ReadingNavigation } from './ReadingNavigation';
 import { StatusMessage } from './StatusMessage';
 import { UserMessage } from './UserMessage';
 
@@ -53,6 +54,7 @@ import type {
 } from 'react-virtuoso';
 
 interface MessageListProps {
+  readingLab?: boolean;
   onLatestVisibleChange?: (visible: boolean) => void;
   messages: ChatMessage[];
   activationId?: number;
@@ -193,10 +195,14 @@ function ScrollPlaceholder({
 function PositionedRows({
   context,
   ...props
-}: ListProps & { context: { placeRows: () => void } }) {
+}: ListProps & { context: { placeRows: (margin: number) => void } }) {
   // Virtuoso commits its own range and padding after the parent layout effect.
   // Position those rows before paint rather than waiting for ResizeObserver.
-  useLayoutEffect(() => context.placeRows());
+  useLayoutEffect(() =>
+    context.placeRows(
+      typeof props.style?.marginTop === 'number' ? props.style.marginTop : 0,
+    ),
+  );
   return <div {...props} />;
 }
 
@@ -213,6 +219,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
 });
 
 function VirtualMessageList({
+  readingLab = false,
   onLatestVisibleChange,
   messages,
   activationId,
@@ -333,6 +340,11 @@ function VirtualMessageList({
   const heights = useRef(new Map<string, number>());
   const viewportSize = useRef<string | undefined>(undefined);
   const anchor = useRef(readMessageListScrollBookmark(viewKey));
+  const capturedTop = useRef<number | undefined>(undefined);
+  const measuredFirst = useRef(first);
+  const prependEstimate = useRef(0);
+  const [returnTo, setReturnTo] = useState<typeof anchor.current>();
+  const [questions, setQuestions] = useState(() => new Map<string, string>());
   const ready = useRef(false);
   const positioning = useRef(false);
   const active = useRef(isActive);
@@ -396,7 +408,7 @@ function VirtualMessageList({
   useEffect(() => {
     reportLatestVisible();
     return () => onLatestVisibleChange?.(false);
-  }, [reportLatestVisible, messages, isSeeking]);
+  }, [reportLatestVisible, messages, isSeeking, onLatestVisibleChange]);
   const updateReadingRow = useCallback(
     (next: NonNullable<typeof anchor.current>) => {
       const id = next.messageId;
@@ -418,21 +430,121 @@ function VirtualMessageList({
   const saveAnchor = useCallback(() => {
     if (
       !scroller ||
+      (readingLab && first < measuredFirst.current) ||
       !ready.current ||
       !active.current ||
       positioning.current ||
       !scroller.clientHeight
     )
       return;
-    const next = captureMessageListScrollAnchor(scroller);
+    const next = captureMessageListScrollAnchor(
+      scroller,
+      readingLab ? 'line' : 'block',
+    );
     if (!next) return;
+    capturedTop.current = scroller.scrollTop;
     updateReadingAnchor(next);
     rememberMessageListScrollAnchor(scroller, viewKey, next);
     rememberChatViewport(viewKey, {
       scrollTop: scroller.scrollTop,
       atBottom: isMessageListNearBottom(scroller),
     });
-  }, [scroller, viewKey, updateReadingAnchor]);
+  }, [scroller, viewKey, updateReadingAnchor, readingLab, first]);
+
+  useLayoutEffect(() => {
+    if (
+      !readingLab ||
+      !isActive ||
+      !isHistoryReady ||
+      isHistoryLoading ||
+      seekLoading ||
+      isSeeking ||
+      visibleMissing
+    )
+      return;
+    // A seek may have captured placeholders before the real rows were mounted.
+    if (
+      scroller &&
+      !anchor.current?.source?.line &&
+      !anchor.current?.source?.prose &&
+      captureMessageListScrollAnchor(scroller, 'line')?.source
+    )
+      saveAnchor();
+  }, [
+    readingLab,
+    isActive,
+    isHistoryReady,
+    isHistoryLoading,
+    seekLoading,
+    isSeeking,
+    visibleMissing,
+    saveAnchor,
+    scroller,
+  ]);
+
+  useEffect(() => {
+    if (
+      !readingLab ||
+      !isActive ||
+      !scroller ||
+      isHistoryLoading ||
+      !isHistoryReady ||
+      seekLoading ||
+      visibleMissing
+    )
+      return;
+    const bounds = scroller.getBoundingClientRect();
+    const seen = new Set<string>();
+    for (const row of scroller.querySelectorAll<HTMLElement>(
+      '[data-chat-message-id]',
+    )) {
+      const rect = row.getBoundingClientRect();
+      if (
+        rect.bottom > bounds.top &&
+        rect.top < bounds.bottom &&
+        row.dataset.chatMessageId
+      )
+        seen.add(row.dataset.chatMessageId);
+    }
+    const turns = new Set(
+      [...seen].map((id) => byId.get(id)?.historyTurnId).filter(Boolean),
+    );
+    setQuestions((previous) => {
+      const next = new Map<string, string>();
+      for (const id of ids) {
+        if (superseded.has(id)) continue;
+        const message = byId.get(id);
+        if (
+          message?.role === 'user' &&
+          (previous.has(id) ||
+            seen.has(id) ||
+            (message.historyTurnId && turns.has(message.historyTurnId)))
+        )
+          next.set(id, message.content.trim().slice(0, 80));
+        else if (!message && previous.has(id))
+          next.set(id, previous.get(id) ?? '');
+      }
+      if (
+        next.size === previous.size &&
+        [...next].every(([id, text]) => previous.get(id) === text)
+      )
+        return previous;
+      return next;
+    });
+  }, [
+    readingLab,
+    isActive,
+    scroller,
+    isHistoryLoading,
+    isHistoryReady,
+    seekLoading,
+    visibleMissing,
+    ids,
+    byId,
+    readingRow,
+    range,
+    superseded,
+  ]);
 
   useLayoutEffect(() => {
     if (!anchor.current || ids.includes(anchor.current.messageId)) return;
@@ -470,7 +582,7 @@ function VirtualMessageList({
   }, [ids, viewKey, updateReadingAnchor, scroller, isActive]);
 
   const correctAnchor = useCallback(
-    (keepBottom = false) => {
+    (keepBottom = false, passive = false, prepend?: number) => {
       if (
         !scroller ||
         !active.current ||
@@ -496,12 +608,24 @@ function VirtualMessageList({
           !currentMessages.current.has(saved.messageId)
         )
           return;
-        const delta = messageAnchorDelta(
+        let delta = messageAnchorDelta(
           row,
           scroller.getBoundingClientRect().top,
           saved,
           placementRequest.current,
         );
+        if (prepend !== undefined && capturedTop.current !== undefined) {
+          // The temporary list margin becomes a scrollBy. Everything else
+          // since capture belongs to the reader, including a reversed drag.
+          delta += scroller.scrollTop - capturedTop.current - prepend;
+        } else if (readingLab && passive && capturedTop.current !== undefined) {
+          // Preserve movement not yet reported by the scroll event. Only
+          // subtract the part that actually explains the measured error.
+          const pending = scroller.scrollTop - capturedTop.current;
+          if (pending * delta < 0)
+            delta +=
+              Math.sign(pending) * Math.min(Math.abs(pending), Math.abs(delta));
+        }
         if (Math.abs(delta) > 0.5) {
           anchorCorrectionUntil.current = performance.now() + 200;
           scroller.scrollTop += delta;
@@ -513,18 +637,97 @@ function VirtualMessageList({
         });
       }
     },
-    [scroller],
+    [scroller, readingLab],
   );
+
+  useLayoutEffect(() => {
+    if (
+      !readingLab ||
+      !scroller ||
+      !isActive ||
+      !isHistoryReady ||
+      isHistoryLoading
+    )
+      return;
+    // Milkdown can mount the paragraphs after the list has measured its rows.
+    const correctReadingPoint = () => {
+      if (
+        first < measuredFirst.current ||
+        !ready.current ||
+        positioning.current ||
+        following.current ||
+        seeking.current ||
+        scrollbarDragging.current
+      )
+        return;
+      correctAnchor(false, true);
+      saveAnchor();
+    };
+    const paragraphs = new ResizeObserver(() => {
+      if (anchor.current?.source?.prose) correctReadingPoint();
+    });
+    const observeProse = () => {
+      paragraphs.disconnect();
+      for (const p of scroller.querySelectorAll('[data-cv-block] p'))
+        paragraphs.observe(p, { box: 'border-box' });
+    };
+    observeProse();
+    // Equal and opposite changes within a fence don't resize its row.
+    const observer = new MutationObserver((records) => {
+      if (
+        records.some(
+          (record) =>
+            record.type === 'childList' &&
+            [...record.addedNodes, ...record.removedNodes].some(
+              (node) =>
+                node instanceof Element &&
+                (node.matches('p') || node.querySelector('p')),
+            ),
+        )
+      )
+        observeProse();
+      if (
+        anchor.current?.source?.line &&
+        records.some(
+          (record) =>
+            record.target instanceof Element &&
+            record.target.closest('pre code'),
+        )
+      )
+        correctReadingPoint();
+    });
+    observer.observe(scroller, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+      childList: true,
+    });
+    return () => {
+      observer.disconnect();
+      paragraphs.disconnect();
+    };
+  }, [
+    readingLab,
+    first,
+    scroller,
+    isActive,
+    isHistoryReady,
+    isHistoryLoading,
+    saveAnchor,
+    correctAnchor,
+  ]);
 
   const rowContext = useMemo(
     () => ({
       ids,
       first,
-      placeRows: () => {
+      placeRows: (margin: number) => {
+        if (readingLab && first < measuredFirst.current && margin > 0)
+          prependEstimate.current = margin;
         if (placementRequest.current) correctAnchor();
       },
     }),
-    [ids, first, correctAnchor],
+    [ids, first, correctAnchor, readingLab],
   );
 
   const settlePosition = useCallback(() => {
@@ -830,6 +1033,63 @@ function VirtualMessageList({
   }, [scroller]);
 
   useLayoutEffect(() => {
+    if (
+      !readingLab ||
+      first >= measuredFirst.current ||
+      !scroller ||
+      !isActive ||
+      !ready.current ||
+      positioning.current ||
+      seeking.current ||
+      scrollbarDragging.current ||
+      !ids[0]
+    ) {
+      measuredFirst.current = first;
+      prependEstimate.current = 0;
+      return;
+    }
+    // Don't replace the bookmark with Virtuoso's estimated prepend position.
+    // Measure only after the new head has mounted, before the next scroll event.
+    const head = ids[0];
+    const size = new ResizeObserver(() => {
+      clearTimeout(timeout);
+      size.disconnect();
+      measuredFirst.current = first;
+      if (
+        !positioning.current &&
+        !seeking.current &&
+        !scrollbarDragging.current &&
+        !following.current
+      )
+        correctAnchor(false, true, prependEstimate.current || undefined);
+      prependEstimate.current = 0;
+      saveAnchor();
+    });
+    const observer = new MutationObserver(measure);
+    function measure() {
+      const row = scroller?.querySelector('[data-chat-message-id]');
+      if (!row || row.getAttribute('data-chat-message-id') !== head) return;
+      observer.disconnect();
+      size.observe(row);
+    }
+    observer.observe(scroller, { childList: true, subtree: true });
+    measure();
+    const cancel = () => {
+      measuredFirst.current = first;
+      prependEstimate.current = 0;
+      observer.disconnect();
+      size.disconnect();
+      saveAnchor();
+    };
+    const timeout = setTimeout(cancel, 250);
+    return () => {
+      clearTimeout(timeout);
+      observer.disconnect();
+      size.disconnect();
+    };
+  }, [readingLab, first, scroller, isActive, ids, correctAnchor, saveAnchor]);
+
+  useLayoutEffect(() => {
     if (!scroller || !isActive) return;
     const updateScrollbarWidth = () =>
       scroller.style.setProperty(
@@ -880,13 +1140,14 @@ function VirtualMessageList({
         seeking.current ||
         scrollbarDragging.current ||
         !changed ||
+        (readingLab && first < measuredFirst.current) ||
         !ready.current ||
         positioning.current
       )
         return;
       // Passive reflow must not reserve the next two frames: a wheel input
       // can move the reader before a deferred correction runs.
-      correctAnchor(keepBottom);
+      correctAnchor(keepBottom, true);
       atBottom.current = isMessageListNearBottom(scroller);
       saveAnchor();
     });
@@ -911,6 +1172,8 @@ function VirtualMessageList({
     scroller,
     ids,
     range,
+    first,
+    readingLab,
     stopping,
     isLoading,
     isActive,
@@ -1318,7 +1581,7 @@ function VirtualMessageList({
           <>
             <UserMessage
               content={message.content}
-              isFirst={id === ids[0]}
+              isFirst={id === ids[0] && (!readingLab || !hasOlderHistory)}
               quotedComments={message.quotedComments}
               inputKind={message.inputKind}
               inkInterpretation={message.inkInterpretation}
@@ -1533,7 +1796,8 @@ function VirtualMessageList({
             increaseViewportBy={{ top: 400, bottom: 400 }}
             // A tall reply can consume the entire pixel buffer. Keep adjacent
             // activity, prompt and reply rows warm across the reading seam.
-            minOverscanItemCount={3}
+            // The lab also retains the old prompt past three incoming pairs.
+            minOverscanItemCount={readingLab ? { top: 3, bottom: 7 } : 3}
             followOutput={false}
             rangeChanged={setRange}
             startReached={loadOlder}
@@ -1570,7 +1834,7 @@ function VirtualMessageList({
           {t('chat.aiContentDisclaimer')}
         </div>
       ) : null}
-      <div className="absolute bottom-2 left-1/2 z-10 flex w-max -translate-x-1/2 items-center gap-2">
+      <div className="absolute bottom-2 left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-2 px-2">
         {previousQuestion && !showScrollLoading ? (
           <Button
             variant="outline"
@@ -1589,6 +1853,35 @@ function VirtualMessageList({
           >
             <ArrowUp aria-hidden="true" />
           </Button>
+        ) : null}
+        {readingLab && isActive && !showScrollLoading && questions.size ? (
+          <ReadingNavigation
+            questions={questions}
+            current={
+              readingRow
+                ? ids
+                    .slice(0, ids.indexOf(readingRow.id) + 1)
+                    .findLast((id) => questions.has(id))
+                : undefined
+            }
+            canReturn={!!returnTo && ids.includes(returnTo.messageId)}
+            onNavigate={(id) => {
+              if (!scroller || !ids.includes(id)) return;
+              const bookmark = captureMessageListScrollAnchor(scroller, 'line');
+              if (!bookmark) return;
+              scroller.focus({ preventScroll: true });
+              takeControl();
+              setReturnTo(bookmark);
+              jump(id);
+            }}
+            onBack={() => {
+              if (!returnTo || !ids.includes(returnTo.messageId)) return;
+              scroller?.focus({ preventScroll: true });
+              takeControl();
+              jump(returnTo.messageId, returnTo);
+              setReturnTo(undefined);
+            }}
+          />
         ) : null}
         {away ? (
           <Button

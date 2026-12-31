@@ -1,5 +1,26 @@
 # ChatView Beta
 
+## Reading stability and question navigation
+
+The regular Beta `ChatPanel` enables `readingLab` for its message list without a URL flag. Open the current question beside the scroll arrows to browse previously viewed questions. Selecting one saves a single return position; the return button restores it. The panel uses the existing `MessageList` scroll controller and history cache. Removing the prop at the panel boundary restores the previous behavior.
+
+Only the synthetic history and activation fixtures require `reading=lab` to opt in, so their default routes remain available for baseline comparisons. Run from `apps/web` with Playwright Chromium installed; the fixture build replaces local `dist`, not a deployment. Do not serve that build as the normal app.
+
+```sh
+VITE_CHAT_PERFORMANCE_FIXTURE=true pnpm exec vite build
+READING_BASELINE=1 pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'reading line' --trace=off
+READING_BASELINE=1 READING_FIXED_GAP=1 pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'reading line prepend' --trace=off
+pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'reading (line|directory|seams|touch)' --trace=off
+```
+
+For a manual session with a graphical display run `READING_INTERACTIVE=1 pnpm exec playwright test --config e2e/chat-activation.config.ts -g 'reading directory restores' --headed --timeout=0`. The test pauses with synthetic identity and history routes in place; plain Vite preview alone does not supply them. Visit multiple questions, open the current question chip, choose another question, then return. The optional UI emits intents to `MessageList`; it does not own a scroll container. The visited excerpts and one return bookmark are local to the mounted list, survive retained Activity switches, and can be lost on cold eviction or identity replacement. The directory is not a global index. Random access requires versioned display-group metadata and a target window rather than decoding storage ordinals.
+
+Each probe pairs the same 56 animation steps with and without the change at 390×768. Motion is 30 synthetic wheel notifications paired with explicit 2px upward steps, not hardware input. The prepend trial releases a held page while reading the original first question. The balance trial transfers 48px of padding from below to above the target in one fence without resizing the row. The test samples a fixed source character with a DOM Range, highlights that character without changing layout, and pairs Chromium PNG samples by an independent gutter clock. See the per-test `reading-line.json` under `test-results/chat-activation` before starting the next run. DOM peaks can occur before paint. Missing PNG steps are unknown, not evidence of stability; `hidden` counts absent markers separately. `gaps` counts rAF intervals above 25ms and `late` counts instrumented viewport writes after step 32, not hardware frame loss or a guarantee about all future callbacks.
+
+The prototype reserves normal question spacing while earlier history exists. Virtuoso still owns the estimated prepend. The lab keeps seven extra rows below the viewport (three incoming question/answer pairs plus the old prompt), holds the old bookmark until the incoming head is measured and corrects only the residual. It uses the temporary list margin as Virtuoso's estimated scroll contribution, preserving other movement since capture. This depends on the current Virtuoso implementation. If the head does not mount within 250ms the lab abandons correction rather than applying a stale jump. The `seams` test checks settled character positions for 30 consecutive page boundaries with 15 explicit 2px steps each, not one continuous gesture or a per-frame guarantee. The `touch` test pairs Chromium touch drags that reverse direction before release, not device inertia.
+
+At a 72px guide in the top intersecting block the lab uses `data-cv-line` for code and a paragraph ordinal plus UTF-16 offset for single-text-node paragraphs. It observes DOM mutations in code and border-box changes in mounted paragraphs. The prose probe transfers padding between paragraphs via CSS, keeping the message height constant. Paragraph ordinals assume unchanged content and order. Rich inline markup, huge single-text-node fences, wrapped code and native touch momentum require separate trials. The existing message/block bookmark is the fallback.
+
 ## Ordinary Huabu deployment
 
 Build `beta/chatview` with `pnpm build:web` from the repository root. Deploy the ordinary Huabu web assets (`apps/web/dist`) with the usual Huabu server and a configured agent. Do not use the standalone lab builds below. Alpha and Beta are separate deployments; there is no runtime switch or new server contract.

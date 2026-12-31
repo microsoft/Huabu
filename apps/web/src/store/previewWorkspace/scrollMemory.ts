@@ -28,7 +28,13 @@ export interface PreviewScrollPosition {
   messageAnchor?: {
     messageId: string;
     offsetTop: number;
-    source?: { block: string; offsetTop: number };
+    source?: {
+      block: string;
+      offsetTop: number;
+      line?: string;
+      lineTop?: number;
+      prose?: { paragraph: number; offset: number; top: number };
+    };
   };
 }
 
@@ -195,9 +201,43 @@ export function rememberPreviewScrollPosition(
   });
 }
 
+function proseCharacter(
+  element: HTMLElement,
+  paragraph: number,
+  offset: number,
+) {
+  const p = element.querySelectorAll('p')[paragraph];
+  const node = p?.firstChild;
+  if (!(node instanceof Text) || node !== p.lastChild || offset >= node.length)
+    return;
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.setEnd(node, offset + 1);
+  return range.getBoundingClientRect();
+}
+
+function captureProse(element: HTMLElement, x: number, top: number) {
+  const caret = document.caretPositionFromPoint?.(x, top + 72);
+  const node = caret?.offsetNode;
+  if (
+    !caret ||
+    !(node instanceof Text) ||
+    !node.length ||
+    !(node.parentElement instanceof HTMLParagraphElement) ||
+    !element.contains(node)
+  )
+    return;
+  const paragraph = Array.from(element.querySelectorAll('p')).indexOf(
+    node.parentElement,
+  );
+  const offset = Math.min(caret.offset, node.length - 1);
+  const bounds = proseCharacter(element, paragraph, offset);
+  if (bounds?.height) return { paragraph, offset, top: bounds.top - top };
+}
+
 export function captureMessageListScrollAnchor(
   container: HTMLElement,
-  granularity: 'message' | 'block' = 'block',
+  granularity: 'message' | 'block' | 'line' = 'block',
 ): PreviewScrollPosition['messageAnchor'] {
   const containerTop = container.getBoundingClientRect().top;
   const anchor = Array.from(
@@ -206,19 +246,41 @@ export function captureMessageListScrollAnchor(
   const messageId = anchor?.dataset.chatMessageId;
   if (!anchor || !messageId) return;
   const offsetTop = anchor.getBoundingClientRect().top - containerTop;
-  if (granularity === 'block' && offsetTop < 0) {
+  if (granularity !== 'message' && offsetTop < 0) {
     for (const element of anchor.querySelectorAll<HTMLElement>(
       '[data-cv-block]',
     )) {
       const rect = element.getBoundingClientRect();
       if (rect.top > containerTop) break;
       const block = element.dataset.cvBlock;
-      if (block && rect.bottom > containerTop)
+      if (block && rect.bottom > containerTop) {
+        const line =
+          granularity === 'line'
+            ? document
+                .elementsFromPoint(rect.left + 32, containerTop + 72)
+                .find(
+                  (item) =>
+                    item.matches('code [data-cv-line]') &&
+                    element.contains(item),
+                )
+            : undefined;
         return {
           messageId,
           offsetTop,
-          source: { block, offsetTop: rect.top - containerTop },
+          source: {
+            block,
+            offsetTop: rect.top - containerTop,
+            ...(granularity === 'line' &&
+              !line && {
+                prose: captureProse(element, rect.left + 32, containerTop),
+              }),
+            ...(line && {
+              line: line.getAttribute('data-cv-line') ?? undefined,
+              lineTop: line.getBoundingClientRect().top - containerTop,
+            }),
+          },
         };
+      }
     }
   }
   return { messageId, offsetTop };
@@ -239,6 +301,20 @@ export function messageAnchorDelta(
       if (element.dataset.cvBlock === saved.source.block) {
         target = element;
         offset = saved.source.offsetTop;
+        const prose = saved.source.prose;
+        if (prose) {
+          const bounds = proseCharacter(element, prose.paragraph, prose.offset);
+          if (bounds?.height) return bounds.top - containerTop - prose.top;
+        }
+        if (saved.source.line && saved.source.lineTop !== undefined) {
+          const line = element.querySelector<HTMLElement>(
+            `[data-cv-line="${CSS.escape(saved.source.line)}"]`,
+          );
+          if (line) {
+            target = line;
+            offset = saved.source.lineTop;
+          }
+        }
         break;
       }
     }

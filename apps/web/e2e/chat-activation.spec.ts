@@ -1,8 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { writeFile } from 'node:fs/promises';
+
 import { expect, test, type Page } from '@playwright/test';
 
+import { sampleReadingLine } from './readingLine';
 import { completionParts } from '../src/pages/playground/completionParts';
 
 const panel = (page: Page, id = 'a') =>
@@ -788,6 +791,8 @@ async function mockHistory(
     delayMs?: number;
     short?: boolean;
     total?: number;
+    probe?: 'prepend' | 'balance' | 'prose' | 'seams';
+    waitForOlder?: Promise<void>;
   },
 ) {
   const requests: string[] = [];
@@ -795,6 +800,7 @@ async function mockHistory(
     const url = new URL(route.request().url());
     const before = url.searchParams.get('before');
     requests.push(before ?? 'latest');
+    if (before) await failure?.waitForOlder;
     if (failure?.delayMs)
       await new Promise((resolve) => setTimeout(resolve, failure.delayMs));
     if (before && failure?.nextOlder) {
@@ -818,15 +824,38 @@ async function mockHistory(
           return {
             id: `turn-${turn}`,
             messages: [
-              { role: 'user', content: `Question ${turn}` },
+              {
+                role: 'user',
+                content:
+                  (failure?.probe === 'prepend' && turn === 3) ||
+                  failure?.probe === 'seams'
+                    ? Array.from(
+                        { length: 20 },
+                        (_, i) => `Question ${turn} line ${i}`,
+                      ).join('\n')
+                    : `Question ${turn}`,
+              },
               {
                 role: 'assistant',
                 parts: [
                   {
                     kind: 'text',
-                    text: failure?.short
-                      ? `Answer ${turn}`
-                      : historyAnswer(turn),
+                    text:
+                      failure?.probe === 'balance' && turn === 3
+                        ? '```text\n' +
+                          Array.from(
+                            { length: 60 },
+                            (_, i) => `source row ${i}`,
+                          ).join('\n') +
+                          '\n```'
+                        : failure?.probe === 'prose' && turn === 3
+                          ? Array.from(
+                              { length: 50 },
+                              (_, i) => `Reading paragraph ${i}.`,
+                            ).join('\n\n')
+                          : failure?.short
+                            ? `Answer ${turn}`
+                            : historyAnswer(turn),
                   },
                 ],
               },
@@ -840,6 +869,358 @@ async function mockHistory(
   });
   return requests;
 }
+
+for (const probe of ['prepend', 'balance', 'prose'] as const) {
+  for (const moving of [false, true]) {
+    test(`reading line ${probe} ${moving ? 'moving' : 'idle'}`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width: 390, height: 768 });
+      const prototype = process.env.READING_BASELINE !== '1';
+      const run = async (change: boolean) => {
+        let release!: () => void;
+        const waitForOlder = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const requests = await mockHistory(page, {
+          total: 6,
+          probe,
+          waitForOlder,
+        });
+        await page.goto(
+          `/playground/chat-performance?mode=history&reading=${prototype ? 'lab' : 'off'}`,
+        );
+        if (probe === 'prepend' && process.env.READING_FIXED_GAP === '1') {
+          await page.addStyleTag({
+            content: `[data-chat-message-id="turn-3:0"] [data-chat-user-message] {margin-top:12px!important} [data-chat-message-id="turn-3:0"] [data-chat-user-message]>div {margin-top:8px!important}`,
+          });
+        }
+        const viewport = scroll(page);
+        await expect(
+          page.getByRole('button', { name: 'Go to previous question' }),
+        ).toBeVisible();
+        await settle(page);
+        await viewport.evaluate((el, kind) => {
+          el.dispatchEvent(
+            new WheelEvent('wheel', { bubbles: true, deltaY: -1 }),
+          );
+          el.scrollTop =
+            kind === 'prepend' ? 150 : kind === 'prose' ? 800 : 420;
+        }, probe);
+        await settle(page);
+        if (probe === 'prepend')
+          await expect.poll(() => requests.length).toBe(2);
+        const result = await sampleReadingLine(
+          page,
+          viewport,
+          probe,
+          moving,
+          change,
+          release,
+        );
+        if (change && probe === 'prepend')
+          await expect(
+            page.locator('[data-chat-history-fixture]'),
+          ).toHaveAttribute('data-pages', '2');
+        release();
+        await page.unroute('**/api/agent/history/*/page?*');
+        return result;
+      };
+      const control = await run(false);
+      const trial = await run(true);
+      const residual = trial.frames.map(
+        ({ y }, i) =>
+          y - trial.frames[0].y - (control.frames[i].y - control.frames[0].y),
+      );
+      const peak = Math.max(...residual.map(Math.abs));
+      const steady = residual[residual.length - 1];
+      const reference = new Map(control.painted.map((s) => [s.step, s.y]));
+      const paired = trial.painted.flatMap(({ step, y }) => {
+        const baseline = reference.get(step);
+        return typeof baseline !== 'number' || y === null
+          ? []
+          : [{ step, diff: y - baseline }];
+      });
+      expect(paired[0]?.step).toBeLessThan(5);
+      const paintErrors = paired.map((p) => p.diff - paired[0].diff);
+      const metrics = {
+        probe,
+        moving,
+        prototype,
+        peak,
+        steady,
+        hidden: trial.frames.filter((f) => f.hidden).length,
+        gaps: trial.frames.filter((f) => f.dt > 25).length,
+        late: trial.writes.filter((w) => w.frame > 32).length,
+        paint: {
+          peak: Math.max(...paintErrors.map(Math.abs)),
+          end: paired[paired.length - 1].step >= 50 ? paintErrors.at(-1) : null,
+          hidden: trial.painted.filter((s) => s.y === null).length,
+          missed: 56 - new Set(trial.painted.map((s) => s.step)).size,
+          paired: paired.length,
+        },
+      };
+      console.log(JSON.stringify(metrics));
+      const path = info.outputPath('reading-line.json');
+      await writeFile(
+        path,
+        JSON.stringify({ metrics, residual, paired, control, trial }),
+      );
+      await info.attach('reading-line.json', {
+        path,
+        contentType: 'application/json',
+      });
+      expect(
+        Math.abs(
+          control.frames[control.frames.length - 1].y -
+            control.frames[0].y -
+            (moving ? 60 : 0),
+        ),
+      ).toBeLessThanOrEqual(2);
+      if (prototype) {
+        expect(Math.abs(steady)).toBeLessThanOrEqual(1);
+        expect(metrics.paint.peak).toBeLessThanOrEqual(1);
+        expect(metrics.paint.hidden).toBe(0);
+        expect(metrics.paint.end).not.toBeNull();
+        expect(metrics.late).toBe(0);
+      }
+    });
+  }
+}
+test('reading seams preserve the same prompt character across 30 consecutive pages', async ({
+  page,
+}, info) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 390, height: 768 });
+  const network = {
+    total: 93,
+    probe: 'seams' as const,
+    waitForOlder: Promise.resolve(),
+  };
+  const requests = await mockHistory(page, network);
+  await page.goto('/playground/chat-performance?mode=history&reading=lab');
+  const viewport = scroll(page);
+  await expect(
+    page.getByRole('button', { name: /^Browsed questions/ }),
+  ).toBeVisible();
+  await settle(page);
+  const seams = [];
+  for (let turn = 90; turn > 0; turn -= 3) {
+    let release!: () => void;
+    network.waitForOlder = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await viewport.evaluate((el) => {
+      el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+      el.scrollTop = 150;
+    });
+    await expect.poll(() => requests.includes(String(turn))).toBe(true);
+    const target = viewport.locator(
+      `[data-chat-message-id="turn-${turn}:0"] [data-chat-prompt-content]`,
+    );
+    await expect(target).toBeInViewport();
+    await settle(page);
+    const read = () =>
+      target.evaluate((element, turn) => {
+        const node = element.firstChild;
+        const log = element.closest('[role=log]');
+        const index =
+          node?.textContent?.indexOf(`Question ${turn} line 10`) ?? -1;
+        if (!log || !node || index < 0) throw Error('No prompt marker');
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        return (
+          range.getBoundingClientRect().top - log.getBoundingClientRect().top
+        );
+      }, turn);
+    const start = await read();
+    release();
+    await viewport.evaluate(async (el) => {
+      for (let i = 0; i < 15; i++) {
+        await new Promise(requestAnimationFrame);
+        el.dispatchEvent(
+          new WheelEvent('wheel', { bubbles: true, deltaY: -2 }),
+        );
+        el.scrollBy(0, -2);
+      }
+    });
+    await expect(page.locator('[data-chat-history-fixture]')).toHaveAttribute(
+      'data-pages',
+      String(32 - turn / 3),
+    );
+    await page.waitForTimeout(170);
+    await expect(target).toBeInViewport({ timeout: 1000 });
+    const end = await read();
+    seams.push({ turn, start, end, error: end - start - 30 });
+  }
+  await writeFile(info.outputPath('seams.json'), JSON.stringify(seams));
+  console.log(
+    'Seam residuals',
+    seams.map((s) => s.error),
+  );
+  expect(Math.max(...seams.map((s) => Math.abs(s.error)))).toBeLessThanOrEqual(
+    1,
+  );
+});
+
+test.describe('reading touch', () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 768 },
+  });
+  test('reversing a native drag at an older page boundary', async ({
+    page,
+  }) => {
+    const run = async (load: boolean) => {
+      let release!: () => void;
+      const waitForOlder = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const requests = await mockHistory(page, {
+        total: 6,
+        probe: 'prepend',
+        waitForOlder,
+      });
+      await page.goto('/playground/chat-performance?mode=history&reading=lab');
+      const viewport = scroll(page);
+      await expect(
+        page.getByRole('button', { name: /^Browsed questions/ }),
+      ).toBeVisible();
+      await settle(page);
+      await viewport.evaluate((el) => {
+        el.dispatchEvent(
+          new WheelEvent('wheel', { bubbles: true, deltaY: -1 }),
+        );
+        el.scrollTop = 150;
+      });
+      await expect.poll(() => requests.length).toBe(2);
+      await settle(page);
+      const client = await page.context().newCDPSession(page);
+      const read = () =>
+        viewport
+          .locator(
+            '[data-chat-message-id="turn-3:0"] [data-chat-prompt-content]',
+          )
+          .evaluate((el) => {
+            const range = document.createRange();
+            const node = el.firstChild;
+            if (!node) throw Error('Missing question');
+            const offset = el.textContent.indexOf('Question 3 line 10');
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            return range.getBoundingClientRect().top;
+          });
+      const start = await read();
+      for (let i = 0; i <= 20; i++) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: i ? 'touchMove' : 'touchStart',
+          touchPoints: [{ x: 185, y: 260 + Math.min(i, 20 - i) * 10 }],
+        });
+        if (i === 5 && load) release();
+      }
+      await page.waitForTimeout(200);
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await client.detach();
+      await settle(page);
+      if (load)
+        await expect(
+          page.locator('[data-chat-history-fixture]'),
+        ).toHaveAttribute('data-pages', '2');
+      const delta = (await read()) - start;
+      release();
+      await page.unroute('**/api/agent/history/*/page?*');
+      return delta;
+    };
+    const control = await run(false);
+    const actual = await run(true);
+    console.log('Touch reversal', { control, actual });
+    expect(Math.abs(actual - control)).toBeLessThanOrEqual(1);
+  });
+});
+
+test('reading directory restores a code character after refresh', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 650 });
+  await mockHistory(page, { total: 6, probe: 'balance' });
+  await page.goto(
+    '/playground/chat-performance?mode=history&reading=lab&completion=refresh',
+  );
+  const directory = page.getByRole('button', { name: /^Browsed questions/ });
+  await expect(directory).toBeVisible();
+  await settle(page);
+  const viewport = scroll(page);
+  await viewport.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }));
+    el.scrollTop = 420;
+  });
+  await settle(page);
+  const read = () =>
+    viewport.getByText('source row 20', { exact: true }).evaluate((el) => {
+      const range = document.createRange();
+      const log = el.closest('[role=log]');
+      if (!el.firstChild || !log) throw Error('Missing source character');
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, 1);
+      return (
+        range.getBoundingClientRect().top - log.getBoundingClientRect().top
+      );
+    });
+  const saved = await read();
+  expect(saved).toBeGreaterThan(0);
+  await expect(directory).toHaveText('Question 3');
+  if (process.env.READING_INTERACTIVE === '1') {
+    await page.pause();
+    return;
+  }
+  await directory.click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Question 5' })
+    .click();
+  await settle(page);
+  await expect(
+    viewport.getByText('Question 5', { exact: true }),
+  ).toBeInViewport();
+  await page.getByRole('button', { name: 'Refresh history' }).click();
+  await settle(page);
+  await page
+    .getByRole('button', { name: 'Return to reading position' })
+    .click();
+  await settle(page);
+  expect(Math.abs((await read()) - saved)).toBeLessThanOrEqual(1);
+});
+
+test('reading directory stays local to the active tab and yields to a wheel', async ({
+  page,
+}) => {
+  await page.goto(
+    '/playground/chat-performance?mode=activation&turns=12&reading=lab',
+  );
+  const directory = page.getByRole('button', { name: /^Browsed questions/ });
+  await expect(directory).toBeVisible();
+  await settle(page);
+  await directory.click();
+  await page.getByRole('dialog').getByRole('button').first().click();
+  const back = page.getByRole('button', { name: 'Return to reading position' });
+  await expect(back).toBeVisible();
+  await scroll(page).evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }));
+    el.scrollBy(0, -100);
+  });
+  const row = await anchor(page);
+  await settle(page);
+  expect(await drift(page, row)).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Tab B', exact: true }).click();
+  await expect(back).toBeHidden();
+  await page.getByRole('button', { name: 'Tab A', exact: true }).click();
+  await expect(back).toBeVisible();
+});
 
 for (const scenario of [
   'stop',

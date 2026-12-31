@@ -1218,6 +1218,7 @@ const ChatPanelBody = ({
             />
           )}
           <MessageList
+            readingLab
             steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
             messages={visibleMessages}
