@@ -5,7 +5,10 @@ import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { resolveDirectChildPath } from '../../../utils/fs.js';
-import { getWorkspaceDirectory } from '../../workspace.js';
+import {
+  acquireWorkspaceOperationLease,
+  getWorkspaceDirectory,
+} from '../../workspace.js';
 
 // A shared SQLite read lock registers a Disk server for its workspace lifetime.
 // A second server can still serve chats, but neither can retire event files.
@@ -28,15 +31,22 @@ function registerReader(root: string, db: DatabaseSync) {
 
 export function retainExportHistory(canvasId: string) {
   joinConversationWriters();
+  const lease = acquireWorkspaceOperationLease();
   exportsInProgress.set(canvasId, (exportsInProgress.get(canvasId) ?? 0) + 1);
   return () => {
+    lease.release();
     const remaining = (exportsInProgress.get(canvasId) ?? 1) - 1;
     if (remaining) exportsInProgress.set(canvasId, remaining);
     else exportsInProgress.delete(canvasId);
   };
 }
 
-export function leaveConversationWriters() {
+export function leaveConversationWriters(root?: string) {
+  if (root !== undefined) {
+    memberships.get(root)?.db.close();
+    memberships.delete(root);
+    return;
+  }
   for (const membership of memberships.values()) membership.db.close();
   memberships.clear();
 }

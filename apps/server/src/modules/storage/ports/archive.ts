@@ -24,7 +24,7 @@ export interface ArchiveStore {
   attachments?: (
     target: ArchiveTarget,
   ) => AttachmentScopes & { legacy: AttachmentScopes };
-  recordRetirement(copy: { dest: string; stamp: string }): void;
+  recordRetirement(copy: { dest: string; stamp: string }): Promise<void>;
   expireConversations(
     target: ArchiveTarget,
     cutoff: number,

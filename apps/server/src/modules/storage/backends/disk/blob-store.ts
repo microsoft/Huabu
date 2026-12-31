@@ -36,7 +36,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { archiveFolder } from './archive-store.js';
+import { archiveFolderAsync } from './archive-store.js';
 import {
   ARTIFACTS_DIR_NAME,
   HELD_DIR_NAME,
@@ -116,6 +116,7 @@ type SpaceBlobDeletionTarget = (
  * a directory shared with files that are not blobs at all.
  */
 interface ScopePlacement {
+  readonly verify?: () => void;
   readonly directory: string;
   readonly members: readonly string[] | null;
 }
@@ -172,18 +173,27 @@ async function managed(file: string) {
   return {};
 }
 
-async function publishAttachment(from: string, to: string, archive: boolean) {
+async function publishAttachment(
+  from: string,
+  to: string,
+  archive: boolean,
+  verify?: () => void,
+) {
+  verify?.();
   if (lstatSync(to, { throwIfNoEntry: false }))
     throw new Error('Attachment destination already exists');
   const receipt = archive ? await marker(from, to) : null;
+  verify?.();
   if (receipt)
     await writeFile(receipt, '24h', {
       flag: 'wx',
       mode: 0o600,
     });
+  verify?.();
   try {
     await renameOverWithRetry(from, to);
   } catch (err) {
+    verify?.();
     if (receipt) await unlink(receipt);
     throw err;
   }
@@ -248,14 +258,14 @@ class DiskBlobScope implements BlobScope {
     return this.#area === 'held' && typeof this.maintenance === 'object';
   }
 
-  #placement(area = this.#area, create = false): ScopePlacement {
+  async #placement(area = this.#area, create = false): Promise<ScopePlacement> {
     this.#assertActiveWorkspace();
     // Resolve once per operation, before its first await. Every later path in
     // that operation is derived from this absolute directory, so a workspace
     // switch cannot combine a temp in A with a destination in B.
     if (this.maintenance && this.maintenance !== 'legacy' && area === 'held')
       return {
-        directory: archiveFolder(this.maintenance, 'attachments', create),
+        ...(await archiveFolderAsync(this.maintenance, 'attachments', create)),
         members: null,
       };
     const root = this.#root(this.#canvasId);
@@ -337,7 +347,7 @@ class DiskBlobScope implements BlobScope {
    * no per-key delete to clean up.
    */
   async put(name: string, body: Readable | Buffer): Promise<BlobInfo> {
-    const placement = this.#placement(this.#area, true);
+    const placement = await this.#placement(this.#area, true);
     const safe = this.#assertMember(placement, name);
     const dir = placement.directory;
     await mkdir(dir, { recursive: true });
@@ -359,7 +369,7 @@ class DiskBlobScope implements BlobScope {
       const stats = await stat(temp);
       await serializePublish(full, () =>
         this.maintenance
-          ? publishAttachment(temp, full, this.#archived)
+          ? publishAttachment(temp, full, this.#archived, placement.verify)
           : renameOverWithRetry(temp, full),
       );
       return {
@@ -368,13 +378,14 @@ class DiskBlobScope implements BlobScope {
         updatedAt: stats.mtimeMs,
       };
     } catch (err) {
+      placement.verify?.();
       await rm(temp, { force: true }).catch(() => {});
       throw err;
     }
   }
 
   async head(name: string): Promise<BlobInfo | null> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     return this.#headAt(
       placement.directory,
       this.#assertMember(placement, name),
@@ -382,7 +393,7 @@ class DiskBlobScope implements BlobScope {
   }
 
   async open(name: string, range?: BlobRange): Promise<BlobRead | null> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const dir = placement.directory;
     const info = await this.#headAt(dir, this.#assertMember(placement, name));
     if (!info) return null;
@@ -395,7 +406,7 @@ class DiskBlobScope implements BlobScope {
   }
 
   async read(name: string): Promise<Buffer | null> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const safe = this.#assertMember(placement, name);
     if (this.maintenance && !(await this.#headAt(placement.directory, safe)))
       return null;
@@ -408,7 +419,7 @@ class DiskBlobScope implements BlobScope {
   }
 
   async hasMany(names: readonly string[]): Promise<ReadonlySet<string>> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const requested = new Set(names.map(normalizeBlobName));
     if (requested.size === 0) return new Set();
 
@@ -422,7 +433,7 @@ class DiskBlobScope implements BlobScope {
   }
 
   async list(): Promise<BlobInfo[]> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const entries = await this.#entries(placement);
     const infos = await Promise.all(
       entries.map((entry) => this.#headAt(placement.directory, entry)),
@@ -437,7 +448,7 @@ class DiskBlobScope implements BlobScope {
   async delete(name: string): Promise<boolean> {
     if (this.maintenance)
       throw new Error('Attachment deletion must be conditional');
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const safe = this.#assertMember(placement, name);
     try {
       await unlink(blobPath(placement.directory, safe));
@@ -449,7 +460,7 @@ class DiskBlobScope implements BlobScope {
   }
 
   async deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean> {
-    const placement = this.#placement();
+    const placement = await this.#placement();
     const safe = this.#assertMember(placement, name);
     const full = blobPath(placement.directory, safe);
     return serializePublish(full, async () => {
@@ -457,7 +468,9 @@ class DiskBlobScope implements BlobScope {
       if (!current || current.updatedAt !== updatedAt) return false;
       try {
         const receipt = this.#archived ? await marker(full) : null;
+        placement.verify?.();
         await unlink(full);
+        placement.verify?.();
         if (receipt) await unlink(receipt);
         return true;
       } catch (err) {
@@ -473,8 +486,11 @@ class DiskBlobScope implements BlobScope {
    * no free space but an entry.
    */
   async canMoveTo(to: MovableBlobArea): Promise<boolean> {
-    const from = this.#placement(this.#area, true);
-    const toDir = this.#placement(to, true).directory;
+    const [from, destination] = await Promise.all([
+      this.#placement(this.#area, true),
+      this.#placement(to, true),
+    ]);
+    const toDir = destination.directory;
     const name = `${TEMP_PREFIX}${randomUUID()}`;
     const probe = path.join(from.directory, name);
     const landed = path.join(toDir, name);
@@ -482,6 +498,8 @@ class DiskBlobScope implements BlobScope {
       await mkdir(from.directory, { recursive: true });
       await mkdir(toDir, { recursive: true });
       await writeFile(probe, '');
+      from.verify?.();
+      destination.verify?.();
       await renameOverWithRetry(probe, landed);
       return true;
     } catch (err) {
@@ -492,7 +510,9 @@ class DiskBlobScope implements BlobScope {
       if (code === 'ENOSPC') return true;
       throw err;
     } finally {
+      from.verify?.();
       await rm(probe, { force: true }).catch(() => {});
+      destination.verify?.();
       await rm(landed, { force: true }).catch(() => {});
     }
   }
@@ -502,9 +522,12 @@ class DiskBlobScope implements BlobScope {
     updatedAt: number,
     to: MovableBlobArea,
   ): Promise<boolean> {
-    const placement = this.#placement();
+    const [placement, destination] = await Promise.all([
+      this.#placement(),
+      this.#placement(to, true),
+    ]);
     const safe = this.#assertMember(placement, name);
-    const toDir = this.#placement(to, true).directory;
+    const toDir = destination.directory;
     const full = blobPath(placement.directory, safe);
     const landed = blobPath(toDir, safe);
     await mkdir(toDir, { recursive: true });
@@ -523,8 +546,14 @@ class DiskBlobScope implements BlobScope {
         if (this.maintenance) {
           const receipt = this.#archived ? await marker(full) : null;
           await serializePublish(landed, () =>
-            publishAttachment(full, landed, to === 'held'),
+            publishAttachment(
+              full,
+              landed,
+              to === 'held',
+              placement.verify ?? destination.verify,
+            ),
           );
+          placement.verify?.();
           if (receipt) await unlink(receipt);
         } else await renameOverWithRetry(full, landed);
         return true;

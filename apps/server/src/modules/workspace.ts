@@ -40,6 +40,7 @@
 import path from 'node:path';
 
 import { getDeploymentEnvironment } from '../security/deployment-settings.js';
+import { leaveConversationWriters } from './agent/conversation/writer-guard.js';
 import { resetExternalNoteSessions } from './canvas/external-watcher.js';
 import { refreshCanvasDirIndex } from './storage/canvas-dirs.js';
 import {
@@ -380,7 +381,10 @@ export function commitWorkspacePath(rawPath: string): void {
 
 function commitResolvedWorkspacePath(resolvedPath: string): void {
   assertWorkspacePathChangeAllowed(resolvedPath);
-  _workspaceHandle = adoptWorkspaceDirectory(resolvedPath);
+  const handle = adoptWorkspaceDirectory(resolvedPath);
+  if (_workspacePath && _workspacePath !== resolvedPath)
+    leaveConversationWriters(_workspacePath);
+  _workspaceHandle = handle;
   _workspacePath = resolvedPath;
   // Drop the cached canvas-dir index so subsequent lookups (used by
   // migrations and route handlers) reflect the new workspace. Named, because
@@ -410,6 +414,7 @@ function commitResolvedWorkspacePath(resolvedPath: string): void {
 export function commitWorkspaceIdentity(workspace: WorkspaceHandle): void {
   assertNoWorkspaceActivationInProgress();
   assertProcessWorkspaceChangeAllowed(workspaceKeyOf(workspace, null));
+  if (_workspacePath) leaveConversationWriters(_workspacePath);
   _workspaceHandle = workspace;
   _workspacePath = null;
   refreshCanvasDirIndex();

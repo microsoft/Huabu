@@ -160,7 +160,7 @@ async function compactSpace(
           result.bytes += inspected.bytes;
           if (copy) {
             try {
-              getArchiveStore().recordRetirement(copy);
+              await getArchiveStore().recordRetirement(copy);
             } catch (error) {
               result.failed++;
               log.warn(

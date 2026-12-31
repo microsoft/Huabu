@@ -19,7 +19,10 @@ import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { assertPrivatePath } from '../../../../security/private-config.js';
+import {
+  assertPrivatePath,
+  assertPrivatePathAsync,
+} from '../../../../security/private-config.js';
 import { resolveDirectChildPath } from '../../../../utils/fs.js';
 
 import type { ArchiveTarget } from '../../ports/archive.js';
@@ -54,20 +57,33 @@ export function archiveHome() {
   return homedir();
 }
 
-function privateChild(parent: string, name: string, create = true) {
+function archiveChild(parent: string, name: string, create: boolean) {
   if (!/^[A-Za-z0-9_-]+$/.test(name))
     throw new Error('Invalid archive identifier');
   const child = resolveDirectChildPath(parent, name);
   const existing = lstatSync(child, { throwIfNoEntry: false });
   if (existing?.isSymbolicLink()) throw new ArchiveLinkError();
   if (!existing) {
-    if (!create) return child;
+    if (!create) return null;
     mkdirSync(child, { mode: 0o700 });
     syncDirectory(parent);
   }
-  assertPrivatePath(child, true);
-  directoryId(child);
   return child;
+}
+
+function archiveSegments(
+  target: ArchiveTarget,
+  kind: 'attachments' | 'conversations',
+  create: boolean,
+) {
+  const dir = target.directory;
+  if (
+    target.directoryId
+      ? directoryId(dir) !== target.directoryId
+      : create || lstatSync(dir, { throwIfNoEntry: false })
+  )
+    throw new ArchiveLinkError();
+  return ['HuabuArchives', target.workspace, target.canvasId, kind];
 }
 
 export function archiveFolder(
@@ -76,20 +92,43 @@ export function archiveFolder(
   create: boolean,
 ) {
   let dir = target.directory;
-  if (
-    target.directoryId
-      ? directoryId(dir) !== target.directoryId
-      : create || lstatSync(dir, { throwIfNoEntry: false })
-  )
-    throw new ArchiveLinkError();
-  for (const segment of [
-    'HuabuArchives',
-    target.workspace,
-    target.canvasId,
-    kind,
-  ])
-    dir = privateChild(dir, segment, create);
+  for (const segment of archiveSegments(target, kind, create)) {
+    const child = archiveChild(dir, segment, create);
+    if (child) {
+      assertPrivatePath(child, true);
+      directoryId(child);
+    }
+    dir = child ?? resolveDirectChildPath(dir, segment);
+  }
   return dir;
+}
+
+export async function archiveFolderAsync(
+  target: ArchiveTarget,
+  kind: 'attachments' | 'conversations',
+  create: boolean,
+) {
+  let dir = target.directory;
+  const parents = new Map<string, string>();
+  const verify = () => {
+    if (
+      target.directoryId &&
+      directoryId(target.directory) !== target.directoryId
+    )
+      throw new ArchiveLinkError();
+    for (const [parent, id] of parents)
+      if (directoryId(parent) !== id) throw new ArchiveLinkError();
+  };
+  for (const segment of archiveSegments(target, kind, create)) {
+    const child = archiveChild(dir, segment, create);
+    if (child) {
+      parents.set(child, directoryId(child));
+      await assertPrivatePathAsync(child, true);
+      verify();
+    }
+    dir = child ?? resolveDirectChildPath(dir, segment);
+  }
+  return { directory: dir, verify };
 }
 
 export class ArchiveLinkError extends Error {
@@ -182,10 +221,14 @@ export function archiveEvents(
 ) {
   const { directory } = target;
   const sourceStamp = compactionFileStamp(file);
-  const dir = privateChild(
+  const dir = archiveChild(
     archiveFolder(target, 'conversations', true),
     threadId,
+    true,
   );
+  if (!dir) throw new ArchiveLinkError();
+  assertPrivatePath(dir, true);
+  directoryId(dir);
   const tmp = resolveDirectChildPath(dir, `.${randomUUID()}.partial`);
   const fd = openSync(tmp, 'wx', 0o600);
   let published = false;
@@ -248,11 +291,20 @@ function receipt(dest: string, stamp: string) {
   return resolveDirectChildPath(path.dirname(dest), `.${key}.24h.retired`);
 }
 
-export function recordRetirement(copy: ReturnType<typeof archiveEvents>) {
-  writeFileSync(receipt(copy.dest, copy.stamp), '', {
-    mode: 0o600,
-    flag: 'wx',
-  });
+export async function recordRetirement(copy: ReturnType<typeof archiveEvents>) {
+  const marker = receipt(copy.dest, copy.stamp);
+  try {
+    writeFileSync(marker, '', {
+      mode: 0o600,
+      flag: 'wx',
+    });
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))
+      throw error;
+    await assertPrivatePathAsync(marker, false);
+    const stat = lstatSync(marker);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 0) throw error;
+  }
 }
 
 export async function expireConversations(
@@ -263,12 +315,19 @@ export async function expireConversations(
   tally: { count: number; bytes: number },
   fileStamp: (file: string) => string,
 ) {
-  const root = archiveFolder(target, 'conversations', false);
+  const { directory: root, verify } = await archiveFolderAsync(
+    target,
+    'conversations',
+    false,
+  );
   if (!lstatSync(root, { throwIfNoEntry: false })) return;
   for (const entry of await readdir(root, { withFileTypes: true })) {
     signal.throwIfAborted();
     if (!entry.isDirectory() || !/^[A-Za-z0-9_-]+$/.test(entry.name)) continue;
-    const dir = privateChild(root, entry.name, false);
+    const dir = archiveChild(root, entry.name, false);
+    if (!dir) continue;
+    const id = directoryId(dir);
+    await assertPrivatePathAsync(dir, true);
     for (const name of await readdir(dir)) {
       if (!/^\d+-[a-f0-9]{64}\.events\.jsonl$/.test(name)) continue;
       const file = resolveDirectChildPath(dir, name);
@@ -282,13 +341,20 @@ export async function expireConversations(
         stat.mtimeMs > cutoff
       )
         continue;
-      assertPrivatePath(marker, false);
-      assertPrivatePath(file, false);
+      await assertPrivatePathAsync(marker, false);
+      await assertPrivatePathAsync(file, false);
       const bytes = lstatSync(file).size;
       if (!preview) {
+        verify();
+        const current = lstatSync(marker);
         if (
-          directoryId(target.directory) !== target.directoryId ||
-          realpathSync(dir) !== dir ||
+          directoryId(dir) !== id ||
+          !current.isFile() ||
+          current.nlink !== 1 ||
+          current.size !== 0 ||
+          current.dev !== stat.dev ||
+          current.ino !== stat.ino ||
+          current.mtimeMs !== stat.mtimeMs ||
           fileStamp(file) !== stamp
         )
           throw new ArchiveLinkError();

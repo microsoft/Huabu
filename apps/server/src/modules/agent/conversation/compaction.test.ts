@@ -3,6 +3,8 @@
 
 import {
   mkdirSync,
+  lstatSync,
+  renameSync,
   linkSync,
   unlinkSync,
   mkdtempSync,
@@ -33,6 +35,7 @@ import {
   withSoleWriter,
   retainExportHistory,
 } from './writer-guard.js';
+import * as privateConfig from '../../../security/private-config.js';
 import { safeJoin } from '../../../utils/fs.js';
 import { createLocalIdentityService } from '../../identity/local.js';
 import { setRequestIdentity } from '../../identity/request.js';
@@ -280,6 +283,45 @@ it.each([true, undefined] as const)(
     }
   },
 );
+
+it('rejects a replaced attachment directory during asynchronous ACL validation', async () => {
+  await setup();
+  const target = {
+    ...authorizeArchive(temp, mounted.workspacePath),
+    workspace: 'workspace',
+    canvasId,
+  };
+  vi.spyOn(privateConfig, 'assertPrivatePathAsync').mockImplementationOnce(
+    async (dir) => {
+      renameSync(dir, safeJoin(temp, 'previous'));
+      mkdirSync(dir, { mode: 0o700 });
+    },
+  );
+  await expect(
+    archive.archiveFolderAsync(target, 'attachments', true),
+  ).rejects.toThrow(archive.ArchiveLinkError);
+  expect(readdirSync(safeJoin(temp, 'HuabuArchives'))).toEqual([]);
+});
+
+it('reuses only an empty single-link retirement receipt without extending retention', async () => {
+  await setup();
+  const dir = safeJoin(temp, 'receipts');
+  mkdirSync(dir, { mode: 0o700 });
+  const copy = { dest: safeJoin(dir, 'copy'), stamp: 'original' };
+  await archive.recordRetirement(copy);
+  const [name] = readdirSync(dir);
+  if (!name) throw new Error('Missing receipt');
+  const marker = safeJoin(dir, name);
+  utimesSync(marker, 100, 100);
+  await archive.recordRetirement(copy);
+  expect(lstatSync(marker).mtimeMs).toBe(100000);
+  const alias = safeJoin(dir, 'alias');
+  linkSync(marker, alias);
+  await expect(archive.recordRetirement(copy)).rejects.toThrow();
+  unlinkSync(alias);
+  writeFileSync(marker, 'invalid');
+  await expect(archive.recordRetirement(copy)).rejects.toThrow();
+});
 
 it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
   const ns = await setup();
@@ -617,6 +659,32 @@ it('retains the source when the recent conversation cannot be repaired', async (
   expect(repair).toHaveBeenCalledOnce();
   expect(await events.readRecords(ns, 'pending')).toHaveLength(1);
   expect(await turns.count(ns, 'pending')).toBe(0);
+});
+
+it('releases the previous writer only after exports drain and activation commits', async () => {
+  await setup();
+  const next = safeJoin(temp, 'next');
+  const finish = retainExportHistory(canvasId);
+  const peer = new DatabaseSync(
+    safeJoin(mounted.workspacePath, '.conversation-writers.sqlite'),
+  );
+  try {
+    try {
+      expect(() => workspace.setWorkspacePath(next)).toThrow(
+        workspace.WorkspaceOperationInProgressError,
+      );
+      expect(() => peer.exec('BEGIN EXCLUSIVE')).toThrow();
+    } finally {
+      finish();
+    }
+    workspace.commitWorkspacePath(mounted.workspacePath);
+    expect(() => peer.exec('BEGIN EXCLUSIVE')).toThrow();
+    workspace.setWorkspacePath(next);
+    peer.exec('BEGIN EXCLUSIVE; ROLLBACK');
+  } finally {
+    peer.close();
+    workspace.commitWorkspacePath(mounted.workspacePath);
+  }
 });
 
 it('leaves maintenance to a later pass while a second server holds the workspace', async () => {
