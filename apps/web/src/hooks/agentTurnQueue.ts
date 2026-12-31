@@ -439,7 +439,7 @@ async function drainAgentTurnQueue(
           queuedTurnId: next.id,
           onAccepted: () =>
             useChatStore.getState().removeQueuedTurn(threadId, next.id),
-          onAcceptanceRejected: reject,
+          onAcceptanceRejected: () => reject(),
         });
         if (!result.accepted) {
           if (result.status === 'busy' || isThreadBusyError(result.error)) {

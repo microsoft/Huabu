@@ -4137,6 +4137,146 @@ describe('shared Agent turn input', () => {
     expect(mocks.stream).not.toHaveBeenCalled();
   });
 
+  describe('direct quoted comment delivery', () => {
+    const quotedComment = {
+      quote: 'Original reply',
+      contextBefore: '',
+      contextAfter: '',
+      comment: 'Explain this.',
+    };
+    const sendDirect = async () => {
+      const { sendQuotedCommentDirect } =
+        await import('@/components/Messages/quotedCommentNotification');
+      return sendQuotedCommentDirect({ session, mode: 'ask', quotedComment });
+    };
+    const thread = () => useChatStore.getState().threadsById[session.threadId];
+    const userMessages = () =>
+      thread().messages.filter((message) => message.role === 'user');
+
+    it('moves the comment back to the input when stopped before the request leaves', async () => {
+      const flush = deferred();
+      const flushCanvasEvents = vi
+        .spyOn(useCanvasStore.getState(), 'flushCanvasEvents')
+        .mockReturnValueOnce(flush.promise);
+      const sending = sendDirect();
+      await vi.waitFor(() => expect(flushCanvasEvents).toHaveBeenCalledOnce());
+      expect(userMessages()).toHaveLength(1);
+
+      stopAgentTurn(session);
+      await sending;
+      flush.resolve();
+
+      expect(mocks.stream).not.toHaveBeenCalled();
+      expect(userMessages()).toHaveLength(0);
+      expect(thread().pendingQuotedComments).toMatchObject([quotedComment]);
+    });
+
+    it('queues the comment when the server reports another running turn', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) => {
+          // Keep the queue from draining so the queued row can be inspected.
+          useChatStore.getState().setHistoryError(session.threadId, 'held');
+          callbacks.onError(new ApiError(409, { code: 'thread_busy' }, 'Busy'));
+        },
+      );
+      await sendDirect();
+
+      expect(userMessages()).toHaveLength(0);
+      expect(thread().pendingQuotedComments).toHaveLength(0);
+      expect(thread().queuedTurns).toMatchObject([
+        { status: 'pending', prepared: { quotedComments: [quotedComment] } },
+      ]);
+      expect(thread().queuePaused).toBe(false);
+    });
+
+    it.each(['before', 'as'] as const)(
+      'keeps one copy when Stop rejects the send %s it ends without an answer',
+      async (timing) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const disconnected = deferred();
+        const ending = deferred();
+        mocks.stream.mockImplementationOnce(
+          async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) => {
+            callbacks.onError(new Error('Connection lost'));
+            disconnected.resolve();
+            await ending.promise;
+          },
+        );
+        mocks.stop.mockImplementationOnce(
+          async (_thread, _canvas, requestId: string) => ({
+            stopped: true,
+            acceptance: null,
+            request: { id: requestId, accepted: false },
+          }),
+        );
+        const sending = sendDirect();
+        await disconnected.promise;
+        if (timing === 'before') {
+          stopAgentTurn(session);
+          await vi.waitFor(() =>
+            expect(
+              selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+            ).not.toBe('stopping'),
+          );
+        } else {
+          // Settle Stop in the same tick the send gives up its claim, ahead of
+          // the caller's own continuation.
+          const unsubscribe = useChatStore.subscribe((state) => {
+            if (
+              userMessages().some(
+                (m) => m.role === 'user' && m.delivery === 'confirming',
+              ) &&
+              !selectThreadIsLoading(state, session.threadId)
+            ) {
+              unsubscribe();
+              stopAgentTurn(session);
+            }
+          });
+        }
+        ending.resolve();
+        await sending;
+        await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledOnce());
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(
+          userMessages().length + thread().pendingQuotedComments.length,
+        ).toBe(1);
+      },
+    );
+  });
+
+  it('sends in Ask mode when an external Agent owns a stored Operate mode', () => {
+    const owner = questionSession.conversationView!.conversationOwner;
+    useCanvasStore.setState({
+      canvasId: owner.canvasId,
+      nodes: [
+        {
+          id: owner.nodeId,
+          type: 'question',
+          position: { x: 0, y: 0 },
+          data: {
+            threadId: owner.threadId,
+            agentMode: 'operate',
+            agentBinding: {
+              kind: 'external',
+              profileId: 'profile-1',
+              alias: 'Agent',
+            },
+          },
+        } as never,
+      ],
+    });
+    expect(
+      prepareAgentTurn({
+        session: questionSession,
+        inputKind: 'text',
+        content: 'Hello',
+        mode: 'ask',
+        sources: { canvasId: 'canvas-1', canvasContext: { selectedNodes: [] } },
+      }).mode,
+    ).toBe('ask');
+  });
+
   it.each([true, false])(
     'keeps quoted submissions in the bubble instead of repopulating the draft, accepted=%s',
     async (accepted) => {
@@ -4468,6 +4608,34 @@ describe('shared Agent turn input', () => {
       expect(current.draft).toBe('Hello');
       expect(current.pendingQuotedComments).toHaveLength(1);
     });
+
+    it.each(['', 'Newer draft'])(
+      'keeps one copy when stopped before the request leaves, with draft "%s"',
+      async (newerDraft) => {
+        const flush = deferred();
+        const flushCanvasEvents = vi
+          .spyOn(useCanvasStore.getState(), 'flushCanvasEvents')
+          .mockReturnValueOnce(flush.promise);
+        await act(async () => {
+          const running = hook.startStream('Hello', 'operate');
+          await vi.waitFor(() =>
+            expect(flushCanvasEvents).toHaveBeenCalledOnce(),
+          );
+          if (newerDraft)
+            useChatStore.getState().setDraft(session.threadId, newerDraft);
+          hook.stopStream();
+          await running;
+          flush.resolve();
+        });
+        const current = useChatStore.getState().threadsById[session.threadId];
+        expect(mocks.stream).not.toHaveBeenCalled();
+        expect(current.draft).toBe(newerDraft || 'Hello');
+        // Without room in the input, the message stays in the transcript.
+        expect(
+          current.messages.filter((message) => message.role === 'user'),
+        ).toMatchObject(newerDraft ? [{ content: 'Hello' }] : []);
+      },
+    );
 
     it('retains the exact retry snapshot across a history refresh during a failed save', async () => {
       mocks.save.mockImplementationOnce(async () => {

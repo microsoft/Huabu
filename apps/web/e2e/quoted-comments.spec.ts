@@ -3,7 +3,11 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectSelectionToolbarOutsideSelection } from './helpers';
+import {
+  editsPerCommand,
+  expectSelectionToolbarOutsideSelection,
+} from './helpers';
+import { installStreams } from './stream-helpers';
 
 import type * as MilkdownCardModule from '../src/components/Messages/AIMessage/MilkdownMessageCard';
 import type * as SelectionToolbarModule from '../src/components/Messages/TextSelectionToolbar';
@@ -276,6 +280,140 @@ async function stageDraft(page: Page, quote: string, comment: string) {
     { quote, comment },
   );
 }
+
+test('Ctrl/Cmd+Enter sends a Chat comment from the selection form and from an edited quote', async ({
+  page,
+  request,
+}) => {
+  const created = await request.post('/api/canvas', {
+    data: { title: 'Comment quick send' },
+  });
+  expect(created.ok()).toBe(true);
+  const { canvasId } = await created.json();
+  const nodes = await request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: editsPerCommand([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'comment-agent',
+              nodeType: 'question',
+              position: { x: 100, y: 100 },
+              data: {
+                label: 'Comment conversation',
+                content: 'Earlier question',
+                agentBinding: { kind: 'internal' },
+                agentMode: 'ask',
+              },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(nodes.ok()).toBe(true);
+  const association = await request.post(
+    `/api/canvas/${canvasId}/nodes/comment-agent/association`,
+    { data: { kind: 'initialize' } },
+  );
+  expect(association.ok()).toBe(true);
+  const threadId: string = (await association.json()).node.data.threadId;
+  await installStreams(page);
+  await page.route(`**/api/agent/history/${threadId}/page?**`, (route) =>
+    route.fulfill({
+      json: {
+        threadId,
+        turns: [
+          {
+            id: 'earlier',
+            messages: [
+              { role: 'user', content: 'Earlier question' },
+              {
+                role: 'assistant',
+                parts: [{ kind: 'text', text: 'Earlier answer to quote.' }],
+              },
+            ],
+          },
+        ],
+        hasMore: false,
+      },
+    }),
+  );
+  await page.route(`**/api/agent/stream/${threadId}?**`, (route) =>
+    route.fulfill({ status: 404, json: { message: 'No active run' } }),
+  );
+  const sent: { mode: string; quotedComments: { comment: string }[] }[] = [];
+  await page.route('**/api/agent', (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    return route.fulfill({
+      headers: { 'x-test-stream': 'true' },
+      json: {
+        key: threadId,
+        events: [
+          {
+            type: 'accepted',
+            data: {
+              threadId,
+              requestId: body.requestId,
+              turnStartSeq: 20 * sent.length,
+            },
+          },
+          { type: 'text_delta', data: { content: `Reply ${sent.length}.` } },
+          { type: 'done', data: { message: '' } },
+        ],
+      },
+    });
+  });
+  await page.goto(`/canvas/${canvasId}?node=comment-agent`);
+  await page
+    .locator('.react-flow__node[data-id="comment-agent"]')
+    .dblclick({ position: { x: 20, y: 20 } });
+  const composer = page.locator('textarea[name="agent-message"]:visible');
+  await expect(composer).toBeVisible();
+  const drafts = page.locator(
+    '[data-chat-input-surface] [data-quoted-comment]',
+  );
+  const comment = page.getByRole('textbox', { name: 'Comment', exact: true });
+  const openComment = async (quote: string) => {
+    await page
+      .locator('.ProseMirror p', { hasText: quote })
+      .last()
+      .click({ clickCount: 3 });
+    await page
+      .getByRole('button', { name: 'Comment on selection', exact: true })
+      .click();
+  };
+
+  await openComment('Earlier answer to quote.');
+  await comment.fill('Sent from the selection');
+  await comment.press('ControlOrMeta+Enter');
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(drafts).toHaveCount(0);
+  await expect(page.getByText('Reply 1.', { exact: true })).toBeVisible();
+
+  await openComment('Reply 1.');
+  await comment.fill('Staged first');
+  await comment.press('Enter');
+  await expect(drafts).toHaveCount(1);
+  await page.getByRole('button', { name: 'Edit comment', exact: true }).click();
+  await comment.fill('Edited, then sent');
+  await comment.press('ControlOrMeta+Enter');
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(drafts).toHaveCount(0);
+  await expect(composer).toBeFocused();
+
+  expect(
+    sent.map(({ mode, quotedComments }) => [
+      mode,
+      quotedComments.map((item) => item.comment),
+    ]),
+  ).toEqual([
+    ['ask', ['Sent from the selection']],
+    ['ask', ['Edited, then sent']],
+  ]);
+});
 
 test('stages, edits and removes a quoted comment without exposing a prompt template', async ({
   page,

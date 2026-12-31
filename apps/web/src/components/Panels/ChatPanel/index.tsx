@@ -29,7 +29,11 @@ import { useAcpSessionMeta } from '@/hooks/useAcpSessionMeta';
 import { useAcpSlashCommands } from '@/hooks/useAcpSlashCommands';
 import { useActivelyViewingQuestionNode } from '@/hooks/useActivelyViewingQuestion';
 import { useBuiltinThreadSettings } from '@/hooks/useBuiltinThreadSettings';
-import { ChatSessionProvider, type ChatSession } from '@/hooks/useChatSession';
+import {
+  ChatComposeModeProvider,
+  ChatSessionProvider,
+  type ChatSession,
+} from '@/hooks/useChatSession';
 import { useInternalSlashCommands } from '@/hooks/useInternalSlashCommands';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
@@ -1217,51 +1221,62 @@ const ChatPanelBody = ({
               }}
             />
           )}
-          <MessageList
-            steerRequestId={steerRequestId}
-            onLatestVisibleChange={setIsLatestVisible}
-            messages={visibleMessages}
-            historyPages={historyPages}
-            onLoadHistoryPage={historyWindow?.loadHistoryPage}
-            onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
-            historyPageError={
-              historyError && !ownerUnavailable
-                ? t('chat.historyLoadFailed')
-                : historyWindow?.historyPageError
-            }
-            onRetryHistory={historyWindow?.retryHistory}
-            activationId={activationId}
-            threadId={threadId}
-            isLoading={isLoading && !waitingForQueueHead}
-            stopping={stopping}
-            isHistoryLoading={
-              !ownerUnavailable && !isHistoryLoaded && !historyError
-            }
-            isHistoryReady={isHistoryLoaded}
-            hasOlderHistory={historyPage.hasOlderHistory}
-            isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
-            olderHistoryError={historyPage.olderHistoryError ?? undefined}
-            onLoadOlderHistory={loadOlderHistory}
-            viewKey={messageListViewKey(ownerCanvasId, threadId, previewTabId)}
-            isActive={isActive && !isCollapsed}
-            openPosition={
-              pendingPermission
-                ? 'bottom'
-                : (openPositionRequest?.position ?? 'bottom')
-            }
-            openTurn={pendingPermission ? undefined : openPositionRequest?.turn}
-            openPositionRequestNonce={openPositionRequest?.nonce}
-            onOpenPositionHandled={onOpenPositionHandled}
-            onRetry={handleRetry}
-            onRemoveFailed={(canvasId, id) => {
-              if (canvasId !== session.ownerCanvasId) return;
-              void removeInboxTurn(session, id).catch((error: unknown) =>
-                toast(error instanceof Error ? error.message : String(error), {
-                  tone: 'danger',
-                }),
-              );
-            }}
-          />
+          <ChatComposeModeProvider value={mode}>
+            <MessageList
+              steerRequestId={steerRequestId}
+              onLatestVisibleChange={setIsLatestVisible}
+              messages={visibleMessages}
+              historyPages={historyPages}
+              onLoadHistoryPage={historyWindow?.loadHistoryPage}
+              onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
+              historyPageError={
+                historyError && !ownerUnavailable
+                  ? t('chat.historyLoadFailed')
+                  : historyWindow?.historyPageError
+              }
+              onRetryHistory={historyWindow?.retryHistory}
+              activationId={activationId}
+              threadId={threadId}
+              isLoading={isLoading && !waitingForQueueHead}
+              stopping={stopping}
+              isHistoryLoading={
+                !ownerUnavailable && !isHistoryLoaded && !historyError
+              }
+              isHistoryReady={isHistoryLoaded}
+              hasOlderHistory={historyPage.hasOlderHistory}
+              isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
+              olderHistoryError={historyPage.olderHistoryError ?? undefined}
+              onLoadOlderHistory={loadOlderHistory}
+              viewKey={messageListViewKey(
+                ownerCanvasId,
+                threadId,
+                previewTabId,
+              )}
+              isActive={isActive && !isCollapsed}
+              openPosition={
+                pendingPermission
+                  ? 'bottom'
+                  : (openPositionRequest?.position ?? 'bottom')
+              }
+              openTurn={
+                pendingPermission ? undefined : openPositionRequest?.turn
+              }
+              openPositionRequestNonce={openPositionRequest?.nonce}
+              onOpenPositionHandled={onOpenPositionHandled}
+              onRetry={handleRetry}
+              onRemoveFailed={(canvasId, id) => {
+                if (canvasId !== session.ownerCanvasId) return;
+                void removeInboxTurn(session, id).catch((error: unknown) =>
+                  toast(
+                    error instanceof Error ? error.message : String(error),
+                    {
+                      tone: 'danger',
+                    },
+                  ),
+                );
+              }}
+            />
+          </ChatComposeModeProvider>
 
           <div className="min-w-0 px-3 pb-2">
             {pendingPermission ? (

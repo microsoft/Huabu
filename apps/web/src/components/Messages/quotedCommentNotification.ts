@@ -11,6 +11,7 @@ import {
   settleAgentTurnQueue,
   mustQueueNewSend,
 } from '@/hooks/agentTurnController';
+import { isThreadBusyError } from '@/hooks/agentTurnQueue';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { selectThreadQuotedComments, useChatStore } from '@/store/chatStore';
@@ -367,6 +368,14 @@ export async function sendQuotedCommentDirect({
     restored = true;
     useChatStore.getState().addQuotedComment(session.threadId, cleanComment);
     if (destination) revealQuotedCommentDraft(destination);
+    else usePanelStore.getState().requestFocusChatInput(session.threadId);
+  };
+  const returnUnsent = () => {
+    if (restored) return;
+    restoreToInput();
+    // A destination's own notification already says where the comment went.
+    if (!destination)
+      toast(i18n.t('messages.commentSendFailedStaged'), { tone: 'warning' });
   };
 
   let prepared;
@@ -395,13 +404,16 @@ export async function sendQuotedCommentDirect({
   }
 
   const chat = useChatStore.getState();
-  if (mustQueueNewSend(session)) {
+  const queueTurn = () => {
     chat.enqueueTurn(session.threadId, {
       id: createId('queued-turn'),
       prepared,
       status: 'pending',
     });
     settleAgentTurnQueue(session);
+  };
+  if (mustQueueNewSend(session)) {
+    queueTurn();
     if (destination) revealSentQuotedComment(destination);
     return;
   }
@@ -410,14 +422,19 @@ export async function sendQuotedCommentDirect({
   if (destination) revealSentQuotedComment(destination);
   const result = await dispatchAgentTurn(prepared, {
     waitUntilReady: true,
-    onAcceptanceRejected: restoreToInput,
+    queueIfThreadBusy: true,
+    onAcceptanceRejected: (keptInTranscript) => {
+      if (!keptInTranscript) returnUnsent();
+    },
   });
-  if (
-    !result.accepted &&
-    ((result.status === 'rejected' && !result.error) ||
-      result.status === 'busy' ||
-      result.status === 'stopped')
+  if (result.accepted) return;
+  if (result.status === 'busy' || isThreadBusyError(result.error)) {
+    // Another turn claimed the thread first, here or on the server.
+    queueTurn();
+  } else if (
+    (result.status === 'rejected' && !result.error) ||
+    result.status === 'stopped'
   ) {
-    restoreToInput();
+    returnUnsent();
   }
 }

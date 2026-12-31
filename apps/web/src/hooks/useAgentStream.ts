@@ -237,7 +237,9 @@ export function useAgentStream(
           onAccepted: () => {
             draftConsumed = false;
           },
-          onAcceptanceRejected: restoreDraft,
+          onAcceptanceRejected: (keptInTranscript) => {
+            if (!keptInTranscript) restoreDraft?.();
+          },
         });
         // A send that got no answer keeps its message in the transcript, to be
         // confirmed or resent from there; the composer is left alone.

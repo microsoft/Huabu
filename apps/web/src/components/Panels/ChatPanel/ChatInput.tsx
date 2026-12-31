@@ -421,6 +421,15 @@ export const ChatInput = ({
         : (placeholder ?? t('chat.inputPlaceholder'));
 
   // Handle Enter key for submission and ArrowUp/ArrowDown for prompt history
+  const submitFromKeyboard = (e: React.KeyboardEvent) => {
+    if (isStreaming && !queueSubmission) return;
+    if (isSubmitDisabled) return;
+
+    e.preventDefault();
+    historyIndexRef.current = -1;
+    onSubmit(e, mode, (e.metaKey || e.ctrlKey) && isStreaming);
+  };
+
   const handleKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement> = (
     e,
   ) => {
@@ -482,12 +491,7 @@ export const ChatInput = ({
 
     if (e.key !== 'Enter') return;
     if (e.shiftKey) return;
-    if (isStreaming && !queueSubmission) return;
-    if (isSubmitDisabled) return;
-
-    e.preventDefault();
-    historyIndexRef.current = -1;
-    onSubmit(e, mode, (e.metaKey || e.ctrlKey) && isStreaming);
+    submitFromKeyboard(e);
   };
 
   // While the chord is held on a busy thread, the send button steers.
@@ -560,6 +564,10 @@ export const ChatInput = ({
                     focusComposer();
                   }}
                   onKeyboardEditEnd={focusComposer}
+                  onKeyboardSend={(event) => {
+                    submitFromKeyboard(event);
+                    focusComposer();
+                  }}
                 />
               ))}
             </div>

@@ -5,10 +5,20 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import * as quotedCommentNotification from '@/components/Messages/quotedCommentNotification';
+import {
+  ChatComposeModeProvider,
+  ChatSessionProvider,
+  type ChatSession,
+} from '@/hooks/useChatSession';
 import { i18n } from '@/i18n';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
-import { selectThreadQuotedComments, useChatStore } from '@/store/chatStore';
+import {
+  selectThreadLastAction,
+  selectThreadQuotedComments,
+  useChatStore,
+} from '@/store/chatStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
@@ -260,4 +270,64 @@ it('cancels an unwritten comment without changing the draft', async () => {
   expect(
     selectThreadQuotedComments(useChatStore.getState(), 'thread')[0]?.quote,
   ).toBe('another passage');
+});
+
+it('sends directly from the enclosing Chat session and its shown mode', async () => {
+  const send = vi
+    .spyOn(quotedCommentNotification, 'sendQuotedCommentDirect')
+    .mockResolvedValue();
+  // Another Space owns the conversation, and its last action is not the mode
+  // the composer shows.
+  const session: ChatSession = {
+    threadId: 'thread',
+    canvasId: 'space',
+    ownerCanvasId: 'other-space',
+    conversationView: null,
+  };
+  expect(selectThreadLastAction(useChatStore.getState(), 'thread')).toBe(
+    'operate',
+  );
+  await act(async () =>
+    root.render(
+      <ChatSessionProvider value={session}>
+        <ChatComposeModeProvider value="ask">
+          <MilkdownMessageCard
+            content="Answer"
+            threadId="thread"
+            messageId="message"
+            enableComments
+          />
+        </ChatComposeModeProvider>
+      </ChatSessionProvider>,
+    ),
+  );
+  await act(async () => preview.select?.(selection));
+  act(() => button('Comment on selection').click());
+  const input = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Comment"]',
+  );
+  if (!input) throw new Error('Missing comment editor');
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set?.call(input, 'Explain this');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toMatchObject({
+    session,
+    mode: 'ask',
+    quotedComment: { comment: 'Explain this' },
+  });
 });
