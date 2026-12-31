@@ -11,7 +11,11 @@ import { compactionFileStamp } from '@agenetes/agenetes';
 import { resolveDirectChildPath, safeJoin } from '../../../utils/fs.js';
 import { getLogger } from '../../../utils/logger.js';
 import { withCanvasMutex } from '../../canvas/write-coordinator.js';
-import { getStructuredStore, getArchiveStore } from '../../storage/index.js';
+import {
+  getStructuredStore,
+  getArchiveStore,
+  verifyArchiveDirectories,
+} from '../../storage/index.js';
 import { WorkerLane } from '../../web/worker-lane.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { getWorkspaceDirectory, getWorkspaceKey } from '../../workspace.js';
@@ -145,15 +149,20 @@ async function compactSpace(
         );
         const copy = inspected.archive;
         if (
-          policy.mode === 'archive' &&
-          (!copy || compactionFileStamp(copy.dest) !== copy.stamp)
-        )
-          throw new Error('Archive changed');
-        if (
           idle() &&
-          withSoleWriter(canvasId, () =>
-            compactIdleFile(namespace, threadId, inspected.plan),
-          )
+          withSoleWriter(canvasId, () => {
+            if (policy.mode === 'archive') {
+              if (
+                !copy ||
+                getArchiveStore().location() !== policy.target.directory
+              )
+                throw new Error('Archive destination changed');
+              verifyArchiveDirectories(copy.parents);
+              if (compactionFileStamp(copy.dest) !== copy.stamp)
+                throw new Error('Archive changed');
+            }
+            return compactIdleFile(namespace, threadId, inspected.plan);
+          })
         ) {
           result.completed++;
           result.skipped--;

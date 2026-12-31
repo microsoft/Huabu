@@ -45,6 +45,7 @@ export {
   ArchiveLinkError,
   archiveEvents,
   directoryId,
+  verifyArchiveDirectories,
 } from './backends/disk/archive-store.js';
 /**
  * Workspace adoption, split out from the repository on purpose: the isolated

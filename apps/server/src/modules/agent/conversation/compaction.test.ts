@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -85,6 +86,11 @@ afterEach(async () => {
 });
 
 async function setup() {
+  vi.spyOn(performance, 'eventLoopUtilization').mockReturnValue({
+    active: 0,
+    idle: 1,
+    utilization: 0,
+  });
   temp = realpathSync(mkdtempSync(join(tmpdir(), 'huabu-maintenance-')));
   vi.spyOn(archive, 'archiveHome').mockReturnValue(temp);
   vi.stubEnv('HUABU_DATA_DIR', temp);
@@ -328,12 +334,94 @@ it('reuses only an empty single-link retirement receipt without extending retent
   await expect(archive.recordRetirement(copy)).rejects.toThrow();
 });
 
-it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
-  const ns = await setup();
-  const target = {
-    ...authorizeArchive(temp, mounted.workspacePath),
+function homeTarget(expected = join(temp, '.huabu', 'archive')) {
+  return {
+    ...archive.prepareHomeArchive(temp, mounted.workspacePath, expected),
     workspace: 'workspace',
   };
+}
+
+it('refuses publication if the thread directory is redirected during a paced copy', async () => {
+  const ns = await setup();
+  const target = homeTarget();
+  if (!ns.storage?.root) throw new Error('Expected Disk storage');
+  await events.appendTurnStart(ns, 'idle', null);
+  const source = safeJoin(ns.storage.root, 'chat_v2', 'idle.events.jsonl');
+  const thread = safeJoin(
+    target.directory,
+    'HuabuArchives',
+    target.workspace,
+    canvasId,
+    'conversations',
+    'idle',
+  );
+  const moved = safeJoin(temp, 'moved');
+  const pace = vi.fn().mockImplementationOnce(() => {
+    renameSync(thread, moved);
+    symlinkSync(moved, thread, 'junction');
+  });
+  expect(() =>
+    archiveEvents(
+      { ...target, canvasId },
+      source,
+      'idle',
+      1,
+      pace,
+      compactionFileStamp,
+    ),
+  ).toThrow();
+  expect(
+    readdirSync(moved).some((name) => name.endsWith('.events.jsonl')),
+  ).toBe(false);
+  expect(existsSync(source)).toBe(true);
+});
+
+it.each(['account', 'thread'])(
+  'retains the source when the %s directory redirects after worker verification',
+  async (kind) => {
+    const ns = await setup();
+    const link = join(temp, '.huabu', 'archive');
+    const original = join(temp, 'original');
+    mkdirSync(original);
+    mkdirSync(join(temp, '.huabu'));
+    symlinkSync(original, link, 'junction');
+    const target = homeTarget(original);
+    await events.appendTurnStart(ns, 'idle', null);
+    const redirect = vi
+      .spyOn(recent, 'preserveRecentConversationBeforeHistoryDelete')
+      .mockImplementationOnce(async () => {
+        const moved = safeJoin(temp, 'moved');
+        if (kind === 'account') {
+          mkdirSync(moved);
+          unlinkSync(link);
+          symlinkSync(moved, link, 'junction');
+        } else {
+          const thread = safeJoin(
+            target.directory,
+            'HuabuArchives',
+            target.workspace,
+            canvasId,
+            'conversations',
+            'idle',
+          );
+          renameSync(thread, moved);
+          symlinkSync(moved, thread, 'junction');
+        }
+      });
+    const result = await compactConversations(new AbortController().signal, {
+      mode: 'archive',
+      target,
+    });
+    expect(redirect).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ completed: 0, failed: 1 });
+    expect(await events.readRecords(ns, 'idle')).toHaveLength(1);
+    expect(await turns.count(ns, 'idle')).toBe(0);
+  },
+);
+
+it('archives exact bytes before retirement, reuses a published copy and isolates later batches', async () => {
+  const ns = await setup();
+  const target = homeTarget();
   const policy = { mode: 'archive', target } as const;
   if (!ns.storage?.root) throw new Error('Expected Disk storage');
   const source = safeJoin(ns.storage.root, 'chat_v2', 'idle.events.jsonl');
@@ -350,7 +438,7 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
   linkSync(
     copy.dest,
     safeJoin(
-      temp,
+      target.directory,
       'HuabuArchives',
       'workspace',
       canvasId,
@@ -372,7 +460,7 @@ it('archives exact bytes before retirement, reuses a published copy and isolates
   expect(
     readdirSync(
       safeJoin(
-        temp,
+        target.directory,
         'HuabuArchives',
         'workspace',
         canvasId,
@@ -390,10 +478,7 @@ it('never falls back to deletion for a changed target or conflicting archive', a
   expect(() =>
     authorizeArchive(mounted.workspacePath, mounted.workspacePath),
   ).toThrow();
-  const target = {
-    ...authorizeArchive(temp, mounted.workspacePath),
-    workspace: 'workspace',
-  };
+  const target = homeTarget();
   await events.appendTurnStart(ns, 'idle', null);
   if (!ns.storage?.root) throw new Error('Expected Disk storage');
   const source = safeJoin(ns.storage.root, 'chat_v2', 'idle.events.jsonl');
@@ -729,6 +814,23 @@ it('previews both cleaners without writing, then expires only verified managed c
     await app.close();
   }
 }, 30000);
+
+it('defers conversation preview when the foreground event loop is busy', async () => {
+  const ns = await setup();
+  await events.appendTurnStart(ns, 'busy', null);
+  vi.mocked(performance.eventLoopUtilization).mockReturnValue({
+    active: 9,
+    idle: 1,
+    utilization: 0.9,
+  });
+  const result = await compactConversations(new AbortController().signal, {
+    mode: 'archive',
+    target: homeTarget(),
+    preview: true,
+  });
+  expect(result).toMatchObject({ skipped: 1, completed: 0, failed: 0 });
+  expect(await events.readRecords(ns, 'busy')).toHaveLength(1);
+});
 
 it('defers a repair exceeding the foreground transaction budget', async () => {
   const ns = await setup();

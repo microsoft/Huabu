@@ -86,17 +86,24 @@ function archiveSegments(
   return ['HuabuArchives', target.workspace, target.canvasId, kind];
 }
 
+export function verifyArchiveDirectories(parents: ReadonlyMap<string, string>) {
+  for (const [parent, id] of parents)
+    if (directoryId(parent) !== id) throw new ArchiveLinkError();
+}
+
 export function archiveFolder(
   target: ArchiveTarget,
   kind: 'attachments' | 'conversations',
   create: boolean,
+  parents = new Map<string, string>(),
 ) {
   let dir = target.directory;
   for (const segment of archiveSegments(target, kind, create)) {
     const child = archiveChild(dir, segment, create);
     if (child) {
+      parents.set(child, directoryId(child));
       assertPrivatePath(child, true);
-      directoryId(child);
+      verifyArchiveDirectories(parents);
     }
     dir = child ?? resolveDirectChildPath(dir, segment);
   }
@@ -116,8 +123,7 @@ export async function archiveFolderAsync(
       directoryId(target.directory) !== target.directoryId
     )
       throw new ArchiveLinkError();
-    for (const [parent, id] of parents)
-      if (directoryId(parent) !== id) throw new ArchiveLinkError();
+    verifyArchiveDirectories(parents);
   };
   for (const segment of archiveSegments(target, kind, create)) {
     const child = archiveChild(dir, segment, create);
@@ -219,16 +225,17 @@ export function archiveEvents(
   pace: () => void,
   compactionFileStamp: (file: string) => string,
 ) {
-  const { directory } = target;
+  const parents = new Map([[target.directory, target.directoryId]]);
   const sourceStamp = compactionFileStamp(file);
   const dir = archiveChild(
-    archiveFolder(target, 'conversations', true),
+    archiveFolder(target, 'conversations', true, parents),
     threadId,
     true,
   );
   if (!dir) throw new ArchiveLinkError();
+  parents.set(dir, directoryId(dir));
   assertPrivatePath(dir, true);
-  directoryId(dir);
+  verifyArchiveDirectories(parents);
   const tmp = resolveDirectChildPath(dir, `.${randomUUID()}.partial`);
   const fd = openSync(tmp, 'wx', 0o600);
   let published = false;
@@ -243,6 +250,7 @@ export function archiveEvents(
 
     if (compactionFileStamp(file) !== sourceStamp)
       throw new Error('Source changed during archive');
+    verifyArchiveDirectories(parents);
     const dest = resolveDirectChildPath(dir, `${through}-${hash}.events.jsonl`);
     const existing = lstatSync(dest, { throwIfNoEntry: false });
     if (!existing) linkSync(tmp, dest);
@@ -267,15 +275,15 @@ export function archiveEvents(
     syncDirectory(dir);
     const stamp = compactionFileStamp(dest);
     assertPrivatePath(dest, false);
-    if (
-      digest(dest, pace) !== hash ||
-      compactionFileStamp(dest) !== stamp ||
-      directoryId(directory) !== target.directoryId
-    )
+    if (digest(dest, pace) !== hash || compactionFileStamp(dest) !== stamp)
       throw new Error('Archive verification failed');
-    return { dest, stamp };
+    verifyArchiveDirectories(parents);
+    return { dest, stamp, parents };
   } finally {
-    if (!published) unlinkSync(tmp);
+    if (!published) {
+      verifyArchiveDirectories(parents);
+      unlinkSync(tmp);
+    }
   }
 }
 
@@ -291,7 +299,9 @@ function receipt(dest: string, stamp: string) {
   return resolveDirectChildPath(path.dirname(dest), `.${key}.24h.retired`);
 }
 
-export async function recordRetirement(copy: ReturnType<typeof archiveEvents>) {
+export async function recordRetirement(
+  copy: Pick<ReturnType<typeof archiveEvents>, 'dest' | 'stamp'>,
+) {
   const marker = receipt(copy.dest, copy.stamp);
   try {
     writeFileSync(marker, '', {
