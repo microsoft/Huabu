@@ -14,7 +14,7 @@ import {
 // A second server can still serve chats, but neither can retire event files.
 const memberships = new Map<
   string,
-  { db: DatabaseSync; ino: number; dev: number }
+  { db: DatabaseSync; ino: number; dev: number; exclusive: boolean }
 >();
 const LOCK = '.conversation-writers.sqlite';
 const exportsInProgress = new Map<string, number>();
@@ -56,18 +56,18 @@ export function joinConversationWriters(): object | undefined {
   if (!root) return;
   const current = memberships.get(root);
   if (current) return current;
-  const membership = openGuard(root, 'reader');
+  const membership = openGuard(root);
   memberships.set(root, membership);
   return membership;
 }
 
-// A reserved lock excludes peer cleaners but still permits shared chat readers.
 export function reserveAttachmentSweep(root: string) {
-  const { db } = openGuard(root, 'attachments');
-  return () => db.close();
+  const release = acquireExclusive(root);
+  if (!release) throw new Error('Attachment sweep requires a sole writer');
+  return release;
 }
 
-function openGuard(root: string, mode: 'reader' | 'attachments') {
+function openGuard(root: string) {
   const file = resolveDirectChildPath(root, LOCK);
   const existing = lstatSync(file, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1))
@@ -76,11 +76,7 @@ function openGuard(root: string, mode: 'reader' | 'attachments') {
   try {
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete')
       throw new Error('Conversation guard requires rollback locking');
-    db.exec(
-      mode === 'attachments'
-        ? 'BEGIN IMMEDIATE'
-        : 'BEGIN; SELECT * FROM sqlite_schema',
-    );
+    db.exec('BEGIN; SELECT * FROM sqlite_schema');
     const stat = lstatSync(file);
     const { ino, dev } = stat;
     if (
@@ -89,7 +85,7 @@ function openGuard(root: string, mode: 'reader' | 'attachments') {
       (existing && (existing.ino !== ino || existing.dev !== dev))
     )
       throw new Error('Conversation writer lock changed during registration');
-    return { db, ino, dev };
+    return { db, ino, dev, exclusive: false };
   } catch (error) {
     db.close();
     throw error;
@@ -102,11 +98,23 @@ export function withSoleWriter(
   commit: () => boolean,
 ): boolean {
   if (exportsInProgress.has(canvasId)) return false;
-  joinConversationWriters();
   const root = getWorkspaceDirectory();
   if (!root) return false;
+  const release = acquireExclusive(root);
+  if (!release) return false;
+  try {
+    return commit();
+  } finally {
+    release();
+  }
+}
+
+// Upgrade the local membership itself so local chats keep their sequence cache.
+function acquireExclusive(root: string) {
+  if (root !== getWorkspaceDirectory()) return;
+  joinConversationWriters();
   const membership = memberships.get(root);
-  if (!membership) return false;
+  if (!membership || membership.exclusive) return;
   const { db, ino, dev } = membership;
   const stat = lstatSync(resolveDirectChildPath(root, LOCK));
   if (
@@ -115,22 +123,20 @@ export function withSoleWriter(
     !stat.isFile() ||
     stat.nlink !== 1
   )
-    return false;
+    return;
   db.exec('ROLLBACK');
   try {
-    try {
-      db.exec('BEGIN EXCLUSIVE');
-    } catch (error) {
-      if (error instanceof Error && 'errcode' in error && error.errcode === 5)
-        return false;
-      throw error;
-    }
-    try {
-      return commit();
-    } finally {
-      db.exec('ROLLBACK');
-    }
-  } finally {
+    db.exec('BEGIN EXCLUSIVE');
+  } catch (error) {
     registerReader(root, db);
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5)
+      return;
+    throw error;
   }
+  membership.exclusive = true;
+  return () => {
+    db.exec('ROLLBACK');
+    membership.exclusive = false;
+    registerReader(root, db);
+  };
 }

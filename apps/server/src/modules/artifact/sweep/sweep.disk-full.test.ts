@@ -10,6 +10,8 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -30,6 +32,7 @@ import {
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
 import * as coordinator from '../../canvas/write-coordinator.js';
+import * as archive from '../../storage/backends/disk/archive-store.js';
 import {
   archiveFolder,
   directoryId,
@@ -184,7 +187,9 @@ describe('artifact sweep on a disk with no room to copy', () => {
 
     beforeEach(() => {
       home = realpathSync(mkdtempSync(`${mounted.workspacePath}-home-`));
-      directory = path.join(home, 'archive');
+      vi.spyOn(archive, 'archiveHome').mockReturnValue(home);
+      mkdirSync(path.join(home, '.huabu'));
+      directory = path.join(home, '.huabu', 'archive');
     });
     afterEach(() => {
       rmSync(home, { recursive: true, force: true });
@@ -216,6 +221,34 @@ describe('artifact sweep on a disk with no room to copy', () => {
       expect(await names('artifacts')).toEqual([FIRST]);
       expect(existsSync(directory)).toBe(false);
     });
+
+    it.each([false, true])(
+      'retains live bytes if the account redirects its archive (EXDEV: %s)',
+      async (crossDevice) => {
+        fault.crossDevice = crossDevice;
+        const link = directory;
+        directory = path.join(home, 'original');
+        const other = path.join(home, 'other');
+        mkdirSync(directory);
+        mkdirSync(other);
+        symlinkSync(directory, link, 'junction');
+        const acquire = coordinator.withCanvasMutexes;
+        vi.spyOn(coordinator, 'withCanvasMutexes').mockImplementationOnce(
+          (ids, task) => {
+            if (crossDevice)
+              expect(readFileSync(path.join(folder(), FIRST), 'utf8')).toBe(
+                FIRST,
+              );
+            unlinkSync(link);
+            symlinkSync(other, link, 'junction');
+            return acquire(ids, task);
+          },
+        );
+        await expect(maintain('on')).rejects.toThrow(archive.ArchiveLinkError);
+        expect(realpathSync(link)).toBe(other);
+        expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
+      },
+    );
 
     it('keeps live bytes when verification of the copy on another volume fails', async () => {
       mkdirSync(directory);

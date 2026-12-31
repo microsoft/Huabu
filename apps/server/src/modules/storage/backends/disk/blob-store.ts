@@ -36,7 +36,12 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { archiveFolderAsync } from './archive-store.js';
+import {
+  archiveFolderAsync,
+  archiveHome,
+  ArchiveLinkError,
+  archivePath,
+} from './archive-store.js';
 import {
   ARTIFACTS_DIR_NAME,
   HELD_DIR_NAME,
@@ -277,16 +282,34 @@ class DiskBlobScope implements BlobScope {
     return this.#area === 'held' && typeof this.maintenance === 'object';
   }
 
+  #verifyArchiveBinding() {
+    if (
+      typeof this.maintenance === 'object' &&
+      archivePath(archiveHome()) !== this.maintenance.directory
+    )
+      throw new ArchiveLinkError();
+  }
+
   async #placement(area = this.#area, create = false): Promise<ScopePlacement> {
     this.#assertActiveWorkspace();
     // Resolve once per operation, before its first await. Every later path in
     // that operation is derived from this absolute directory, so a workspace
     // switch cannot combine a temp in A with a destination in B.
-    if (this.maintenance && this.maintenance !== 'legacy' && area === 'held')
+    if (this.maintenance && this.maintenance !== 'legacy' && area === 'held') {
+      const folder = await archiveFolderAsync(
+        this.maintenance,
+        'attachments',
+        create,
+      );
       return {
-        ...(await archiveFolderAsync(this.maintenance, 'attachments', create)),
+        directory: folder.directory,
+        verify: () => {
+          this.#verifyArchiveBinding();
+          folder.verify();
+        },
         members: null,
       };
+    }
     const root = this.#root(this.#canvasId);
     const placement = scopePlacement(area, root);
     if (this.maintenance) {
@@ -554,6 +577,7 @@ class DiskBlobScope implements BlobScope {
       if (!current || current.updatedAt !== updatedAt) return false;
       try {
         const receipt = this.#archived ? marker(full) : null;
+        if (this.#area === 'artifacts') this.#verifyArchiveBinding();
         placement.verify?.();
         await unlink(full);
         placement.verify?.();
@@ -626,6 +650,7 @@ class DiskBlobScope implements BlobScope {
         // file set aside. Done first, so a failure leaves the file in place
         // and merely younger.
         if (!this.maintenance || to === 'held') {
+          destination.verify?.();
           const now = new Date();
           await utimes(full, now, now);
         }

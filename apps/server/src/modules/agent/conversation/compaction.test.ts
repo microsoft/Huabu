@@ -38,6 +38,7 @@ import { compactConversations } from './compaction.js';
 import { startMaintenance } from './maintenance.js';
 import {
   leaveConversationWriters,
+  reserveAttachmentSweep,
   withSoleWriter,
   retainExportHistory,
 } from './writer-guard.js';
@@ -622,7 +623,27 @@ it('persists manual takeover before the first attachment inspection', async () =
   }
 });
 
-it('leaves attachments untouched until a competing cleanup releases its reservation', async () => {
+it('excludes new peer writers until attachment retirement finishes', async () => {
+  const ns = await setup();
+  await events.appendTurnStart(ns, 'active', null);
+  const peer = new DatabaseSync(
+    safeJoin(mounted.workspacePath, '.conversation-writers.sqlite'),
+  );
+  try {
+    const release = reserveAttachmentSweep(mounted.workspacePath);
+    try {
+      await events.appendTurnStart(ns, 'local', null);
+      expect(() => peer.exec('SELECT * FROM sqlite_schema')).toThrow(/locked/);
+    } finally {
+      release();
+    }
+    peer.exec('SELECT * FROM sqlite_schema');
+  } finally {
+    peer.close();
+  }
+});
+
+it('leaves attachments untouched until peer cleaners and writers leave', async () => {
   await setup();
   const app = fastify();
   const maintenance = startMaintenance(app);
@@ -649,9 +670,12 @@ it('leaves attachments untouched until a competing cleanup releases its reservat
     expect(await cleanup()).toMatchObject({ completed: 0, failed: 1 });
     expect(await artifacts.read(name)).toEqual(Buffer.from('only copy'));
     peer.exec('ROLLBACK; BEGIN; SELECT * FROM sqlite_schema');
+    expect(await cleanup()).toMatchObject({ completed: 0, failed: 1 });
+    expect(await artifacts.read(name)).toEqual(Buffer.from('only copy'));
+    peer.exec('ROLLBACK');
     expect(await cleanup()).toMatchObject({ completed: 1, failed: 0 });
     expect(await artifacts.head(name)).toBeNull();
-    peer.exec('ROLLBACK; BEGIN IMMEDIATE; ROLLBACK');
+    peer.exec('BEGIN IMMEDIATE; ROLLBACK');
   } finally {
     peer.close();
     await app.close();
