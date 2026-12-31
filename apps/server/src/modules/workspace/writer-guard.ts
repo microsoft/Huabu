@@ -17,6 +17,7 @@ const memberships = new Map<
   { db: DatabaseSync; ino: number; dev: number; exclusive: boolean }
 >();
 const LOCK = '.conversation-writers.sqlite';
+const UPGRADE = '.conversation-upgrade.sqlite';
 const exportsInProgress = new Map<string, number>();
 
 function registerReader(root: string, db: DatabaseSync) {
@@ -68,8 +69,8 @@ export function reserveAttachmentSweep(root: string) {
   return release;
 }
 
-function openGuard(root: string) {
-  const file = resolveDirectChildPath(root, LOCK);
+function openGuard(root: string, lock: typeof LOCK | typeof UPGRADE = LOCK) {
+  const file = resolveDirectChildPath(root, lock);
   const existing = lstatSync(file, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1))
     throw new Error('Invalid conversation writer lock');
@@ -77,7 +78,11 @@ function openGuard(root: string) {
   try {
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete')
       throw new Error('Conversation guard requires rollback locking');
-    db.exec('BEGIN; SELECT * FROM sqlite_schema');
+    db.exec(
+      lock === UPGRADE
+        ? 'BEGIN EXCLUSIVE'
+        : 'BEGIN; SELECT * FROM sqlite_schema',
+    );
     const stat = lstatSync(file);
     const { ino, dev } = stat;
     if (
@@ -125,19 +130,32 @@ function acquireExclusive(root: string) {
     stat.nlink !== 1
   )
     return;
-  db.exec('ROLLBACK');
+  // Serialize upgrades before dropping the reader. A losing peer must remain
+  // visible to the winner until the winner has restored its own membership.
+  let admission: DatabaseSync | undefined;
   try {
-    db.exec('BEGIN EXCLUSIVE');
+    admission = openGuard(root, UPGRADE).db;
+    db.exec('ROLLBACK');
+    try {
+      db.exec('BEGIN EXCLUSIVE');
+    } catch (error) {
+      registerReader(root, db);
+      throw error;
+    }
   } catch (error) {
-    registerReader(root, db);
+    admission?.close();
     if (error instanceof Error && 'errcode' in error && error.errcode === 5)
       return;
     throw error;
   }
   membership.exclusive = true;
   return () => {
-    db.exec('ROLLBACK');
-    membership.exclusive = false;
-    registerReader(root, db);
+    try {
+      db.exec('ROLLBACK');
+      membership.exclusive = false;
+      registerReader(root, db);
+    } finally {
+      admission.close();
+    }
   };
 }

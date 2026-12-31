@@ -1038,6 +1038,30 @@ it('leaves maintenance to a later pass while a second server holds the workspace
   expect(withSoleWriter(canvasId, () => true)).toBe(true);
 });
 
+it('keeps its reader while a peer is between releasing its reader and acquiring exclusivity', async () => {
+  await setup();
+  const root = mounted.workspacePath;
+  const peer = new DatabaseSync(safeJoin(root, '.conversation-writers.sqlite'));
+  const admission = new DatabaseSync(
+    safeJoin(root, '.conversation-upgrade.sqlite'),
+  );
+  try {
+    peer.exec('BEGIN; SELECT * FROM sqlite_schema');
+    admission.exec('BEGIN EXCLUSIVE');
+    peer.exec('ROLLBACK');
+    const commit = vi.fn(() => true);
+    expect(withSoleWriter(canvasId, commit)).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+    expect(() => reserveAttachmentSweep(root)).toThrow(/sole writer/);
+    expect(() => peer.exec('BEGIN EXCLUSIVE')).toThrow(/locked/);
+    admission.exec('ROLLBACK');
+    expect(withSoleWriter(canvasId, commit)).toBe(true);
+  } finally {
+    admission.close();
+    peer.close();
+  }
+});
+
 it('refuses retirement if the registered lock gains another link', async () => {
   await setup();
   expect(withSoleWriter(canvasId, () => true)).toBe(true);
