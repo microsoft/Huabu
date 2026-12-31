@@ -27,6 +27,7 @@ for (const scenario of [
   'build-failure',
   'restart-failure',
   'readiness-failure',
+  'readiness-stall',
 ]) {
   test(`systemd runner: ${scenario}`, async (t) => {
     const directory = mkdtempSync(join(tmpdir(), 'huabu-redeploy-runner-'));
@@ -64,7 +65,8 @@ process.exit(${scenario === 'restart-failure' ? 9 : 0});
         request.headers.authorization,
         `Basic ${Buffer.from('owner:probe-password').toString('base64')}`,
       );
-      response.writeHead(scenario === 'readiness-failure' ? 503 : 200);
+      if (scenario === 'readiness-stall' && probes > 1) return;
+      response.writeHead(scenario.startsWith('readiness-') ? 503 : 200);
       response.end();
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -75,7 +77,8 @@ process.exit(${scenario === 'restart-failure' ? 9 : 0});
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       HUABU_SERVICE_MANAGER: 'systemd-user',
-      HUABU_CANARY_READINESS_TIMEOUT_SECONDS: '1',
+      HUABU_CANARY_READINESS_TIMEOUT_SECONDS:
+        scenario === 'readiness-stall' ? '2' : '1',
       HUABU_CANARY_BASIC_AUTH_USER: 'owner',
       HUABU_CANARY_BASIC_AUTH_PASS: 'probe-password',
       SERVER_PORT: String(address.port),
@@ -137,11 +140,13 @@ process.exit(${scenario === 'restart-failure' ? 9 : 0});
     ]);
     assert.equal(
       probes > 0,
-      ['success', 'readiness-failure'].includes(scenario),
+      scenario === 'success' || scenario.startsWith('readiness-'),
     );
     if (scenario === 'build-failure') assert.equal(status.exitCode, 7);
     if (scenario === 'restart-failure') assert.equal(status.exitCode, 9);
-    if (scenario === 'readiness-failure') {
+    if (scenario.startsWith('readiness-')) {
+      if (scenario === 'readiness-stall') assert.ok(probes >= 2);
+      else assert.equal(probes, 1);
       assert.equal(status.message, 'Server readiness timed out after restart');
       assert.match(readFileSync(logPath, 'utf8'), /HTTP 503/);
     }

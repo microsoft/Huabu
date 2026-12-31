@@ -176,6 +176,7 @@ if (
     }
     const deadline = Date.now() + Number(seconds) * 1000;
     let diagnostic = 'No response';
+    let lastHttpStatus;
     log.write(`[${new Date().toISOString()}] Waiting for Server readiness\n`);
     while (Date.now() < deadline) {
       try {
@@ -190,11 +191,18 @@ if (
         );
         await response.body?.cancel();
         if (response.ok) return { exitCode: 0 };
-        diagnostic = `HTTP ${response.status}`;
+        lastHttpStatus = `HTTP ${response.status}`;
+        diagnostic = lastHttpStatus;
       } catch (error) {
-        diagnostic = error.message;
+        diagnostic = lastHttpStatus
+          ? `${error.message} (last response: ${lastHttpStatus})`
+          : error.message;
       }
-      await delay(Math.max(0, Math.min(1000, deadline - Date.now())));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await delay(Math.min(1000, remaining));
+      // A timer may wake just before the deadline, without a full retry interval.
+      if (remaining <= 1000) break;
     }
     log.write(
       `[${new Date().toISOString()}] Readiness timed out: ${diagnostic}\n`,
