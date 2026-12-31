@@ -5,6 +5,7 @@ import { compactionFileStamp } from '@agenetes/agenetes';
 
 import { compactConversations } from './compaction.js';
 import {
+  emptySweepReport,
   sweepWorkspace,
   type SweepConversations,
 } from '../../artifact/sweep/sweep.js';
@@ -68,31 +69,36 @@ export async function runMaintenance(
   // Scan references before retiring raw events, just as a preview would.
   if (store.attachments) {
     progress('attachments');
+    const report = emptySweepReport();
+    let failed = 0;
     try {
       signal.throwIfAborted();
       preparing = true;
       const archive = target();
       preparing = false;
-      const report = await sweepWorkspace(conversations, {
-        signal,
-        mode: preview ? 'report' : 'on',
-        unusedAgeMs: 14 * DAY,
-        holdMs: DAY,
-        maintenance: { target: archive, permanent: false },
-      });
-      const moved = report.setAside;
-      add('attachments', {
-        completed: moved.count,
-        bytes: moved.bytes,
-        failed: 0,
-        skipped: report.skippedSpaces,
-      });
-      result.restored = report.restored;
-      result.expired = report.deleted;
+      await sweepWorkspace(
+        conversations,
+        {
+          signal,
+          mode: preview ? 'report' : 'on',
+          unusedAgeMs: 14 * DAY,
+          holdMs: DAY,
+          maintenance: { target: archive, permanent: false },
+        },
+        report,
+      );
     } catch (error) {
       failure(error);
-      add('attachments', { completed: 0, bytes: 0, failed: 1, skipped: 0 });
+      failed = 1;
     }
+    add('attachments', {
+      completed: report.setAside.count,
+      bytes: report.setAside.bytes,
+      failed,
+      skipped: report.skippedSpaces,
+    });
+    result.restored = report.restored;
+    result.expired = { ...report.deleted };
   }
   progress('conversations');
   try {

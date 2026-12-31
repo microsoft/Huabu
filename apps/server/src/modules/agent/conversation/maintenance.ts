@@ -328,7 +328,8 @@ export function startMaintenance(
       state.deleteConfirmed = false;
       state.policy = undefined;
       state.zone ??= '';
-      if (action.action === 'cleanup') return await start(id, state);
+      if (action.action === 'cleanup')
+        return await start(id, await save(id, state));
       state.time = action.time;
       state.zone = action.zone;
       state.enabled = action.enabled;

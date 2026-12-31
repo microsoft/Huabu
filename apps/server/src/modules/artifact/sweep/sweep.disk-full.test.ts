@@ -221,21 +221,47 @@ describe('artifact sweep on a disk with no room to copy', () => {
       expect(readdirSync(folder())).toEqual([]);
     });
 
-    it('restores but never expires holds with old empty receipts', async () => {
+    it.each(['', '24h'])(
+      'restores but never expires holds with legacy receipts (%s)',
+      async (value) => {
+        mkdirSync(directory);
+        await maintain('on');
+        for (const file of readdirSync(folder())) {
+          if (file.startsWith('.huabu-'))
+            writeFileSync(path.join(folder(), file), value);
+        }
+        await space(canvasId).memory.put(
+          SPACE_MEMORY_BLOB_NAME,
+          Buffer.from(FIRST),
+        );
+        const report = await maintain('on', false, 0);
+        expect(report.restored.count).toBe(1);
+        expect(report.deleted.count).toBe(0);
+        expect(readFileSync(path.join(folder(), SECOND), 'utf8')).toBe(SECOND);
+      },
+    );
+
+    it('keeps an in-place rewrite with identical size and modification time', async () => {
       mkdirSync(directory);
-      await maintain('on');
-      for (const file of readdirSync(folder())) {
-        if (file.startsWith('.huabu-'))
-          writeFileSync(path.join(folder(), file), '');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Math.ceil(Date.now() / 1000) * 1000);
+        await maintain('on');
+        const file = path.join(folder(), FIRST);
+        const before = statSync(file, { bigint: true });
+        const changed = 'x'.repeat(FIRST.length);
+        writeFileSync(file, changed);
+        utimesSync(file, before.mtime, before.mtime);
+        expect(statSync(file, { bigint: true })).toMatchObject({
+          mtimeNs: before.mtimeNs,
+          size: before.size,
+          ino: before.ino,
+        });
+        expect((await maintain('on', false, 0)).deleted.count).toBe(1);
+        expect(readFileSync(file, 'utf8')).toBe(changed);
+      } finally {
+        vi.useRealTimers();
       }
-      await space(canvasId).memory.put(
-        SPACE_MEMORY_BLOB_NAME,
-        Buffer.from(FIRST),
-      );
-      const report = await maintain('on', false, 0);
-      expect(report.restored.count).toBe(1);
-      expect(report.deleted.count).toBe(0);
-      expect(readFileSync(path.join(folder(), SECOND), 'utf8')).toBe(SECOND);
     });
 
     it('does not expire a replacement with the same generated filename', async () => {

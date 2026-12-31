@@ -492,6 +492,89 @@ it('runs manually when off and schedules once across a repeated local hour', asy
   }
 });
 
+it('persists manual takeover before the first attachment inspection', async () => {
+  await setup();
+  vi.stubEnv('HUABU_ARTIFACT_SWEEP', 'report');
+  const app = fastify();
+  const observed: unknown[] = [];
+  const maintenance = startMaintenance(app, {
+    mentions: async () => {
+      observed.push(
+        await getServerRecords().get({
+          owner: null,
+          name: 'conversation-maintenance',
+        }),
+      );
+      return new Map();
+    },
+    stamps: async () => new Map(),
+    stale: async () => ({ threads: new Map(), undated: 0 }),
+    remove: async () => false,
+  });
+  await app.ready();
+  try {
+    const { revision, legacySweep } = await maintenance();
+    expect(legacySweep).toBe('report');
+    const run = await maintenance({ action: 'cleanup', revision });
+    await vi.waitFor(async () =>
+      expect((await maintenance()).running).toBe(false),
+    );
+    expect(observed[0]).toMatchObject({
+      [revision]: {
+        revision: run.revision,
+        zone: '',
+        enabled: false,
+        last: null,
+      },
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+it('reports completed transfers even when a later attachment conflicts', async () => {
+  await setup();
+  const app = fastify();
+  const maintenance = startMaintenance(app);
+  await app.ready();
+  try {
+    const { revision, directory } = await maintenance();
+    if (!directory) throw new Error('Expected archive path');
+    const artifacts = space(canvasId).artifacts;
+    for (const name of ['artifact-a.png', 'artifact-b.png']) {
+      await artifacts.put(name, Buffer.from('abc'));
+      utimesSync(safeJoin(canvasRoot(canvasId), '.artifacts', name), 1, 1);
+    }
+    const [first, second] = await artifacts.list();
+    if (!first || !second) throw new Error('Missing test attachments');
+    const folder = safeJoin(
+      directory,
+      'HuabuArchives',
+      revision,
+      canvasId,
+      'attachments',
+    );
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(safeJoin(folder, second.name), 'existing');
+    await maintenance({ action: 'cleanup', revision });
+    await vi.waitFor(async () =>
+      expect((await maintenance()).running).toBe(false),
+    );
+    expect(readFileSync(safeJoin(folder, first.name), 'utf8')).toBe('abc');
+    expect(readFileSync(safeJoin(folder, second.name), 'utf8')).toBe(
+      'existing',
+    );
+    expect((await maintenance()).last).toMatchObject({
+      completed: 1,
+      bytes: 3,
+      failed: 1,
+      attachments: { completed: 1, bytes: 3, failed: 1 },
+    });
+  } finally {
+    await app.close();
+  }
+});
+
 it('requires explicit takeover and does not extend legacy deletion consent to attachments', async () => {
   await setup();
   vi.stubEnv('HUABU_ARTIFACT_SWEEP', 'report');

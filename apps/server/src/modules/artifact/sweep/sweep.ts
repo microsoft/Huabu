@@ -244,7 +244,7 @@ const SOFT_BREAK = /=\r?\n/g;
  */
 const BATCH_SIZE = 100;
 
-function emptyReport(): SweepReport {
+export function emptySweepReport(): SweepReport {
   const tally = (): SweepTally => ({ count: 0, bytes: 0 });
   return {
     spaces: 0,
@@ -997,10 +997,10 @@ async function decide(
 export async function sweepWorkspace(
   source: SweepConversations,
   options: SweepOptions,
+  report = emptySweepReport(),
 ): Promise<SweepReport> {
   const { signal, mode, unusedAgeMs, holdMs, maintenance } = options;
   const now = (options.now ?? Date.now)();
-  const report = emptyReport();
   const conversations = noteDamage(source, report);
   // Every step below resolves the Workspace afresh. Should the open
   // Workspace change mid-pass, what was read is about another one.

@@ -150,8 +150,8 @@ function isMissing(err: unknown): boolean {
 
 // A generated-looking filename alone never gives us ownership of a file
 // someone put in the archive. Bind a private sidecar to this particular write.
-async function marker(file: string, destination = file): Promise<string> {
-  const info = await lstat(file, { bigint: true });
+function marker(file: string, destination = file): string {
+  const info = lstatSync(file, { bigint: true });
   if (!info.isFile() || info.nlink !== 1n)
     throw new Error('Expected a regular attachment');
   const id = createHash('sha256')
@@ -163,12 +163,24 @@ async function marker(file: string, destination = file): Promise<string> {
   return resolveDirectChildPath(path.dirname(destination), `.huabu-${id}`);
 }
 
+async function attachmentDigest(file: string) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 async function managed(file: string) {
-  const receipt = await marker(file);
+  const receipt = marker(file);
   const entry = lstatSync(receipt, { throwIfNoEntry: false });
   if (!entry?.isFile() || entry.nlink !== 1) return null;
   if (entry.size === 0) return { restoreOnly: true };
-  if (entry.size !== 3 || (await readFile(receipt, 'utf8')) !== '24h')
+  if (entry.size !== 3 && entry.size !== 68) return null;
+  const value = await readFile(receipt, 'utf8');
+  if (value === '24h') return { restoreOnly: true };
+  if (
+    value !== `24h:${await attachmentDigest(file)}` ||
+    marker(file) !== receipt
+  )
     return null;
   return {};
 }
@@ -178,17 +190,22 @@ async function publishAttachment(
   to: string,
   archive: boolean,
   verify?: () => void,
+  digest?: string,
 ) {
   verify?.();
   if (lstatSync(to, { throwIfNoEntry: false }))
     throw new Error('Attachment destination already exists');
-  const receipt = archive ? await marker(from, to) : null;
-  verify?.();
-  if (receipt)
-    await writeFile(receipt, '24h', {
+  const receipt = archive ? marker(from, to) : null;
+  if (receipt) {
+    const hash = digest ?? (await attachmentDigest(from));
+    verify?.();
+    if (marker(from, to) !== receipt)
+      throw new Error('Attachment changed during archive');
+    await writeFile(receipt, `24h:${hash}`, {
       flag: 'wx',
       mode: 0o600,
     });
+  }
   verify?.();
   try {
     await renameOverWithRetry(from, to);
@@ -217,10 +234,10 @@ async function writeVerified(file: string, body: Readable | Buffer) {
     }),
     sink,
   );
-  const copy = createHash('sha256');
-  for await (const chunk of createReadStream(file)) copy.update(chunk);
-  if (!source.digest().equals(copy.digest()))
+  const digest = await attachmentDigest(file);
+  if (source.digest('hex') !== digest)
     throw new Error('Attachment copy verification failed');
+  return digest;
 }
 
 class DiskBlobScope implements BlobScope {
@@ -356,8 +373,9 @@ class DiskBlobScope implements BlobScope {
     const temp = path.join(dir, `${TEMP_PREFIX}${randomUUID()}`);
 
     try {
+      let digest: string | undefined;
       if (this.maintenance) {
-        await writeVerified(temp, body);
+        digest = await writeVerified(temp, body);
       } else if (Buffer.isBuffer(body)) {
         await writeFile(temp, body);
       } else {
@@ -369,7 +387,13 @@ class DiskBlobScope implements BlobScope {
       const stats = await stat(temp);
       await serializePublish(full, () =>
         this.maintenance
-          ? publishAttachment(temp, full, this.#archived, placement.verify)
+          ? publishAttachment(
+              temp,
+              full,
+              this.#archived,
+              placement.verify,
+              digest,
+            )
           : renameOverWithRetry(temp, full),
       );
       return {
@@ -435,6 +459,15 @@ class DiskBlobScope implements BlobScope {
   async list(): Promise<BlobInfo[]> {
     const placement = await this.#placement();
     const entries = await this.#entries(placement);
+    if (this.#archived) {
+      // Digest verification streams file contents; bound open files during inventory.
+      const blobs: BlobInfo[] = [];
+      for (const name of entries) {
+        const info = await this.#headAt(placement.directory, name);
+        if (info) blobs.push(info);
+      }
+      return blobs;
+    }
     const infos = await Promise.all(
       entries.map((entry) => this.#headAt(placement.directory, entry)),
     );
@@ -467,7 +500,7 @@ class DiskBlobScope implements BlobScope {
       const current = await this.#headAt(placement.directory, safe);
       if (!current || current.updatedAt !== updatedAt) return false;
       try {
-        const receipt = this.#archived ? await marker(full) : null;
+        const receipt = this.#archived ? marker(full) : null;
         placement.verify?.();
         await unlink(full);
         placement.verify?.();
@@ -544,7 +577,7 @@ class DiskBlobScope implements BlobScope {
           await utimes(full, now, now);
         }
         if (this.maintenance) {
-          const receipt = this.#archived ? await marker(full) : null;
+          const receipt = this.#archived ? marker(full) : null;
           await serializePublish(landed, () =>
             publishAttachment(
               full,
