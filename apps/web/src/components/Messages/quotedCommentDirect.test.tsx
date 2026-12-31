@@ -73,7 +73,7 @@ describe('direct quoted comment send', () => {
 
   it('restores, warns, and focuses the input after rejection only once', async () => {
     mocks.dispatch.mockImplementation(async (_turn, options) => {
-      options.onAcceptanceRejected();
+      options.onAcceptanceRejected(false);
       return { status: 'rejected' };
     });
     await send();
@@ -98,13 +98,13 @@ describe('direct quoted comment send', () => {
   it.each(['unknown', 'undelivered'])(
     'leaves an %s send to its transcript message even if it is rejected later',
     async (status) => {
-      let rejectLater: (() => void) | undefined;
+      let rejectLater: ((keptInTranscript: boolean) => void) | undefined;
       mocks.dispatch.mockImplementation(async (_turn, options) => {
         rejectLater = options.onAcceptanceRejected;
         return { status };
       });
       await send();
-      rejectLater?.();
+      rejectLater?.(true);
       expect(rejectLater).toBeDefined();
       expect(
         selectThreadQuotedComments(useChatStore.getState(), session.threadId),

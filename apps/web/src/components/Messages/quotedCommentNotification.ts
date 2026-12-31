@@ -11,6 +11,7 @@ import {
   settleAgentTurnQueue,
   mustQueueNewSend,
 } from '@/hooks/agentTurnController';
+import { isThreadBusyError } from '@/hooks/agentTurnQueue';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { selectThreadQuotedComments, useChatStore } from '@/store/chatStore';
@@ -421,16 +422,15 @@ export async function sendQuotedCommentDirect({
   if (destination) revealSentQuotedComment(destination);
   const result = await dispatchAgentTurn(prepared, {
     waitUntilReady: true,
-    onAcceptanceRejected: returnUnsent,
+    queueIfThreadBusy: true,
+    onAcceptanceRejected: (keptInTranscript) => {
+      if (!keptInTranscript) returnUnsent();
+    },
   });
   if (result.accepted) return;
-  if (result.status === 'busy') {
-    // Another turn claimed the thread while this one was getting ready.
+  if (result.status === 'busy' || isThreadBusyError(result.error)) {
+    // Another turn claimed the thread first, here or on the server.
     queueTurn();
-  } else if (result.status === 'unknown' || result.status === 'undelivered') {
-    // The transcript keeps this message and offers the resend, even if a later
-    // answer says it never arrived.
-    restored = true;
   } else if (
     (result.status === 'rejected' && !result.error) ||
     result.status === 'stopped'

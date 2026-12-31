@@ -566,7 +566,7 @@ describe('StrokeSelectionToolbar Ink submission', () => {
           });
       });
       act(() => {
-        if (change === 'rejected') callbacks?.onAcceptanceRejected?.();
+        if (change === 'rejected') callbacks?.onAcceptanceRejected?.(false);
         else callbacks?.onAccepted?.({ threadId: 'thread-1', turnStartSeq: 1 });
       });
       expect(
@@ -2528,7 +2528,7 @@ describe('StrokeSelectionToolbar Ink submission', () => {
     );
     expect(pendingButton?.disabled).toBe(true);
 
-    act(() => callbacks?.onAcceptanceRejected?.());
+    act(() => callbacks?.onAcceptanceRejected?.(false));
 
     expect(useGesturePreviewStore.getState().inkSubmissionPreparing).toBe(
       false,

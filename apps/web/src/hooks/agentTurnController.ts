@@ -734,16 +734,27 @@ export interface AgentTurnCallbacks {
   /** Read built-in settings again after waiting, once their save has settled. */
   settingsPending?: boolean;
   canDispatch?: () => boolean;
+  /**
+   * The caller queues this send when the server reports the thread busy, so the
+   * rejected attempt leaves no message behind. Queued turns always do this.
+   */
+  queueIfThreadBusy?: boolean;
+  /** Preparation is over; the transcript now keeps the message. */
   onStarted?: () => void;
   onAccepted?: (accepted: AgentTurnAcceptance) => void;
-  onAcceptanceRejected?: () => void;
+  /**
+   * `keptInTranscript`: the send had already ended without an answer, so its
+   * message stays in the transcript to be resent from there.
+   */
+  onAcceptanceRejected?: (keptInTranscript: boolean) => void;
 }
 
 export interface AgentTurnResult {
   /**
    * `unknown`: no answer arrived while the browser was online, so the server
    * may have the request; it is confirmed before anything else is sent.
-   * `undelivered`: the browser was offline, so the request never left.
+   * `undelivered`: the browser was offline, so the request never left, or a
+   * Stop confirmed that an unanswered request was never accepted.
    */
   status:
     | 'completed'
@@ -817,13 +828,19 @@ export function prepareAgentTurn(input: AgentTurnInput): PreparedAgentTurn {
     input.session.conversationView,
   );
   const chat = useChatStore.getState();
+  const agentBinding = resolveConversationAgentBinding(
+    source,
+    selectThreadBinding(chat, input.session.threadId),
+  );
   return structuredClone({
     ...input,
-    mode: source?.agentMode ?? input.mode,
-    agentBinding: resolveConversationAgentBinding(
-      source,
-      selectThreadBinding(chat, input.session.threadId),
-    ),
+    // An external Agent Node has no Ask/Operate split: like its composer, it
+    // sends Ask whatever mode is stored on it.
+    mode:
+      source?.agentBinding?.kind === 'external'
+        ? 'ask'
+        : (source?.agentMode ?? input.mode),
+    agentBinding,
     settings: selectThreadSettings(chat, input.session.threadId),
   });
 }
@@ -1307,9 +1324,6 @@ async function executePreparedAgentTurn(
       }
     }
     setThreadLastAction(threadId, agentMode);
-    callbacks.onStarted?.();
-
-    adopted = true;
 
     setThreadLoading(threadId, true);
 
@@ -1387,14 +1401,14 @@ async function executePreparedAgentTurn(
       afterTurnStartSeq: latestAcceptanceSeq(acceptanceKey),
       accept: acceptTurn,
       reject: () => {
-        result.status = 'rejected';
+        result.status = ended ? 'undelivered' : 'rejected';
         if (ended) {
           // Confirmed as never received: it stays where it is, marked for the
           // user to resend, and the queue waits for that decision.
           useChatStore.getState().setQueuePaused(threadId, true);
           markDelivery('undelivered');
         }
-        callbacks.onAcceptanceRejected?.();
+        callbacks.onAcceptanceRejected?.(ended);
       },
     };
     setAcceptanceSink(acceptanceKey, acceptanceSink);
@@ -1413,6 +1427,9 @@ async function executePreparedAgentTurn(
         result.status = 'stopped';
         return;
       }
+      // Until here a Stop returns the message to the caller.
+      adopted = true;
+      callbacks.onStarted?.();
 
       // Snapshot the current thread's picker binding at send time. The server
       // uses it for selectable threads but replaces it with the persisted
@@ -1506,7 +1523,10 @@ async function executePreparedAgentTurn(
               : err instanceof ApiError && err.status < 500
                 ? 'rejected'
                 : 'unknown';
-            if (callbacks.queuedTurnId && isThreadBusyError(err)) {
+            if (
+              (callbacks.queuedTurnId || callbacks.queueIfThreadBusy) &&
+              isThreadBusyError(err)
+            ) {
               // The queue retries once the server-side turn ends; leave no
               // trace of this attempt in the transcript.
               removeThreadMessage(threadId, userMessageId);
@@ -1576,6 +1596,8 @@ async function executePreparedAgentTurn(
         result.status = 'stopped';
         return;
       }
+      // A failure is shown on the message, even one from before the request.
+      adopted = true;
       // Page unloading — don't persist error
       if (isPageUnloading()) return;
       // Skip if onError callback already handled this
