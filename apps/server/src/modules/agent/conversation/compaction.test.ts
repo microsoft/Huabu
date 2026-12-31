@@ -537,6 +537,42 @@ it('persists manual takeover before the first attachment inspection', async () =
   }
 });
 
+it('leaves attachments untouched until a competing cleanup releases its reservation', async () => {
+  await setup();
+  const app = fastify();
+  const maintenance = startMaintenance(app);
+  await app.ready();
+  const peer = new DatabaseSync(
+    safeJoin(mounted.workspacePath, '.conversation-writers.sqlite'),
+  );
+  try {
+    const name = 'artifact-contended.png';
+    const artifacts = space(canvasId).artifacts;
+    await artifacts.put(name, Buffer.from('only copy'));
+    utimesSync(safeJoin(canvasRoot(canvasId), '.artifacts', name), 1, 1);
+    async function cleanup() {
+      await maintenance({
+        action: 'cleanup',
+        revision: (await maintenance()).revision,
+      });
+      await vi.waitFor(async () =>
+        expect((await maintenance()).running).toBe(false),
+      );
+      return (await maintenance()).last?.attachments;
+    }
+    peer.exec('BEGIN IMMEDIATE');
+    expect(await cleanup()).toMatchObject({ completed: 0, failed: 1 });
+    expect(await artifacts.read(name)).toEqual(Buffer.from('only copy'));
+    peer.exec('ROLLBACK; BEGIN; SELECT * FROM sqlite_schema');
+    expect(await cleanup()).toMatchObject({ completed: 1, failed: 0 });
+    expect(await artifacts.head(name)).toBeNull();
+    peer.exec('ROLLBACK; BEGIN IMMEDIATE; ROLLBACK');
+  } finally {
+    peer.close();
+    await app.close();
+  }
+});
+
 it('reports completed transfers even when a later attachment conflicts', async () => {
   await setup();
   const app = fastify();

@@ -56,6 +56,18 @@ export function joinConversationWriters(): object | undefined {
   if (!root) return;
   const current = memberships.get(root);
   if (current) return current;
+  const membership = openGuard(root, 'reader');
+  memberships.set(root, membership);
+  return membership;
+}
+
+// A reserved lock excludes peer cleaners but still permits shared chat readers.
+export function reserveAttachmentSweep(root: string) {
+  const { db } = openGuard(root, 'attachments');
+  return () => db.close();
+}
+
+function openGuard(root: string, mode: 'reader' | 'attachments') {
   const file = resolveDirectChildPath(root, LOCK);
   const existing = lstatSync(file, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1))
@@ -64,7 +76,11 @@ export function joinConversationWriters(): object | undefined {
   try {
     if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete')
       throw new Error('Conversation guard requires rollback locking');
-    db.exec('BEGIN; SELECT * FROM sqlite_schema');
+    db.exec(
+      mode === 'attachments'
+        ? 'BEGIN IMMEDIATE'
+        : 'BEGIN; SELECT * FROM sqlite_schema',
+    );
     const stat = lstatSync(file);
     const { ino, dev } = stat;
     if (
@@ -73,9 +89,7 @@ export function joinConversationWriters(): object | undefined {
       (existing && (existing.ino !== ino || existing.dev !== dev))
     )
       throw new Error('Conversation writer lock changed during registration');
-    const membership = { db, ino, dev };
-    memberships.set(root, membership);
-    return membership;
+    return { db, ino, dev };
   } catch (error) {
     db.close();
     throw error;

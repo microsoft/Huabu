@@ -4,6 +4,7 @@
 import { compactionFileStamp } from '@agenetes/agenetes';
 
 import { compactConversations } from './compaction.js';
+import { reserveAttachmentSweep } from './writer-guard.js';
 import {
   emptySweepReport,
   sweepWorkspace,
@@ -71,8 +72,10 @@ export async function runMaintenance(
     progress('attachments');
     const report = emptySweepReport();
     let failed = 0;
+    let release: (() => void) | undefined;
     try {
       signal.throwIfAborted();
+      if (!preview) release = reserveAttachmentSweep(workspace.root);
       preparing = true;
       const archive = target();
       preparing = false;
@@ -90,6 +93,8 @@ export async function runMaintenance(
     } catch (error) {
       failure(error);
       failed = 1;
+    } finally {
+      release?.();
     }
     add('attachments', {
       completed: report.setAside.count,
