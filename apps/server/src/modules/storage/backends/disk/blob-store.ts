@@ -202,20 +202,22 @@ async function publishAttachment(
   verify?: () => void,
   digest?: string,
 ) {
-  verify?.();
-  if (lstatSync(to, { throwIfNoEntry: false }))
-    throw new Error('Attachment destination already exists');
+  const checkDestination = () => {
+    verify?.();
+    if (lstatSync(to, { throwIfNoEntry: false }))
+      throw new Error('Attachment destination already exists');
+  };
   const receipt = archive ? marker(from, to) : null;
   if (receipt) {
+    checkDestination();
     if (!digest) throw new Error('Missing verified attachment digest');
     await writeFile(receipt, `24h:${digest}`, {
       flag: 'wx',
       mode: 0o600,
     });
   }
-  verify?.();
   try {
-    await renameOverWithRetry(from, to);
+    await renameOverWithRetry(from, to, checkDestination);
   } catch (err) {
     verify?.();
     if (receipt) await unlink(receipt);

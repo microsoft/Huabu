@@ -230,8 +230,10 @@ export function renameOverWithRetrySync(from: string, to: string): void {
 export async function renameOverWithRetry(
   from: string,
   to: string,
+  beforeAttempt?: () => void,
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
+    beforeAttempt?.();
     try {
       await renameAsync(from, to);
       return;

@@ -56,6 +56,7 @@ const fault = vi.hoisted(() => ({
   crossDevice: false,
   diskFull: false,
   corruptCopy: false,
+  renameAttachment: vi.fn<() => void>(),
   syncDirectory: vi.fn<() => void>(),
   read: vi.fn<(file: string) => void>(),
 }));
@@ -66,6 +67,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     // A rename between two folders is a rename between file systems.
     rename: async (from: string, to: string) => {
+      if (from.endsWith('.png')) fault.renameAttachment();
       if (fault.crossDevice && path.dirname(from) !== path.dirname(to))
         throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
       return actual.rename(from, to);
@@ -163,6 +165,7 @@ describe('artifact sweep on a disk with no room to copy', () => {
 
   afterEach(async () => {
     fault.read.mockReset();
+    fault.renameAttachment.mockReset();
     fault.syncDirectory.mockReset();
     vi.restoreAllMocks();
     await mounted?.close();
@@ -228,28 +231,38 @@ describe('artifact sweep on a disk with no room to copy', () => {
       expect(existsSync(directory)).toBe(false);
     });
 
-    it.each([false, true])(
-      'retains live bytes if the account redirects its archive (EXDEV: %s)',
-      async (crossDevice) => {
-        fault.crossDevice = crossDevice;
+    it.each(['rename', 'copy', 'retry'])(
+      'retains live bytes if the account redirects its archive during %s',
+      async (phase) => {
+        fault.crossDevice = phase === 'copy';
         const link = directory;
         directory = path.join(home, 'original');
         const other = path.join(home, 'other');
         mkdirSync(directory);
         mkdirSync(other);
         symlinkSync(directory, link, 'junction');
-        const acquire = coordinator.withCanvasMutexes;
-        vi.spyOn(coordinator, 'withCanvasMutexes').mockImplementationOnce(
-          (ids, task) => {
-            if (crossDevice)
-              expect(readFileSync(path.join(folder(), FIRST), 'utf8')).toBe(
-                FIRST,
-              );
-            unlinkSync(link);
-            symlinkSync(other, link, 'junction');
-            return acquire(ids, task);
-          },
-        );
+        const redirect = () => {
+          unlinkSync(link);
+          symlinkSync(other, link, 'junction');
+        };
+        if (phase === 'retry') {
+          fault.renameAttachment.mockImplementationOnce(() => {
+            redirect();
+            throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+          });
+        } else {
+          const acquire = coordinator.withCanvasMutexes;
+          vi.spyOn(coordinator, 'withCanvasMutexes').mockImplementationOnce(
+            (ids, task) => {
+              if (fault.crossDevice)
+                expect(readFileSync(path.join(folder(), FIRST), 'utf8')).toBe(
+                  FIRST,
+                );
+              redirect();
+              return acquire(ids, task);
+            },
+          );
+        }
         await expect(maintain('on')).rejects.toThrow(archive.ArchiveLinkError);
         expect(realpathSync(link)).toBe(other);
         expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
