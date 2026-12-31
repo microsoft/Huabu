@@ -40,10 +40,6 @@
 import path from 'node:path';
 
 import { getDeploymentEnvironment } from '../security/deployment-settings.js';
-import {
-  joinConversationWriters,
-  leaveConversationWriters,
-} from './agent/conversation/writer-guard.js';
 import { resetExternalNoteSessions } from './canvas/external-watcher.js';
 import { refreshCanvasDirIndex } from './storage/canvas-dirs.js';
 import {
@@ -51,6 +47,10 @@ import {
   materializesWorkspaces,
 } from './storage/index.js';
 import { currentWorkspaceScope } from './workspace/context.js';
+import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from './workspace/writer-guard.js';
 import { WorkspacePathError } from './workspace-path-error.js';
 import { prepareWorkspaceOnDisk } from './workspace-prepare.js';
 import { invalidateUserSkill } from '../prompt/index.js';

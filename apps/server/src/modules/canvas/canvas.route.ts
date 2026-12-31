@@ -94,7 +94,6 @@ import {
 import { MAX_UPLOAD_BYTES } from '../../upload-limits.js';
 import { conversationEventLogStore } from '../agent/agenetes/conversation-stores.js';
 import { AgentNodeBindingError } from '../agent/agent-node-binding.js';
-import { retainExportHistory } from '../agent/conversation/writer-guard.js';
 import { readRecentCanvasConversation } from '../agent/recent-conversation.js';
 import { ARTIFACT_URL_REGEX } from '../artifact/utils.js';
 import {
@@ -124,6 +123,7 @@ import {
   type UpdateNodeOutcome,
   updateNode,
 } from '../storage/index.js';
+import { retainExportHistory } from '../workspace/writer-guard.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
 import type { CanvasNodeType } from '@huabu/shared';

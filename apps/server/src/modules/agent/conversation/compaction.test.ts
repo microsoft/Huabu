@@ -36,12 +36,6 @@ import { historyActionSchema } from '@huabu/shared';
 
 import { compactConversations } from './compaction.js';
 import { startMaintenance } from './maintenance.js';
-import {
-  leaveConversationWriters,
-  reserveAttachmentSweep,
-  withSoleWriter,
-  retainExportHistory,
-} from './writer-guard.js';
 import * as privateConfig from '../../../security/private-config.js';
 import { safeJoin } from '../../../utils/fs.js';
 import { createLocalIdentityService } from '../../identity/local.js';
@@ -64,6 +58,12 @@ import {
   type MountedTestStorage,
 } from '../../storage/testing.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
+import {
+  leaveConversationWriters,
+  reserveAttachmentSweep,
+  withSoleWriter,
+  retainExportHistory,
+} from '../../workspace/writer-guard.js';
 import * as workspace from '../../workspace.js';
 import workspaceRoutes from '../../workspace.route.js';
 import {

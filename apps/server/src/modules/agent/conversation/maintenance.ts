@@ -13,7 +13,6 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from './stale-conversations.js';
-import { leaveConversationWriters } from './writer-guard.js';
 import { getDeploymentEnvironment } from '../../../security/deployment-settings.js';
 import {
   artifactSweepMode,
@@ -30,6 +29,7 @@ import {
   getServerRecords,
   getStructuredStore,
 } from '../../storage/index.js';
+import { leaveConversationWriters } from '../../workspace/writer-guard.js';
 import {
   acquireWorkspaceOperationLease,
   getWorkspaceDirectory,

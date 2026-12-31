@@ -4,7 +4,6 @@
 import { compactionFileStamp } from '@agenetes/agenetes';
 
 import { compactConversations } from './compaction.js';
-import { reserveAttachmentSweep } from './writer-guard.js';
 import {
   emptySweepReport,
   sweepWorkspace,
@@ -15,6 +14,7 @@ import {
   getArchiveStore,
   getStructuredStore,
 } from '../../storage/index.js';
+import { reserveAttachmentSweep } from '../../workspace/writer-guard.js';
 
 import type { HistoryResult, HistorySettings } from '@huabu/shared';
 

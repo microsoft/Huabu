@@ -49,8 +49,8 @@ import {
   registerSpaceDirHandleOwner,
 } from '../../storage/index.js';
 import { resolveCanvasAcpNamespace } from '../../workspace/paths.js';
+import { joinConversationWriters } from '../../workspace/writer-guard.js';
 import { acquireWorkspaceOperationLease } from '../../workspace.js';
-import { joinConversationWriters } from '../conversation/writer-guard.js';
 import {
   appendRecentConversationTurn,
   preserveRecentConversationBeforeHistoryDelete,

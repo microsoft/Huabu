@@ -32,13 +32,13 @@ import { DEFAULT_SPACE_TITLE, stripLegacyPortalTopology } from '@huabu/shared';
 import { seedNodeOrder } from '@huabu/shared/canvas-engine';
 
 import {
-  joinConversationWriters,
-  leaveConversationWriters,
-} from '../agent/conversation/writer-guard.js';
-import {
   assertSpaceHierarchyLocked,
   withSpaceHierarchyLock,
 } from '../canvas/write-coordinator.js';
+import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from '../workspace/writer-guard.js';
 import { runWorkspacePreparation } from '../workspace-activation.js';
 import {
   commitWorkspaceIdentity,

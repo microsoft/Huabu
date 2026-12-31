@@ -4,11 +4,11 @@
 import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { resolveDirectChildPath } from '../../../utils/fs.js';
+import { resolveDirectChildPath } from '../../utils/fs.js';
 import {
   acquireWorkspaceOperationLease,
   getWorkspaceDirectory,
-} from '../../workspace.js';
+} from '../workspace.js';
 
 // A shared SQLite read lock registers a Disk server for its workspace lifetime.
 // A second server can still serve chats, but neither can retire event files.

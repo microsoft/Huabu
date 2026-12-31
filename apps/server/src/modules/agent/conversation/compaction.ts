@@ -18,6 +18,7 @@ import {
 } from '../../storage/index.js';
 import { WorkerLane } from '../../web/worker-lane.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
+import { withSoleWriter } from '../../workspace/writer-guard.js';
 import { getWorkspaceDirectory, getWorkspaceKey } from '../../workspace.js';
 import {
   compactIdleFile,
@@ -26,7 +27,6 @@ import {
 import { InboxStore } from '../inbox-store.js';
 import { preserveRecentConversationBeforeHistoryDelete } from '../recent-conversation.js';
 import { isConversationBusy } from '../turn-lease.js';
-import { withSoleWriter } from './writer-guard.js';
 
 import type { Inspection, Inspected } from './compaction.worker.js';
 import type { ArchiveTarget } from '../../storage/index.js';
