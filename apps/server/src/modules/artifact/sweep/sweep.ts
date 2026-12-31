@@ -906,6 +906,25 @@ async function decide(
   sameWorkspace: () => void,
   signal: AbortSignal | undefined,
 ): Promise<void> {
+  const ready: Pending[] = [];
+  for (const item of batch) {
+    signal?.throwIfAborted();
+    sameWorkspace();
+    if (look.maintenance && item.kind !== 'permanent') {
+      const { moved, scopes, blob } = item;
+      const source = moved === 'rename' ? scopes.artifacts : scopes.held;
+      const candidate = moved && moved !== 'rename' ? moved : blob;
+      if (
+        source.prepareTransfer &&
+        !(await source.prepareTransfer(candidate))
+      ) {
+        if (item.kind === 'expired') add(report.waiting, blob);
+        continue;
+      }
+    }
+    ready.push(item);
+  }
+  if (!ready.length) return;
   await withCanvasMutexes(look.canvasIds, async () => {
     sameWorkspace();
     // Every name, not only the batch's, and listed afresh: a page that a node
@@ -941,7 +960,7 @@ async function decide(
         signal,
       )();
 
-    for (const { canvasId, blob, kind, moved, scopes: blobs } of batch) {
+    for (const { canvasId, blob, kind, moved, scopes: blobs } of ready) {
       signal?.throwIfAborted();
       // Each removal acts on the Workspace the pass started in.
       sameWorkspace();
@@ -1146,11 +1165,20 @@ export async function sweepWorkspace(
   const done = new Map<string, Done>();
 
   if (mode === 'report') {
-    for (const { canvasId, blob } of putBack) {
+    for (const { canvasId, blob, scopes } of putBack) {
+      if (maintenance && !(await scopes.held.head(blob.name))) continue;
       add(report.restored, blob);
       doneOf(done, canvasId).restored.push(blob.name);
     }
-    for (const { canvasId, blob, kind } of pending) {
+    for (const { canvasId, blob, kind, scopes } of pending) {
+      if (
+        maintenance &&
+        kind === 'expired' &&
+        !(await scopes.held.head(blob.name))
+      ) {
+        add(report.waiting, blob);
+        continue;
+      }
       if (kind !== 'aside') {
         add(report.deleted, blob);
         doneOf(done, canvasId).deleted.push(blob.name);
@@ -1172,6 +1200,12 @@ export async function sweepWorkspace(
     // One in `artifacts` under the same name is the one in use: this is a
     // copy left by a pass that stopped half way.
     if (!(await blobs.artifacts.head(blob.name))) {
+      if (
+        maintenance &&
+        blobs.held.prepareTransfer &&
+        !(await blobs.held.prepareTransfer(blob))
+      )
+        continue;
       const rename = await movesInPlace(blobs);
       try {
         const back = rename

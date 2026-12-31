@@ -178,6 +178,9 @@ export interface BlobScope {
    */
   list(): Promise<BlobInfo[]>;
 
+  /** Verify a maintenance candidate outside Canvas locks and pin its change stamp for the decision. */
+  prepareTransfer?(blob: BlobInfo): Promise<boolean>;
+
   /** A temporary real path for this blob, or null when absent. */
   materialize(name: string): Promise<BlobLease | null>;
 

@@ -79,12 +79,25 @@ interface Backing {
 }
 
 const fileTurns = new FileTurnStore();
-const fileEvents = new FileEventLogStore(fileTurns);
-const file: Backing = {
-  threads: new FileThreadStore(),
-  events: fileEvents,
-  turns: fileTurns,
-};
+const fileThreads = new FileThreadStore();
+// A peer can advance and retire logs while this server has no membership.
+const fileBackings = new WeakMap<
+  object,
+  Backing & { events: FileEventLogStore }
+>();
+function fileBacking() {
+  const membership = joinConversationWriters() ?? fileTurns;
+  let backing = fileBackings.get(membership);
+  if (!backing) {
+    backing = {
+      threads: fileThreads,
+      events: new FileEventLogStore(fileTurns),
+      turns: fileTurns,
+    };
+    fileBackings.set(membership, backing);
+  }
+  return backing;
+}
 const fileTurnOwners = new Map<string, { namespace: Namespace }>();
 
 function registerFileTurnOwner(namespace: Namespace): void {
@@ -129,7 +142,7 @@ function backingFor(namespace: Namespace): Backing {
   // A directory to write into settles it: that is the Disk profile. Tier 1
   // and thread metadata remain files; Tier 2 is the Space-owned SQLite store.
   if (namespace.storage?.root) {
-    joinConversationWriters();
+    const file = fileBacking();
     registerFileTurnOwner(namespace);
     return file;
   }
@@ -351,7 +364,9 @@ export function readEventRecordsStrict(
 export const conversationTurnStore = {
   checkpoint: (namespace, threadId) =>
     inNamespace(namespace, (current, backing) =>
-      backing === file ? fileTurns.checkpoint(current, threadId) : undefined,
+      backing.turns === fileTurns
+        ? fileTurns.checkpoint(current, threadId)
+        : undefined,
     ),
   get: (namespace, threadId, reference) =>
     inNamespace(namespace, (current, backing) =>
@@ -399,5 +414,5 @@ export function compactIdleFile(
   )
     return false;
   registerFileTurnOwner(current);
-  return fileEvents.compact(current, threadId, plan);
+  return fileBacking().events.compact(current, threadId, plan);
 }

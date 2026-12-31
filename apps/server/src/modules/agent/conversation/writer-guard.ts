@@ -51,9 +51,11 @@ export function leaveConversationWriters(root?: string) {
   memberships.clear();
 }
 
-export function joinConversationWriters() {
+export function joinConversationWriters(): object | undefined {
   const root = getWorkspaceDirectory();
-  if (!root || memberships.has(root)) return;
+  if (!root) return;
+  const current = memberships.get(root);
+  if (current) return current;
   const file = resolveDirectChildPath(root, LOCK);
   const existing = lstatSync(file, { throwIfNoEntry: false });
   if (existing && (!existing.isFile() || existing.nlink !== 1))
@@ -71,7 +73,9 @@ export function joinConversationWriters() {
       (existing && (existing.ino !== ino || existing.dev !== dev))
     )
       throw new Error('Conversation writer lock changed during registration');
-    memberships.set(root, { db, ino, dev });
+    const membership = { db, ino, dev };
+    memberships.set(root, membership);
+    return membership;
   } catch (error) {
     db.close();
     throw error;

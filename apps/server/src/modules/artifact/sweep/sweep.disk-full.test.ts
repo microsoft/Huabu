@@ -29,6 +29,7 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import * as coordinator from '../../canvas/write-coordinator.js';
 import {
   archiveFolder,
   directoryId,
@@ -52,6 +53,7 @@ const fault = vi.hoisted(() => ({
   crossDevice: false,
   diskFull: false,
   corruptCopy: false,
+  read: vi.fn<(file: string) => void>(),
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -72,6 +74,7 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...actual,
     createReadStream: ((file, options) => {
+      fault.read(String(file));
       if (fault.corruptCopy && String(file).includes('.blobtmp-'))
         actual.appendFileSync(file, 'corruption');
       return actual.createReadStream(file, options);
@@ -151,6 +154,8 @@ describe('artifact sweep on a disk with no room to copy', () => {
   });
 
   afterEach(async () => {
+    fault.read.mockReset();
+    vi.restoreAllMocks();
     await mounted?.close();
   });
 
@@ -262,6 +267,36 @@ describe('artifact sweep on a disk with no room to copy', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('hashes only selected attachments before locking and rechecks their stamps at commit', async () => {
+      mkdirSync(directory);
+      const acquire = coordinator.withCanvasMutexes;
+      const lock = vi.spyOn(coordinator, 'withCanvasMutexes');
+      const reads: string[] = [];
+      fault.read.mockImplementation((file) => {
+        if (file.endsWith('.png')) {
+          expect(lock).not.toHaveBeenCalled();
+          reads.push(path.basename(file));
+        }
+      });
+      await maintain('on');
+      expect(reads.sort()).toEqual([FIRST, SECOND].sort());
+      reads.length = 0;
+      lock.mockClear();
+      await maintain('on');
+      expect(reads).toEqual([]);
+      const file = path.join(folder(), FIRST);
+      const before = statSync(file);
+      const changed = 'x'.repeat(FIRST.length);
+      lock.mockImplementationOnce((ids, task) => {
+        writeFileSync(file, changed);
+        utimesSync(file, before.mtime, before.mtime);
+        return acquire(ids, task);
+      });
+      expect((await maintain('on', false, 0)).deleted.count).toBe(1);
+      expect(reads.sort()).toEqual([FIRST, SECOND].sort());
+      expect(readFileSync(file, 'utf8')).toBe(changed);
     });
 
     it('does not expire a replacement with the same generated filename', async () => {

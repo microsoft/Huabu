@@ -22,7 +22,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { compactionFileStamp, FileEventLogStore } from '@agenetes/agenetes';
+import {
+  compactionFileStamp,
+  FileEventLogStore,
+  FileTurnStore,
+  prepareCompaction,
+} from '@agenetes/agenetes';
 import fastify from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -742,6 +747,29 @@ it('retains the source when the recent conversation cannot be repaired', async (
   expect(repair).toHaveBeenCalledOnce();
   expect(await events.readRecords(ns, 'pending')).toHaveLength(1);
   expect(await turns.count(ns, 'pending')).toBe(0);
+});
+
+it('reseeds event sequences after a peer advances and retires an inactive Workspace log', async () => {
+  const ns = await setup();
+  if (!ns.storage?.root) throw new Error('Expected Disk storage');
+  const dir = safeJoin(ns.storage.root, 'chat_v2');
+  await events.appendTurnStart(ns, 'idle', null);
+  workspace.setWorkspacePath(safeJoin(temp, 'next'));
+  const peerTurns = new FileTurnStore();
+  try {
+    const peer = new FileEventLogStore(peerTurns);
+    expect(peer.appendTurnStart(ns, 'idle', null).seq).toBe(2);
+    const plan = prepareCompaction(
+      safeJoin(dir, 'idle.events.jsonl'),
+      safeJoin(dir, 'turns.sqlite'),
+      'idle',
+    );
+    expect(peer.compact(ns, 'idle', plan)).toBe(true);
+  } finally {
+    peerTurns.close(ns);
+    workspace.commitWorkspacePath(mounted.workspacePath);
+  }
+  expect((await events.appendTurnStart(ns, 'idle', null)).seq).toBe(3);
 });
 
 it('releases the previous writer only after exports drain and activation commits', async () => {
