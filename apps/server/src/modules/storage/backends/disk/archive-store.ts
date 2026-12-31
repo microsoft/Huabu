@@ -186,7 +186,7 @@ export function authorizeArchive(selected: string, workspace: string) {
   return { directory, directoryId: directoryId(directory) };
 }
 
-function syncDirectory(dir: string) {
+export function syncDirectory(dir: string) {
   // Windows cannot open directories for fsync through node:fs.
   if (process.platform === 'win32') return;
   const fd = openSync(dir, 'r');
@@ -324,6 +324,7 @@ export async function expireConversations(
   signal: AbortSignal,
   tally: { count: number; bytes: number },
   fileStamp: (file: string) => string,
+  location: () => string | null,
 ) {
   const { directory: root, verify } = await archiveFolderAsync(
     target,
@@ -365,7 +366,8 @@ export async function expireConversations(
           current.dev !== stat.dev ||
           current.ino !== stat.ino ||
           current.mtimeMs !== stat.mtimeMs ||
-          fileStamp(file) !== stamp
+          fileStamp(file) !== stamp ||
+          location() !== target.directory
         )
           throw new ArchiveLinkError();
         unlinkSync(file);

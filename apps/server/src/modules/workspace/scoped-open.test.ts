@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -93,6 +94,12 @@ it('prepares an inactive Disk Workspace once before concurrent scoped opens retu
     openWorkspace(workspace),
     openWorkspace(workspace),
   ]);
+  const peer = new DatabaseSync(join(target, '.conversation-writers.sqlite'));
+  try {
+    expect(() => peer.exec('BEGIN EXCLUSIVE')).toThrow(/locked/);
+  } finally {
+    peer.close();
+  }
   expect(existsSync(source)).toBe(false);
   expect(existsSync(source + '.bak')).toBe(true);
   const turns = JSON.parse(

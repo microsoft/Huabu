@@ -54,6 +54,7 @@ import {
 } from '../../storage/backends/disk/archive-store.js';
 import { canvasRoot } from '../../storage/backends/disk/layout.js';
 import {
+  getArchiveStore,
   getServerRecords,
   space,
   withSpaceDirHandlesReleased,
@@ -341,6 +342,49 @@ function homeTarget(expected = join(temp, '.huabu', 'archive')) {
     workspace: 'workspace',
   };
 }
+
+it('keeps expired copies when account redirection occurs during permission checks', async () => {
+  await setup();
+  const original = join(temp, 'original');
+  const other = join(temp, 'other');
+  const link = join(temp, '.huabu', 'archive');
+  mkdirSync(original);
+  mkdirSync(other);
+  mkdirSync(join(temp, '.huabu'));
+  symlinkSync(original, link, 'junction');
+  const target = { ...homeTarget(original), canvasId };
+  const dir = safeJoin(
+    archive.archiveFolder(target, 'conversations', true),
+    'idle',
+  );
+  mkdirSync(dir, { mode: 0o700 });
+  const dest = safeJoin(dir, `1-${'a'.repeat(64)}.events.jsonl`);
+  writeFileSync(dest, 'retained', { mode: 0o600 });
+  await archive.recordRetirement({ dest, stamp: compactionFileStamp(dest) });
+  const check = privateConfig.assertPrivatePathAsync;
+  vi.spyOn(privateConfig, 'assertPrivatePathAsync').mockImplementation(
+    async (file, directory) => {
+      await check(file, directory);
+      if (file === dest) {
+        unlinkSync(link);
+        symlinkSync(other, link, 'junction');
+      }
+    },
+  );
+  await expect(
+    getArchiveStore().expireConversations(
+      target,
+      Infinity,
+      false,
+      new AbortController().signal,
+      { count: 0, bytes: 0 },
+      compactionFileStamp,
+    ),
+  ).rejects.toThrow(archive.ArchiveLinkError);
+  expect(realpathSync(link)).toBe(other);
+  expect(readFileSync(dest, 'utf8')).toBe('retained');
+  expect(readdirSync(dir)).toHaveLength(2);
+});
 
 it('refuses publication if the thread directory is redirected during a paced copy', async () => {
   const ns = await setup();
@@ -932,6 +976,22 @@ it('reseeds event sequences after a peer advances and retires an inactive Worksp
     workspace.commitWorkspacePath(mounted.workspacePath);
   }
   expect((await events.appendTurnStart(ns, 'idle', null)).seq).toBe(3);
+});
+
+it('registers a Disk writer before any conversation access', async () => {
+  await setup();
+  const next = safeJoin(temp, 'next');
+  workspace.setWorkspacePath(next);
+  const peer = new DatabaseSync(safeJoin(next, '.conversation-writers.sqlite'));
+  try {
+    expect(() => peer.exec('BEGIN EXCLUSIVE')).toThrow(/locked/);
+    workspace.commitWorkspacePath(mounted.workspacePath);
+    peer.exec('BEGIN EXCLUSIVE');
+    expect(() => workspace.commitWorkspacePath(next)).toThrow(/locked/);
+    expect(workspace.getWorkspacePath()).toBe(mounted.workspacePath);
+  } finally {
+    peer.close();
+  }
 });
 
 it('releases the previous writer only after exports drain and activation commits', async () => {

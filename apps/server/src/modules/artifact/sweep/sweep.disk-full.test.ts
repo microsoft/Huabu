@@ -56,6 +56,7 @@ const fault = vi.hoisted(() => ({
   crossDevice: false,
   diskFull: false,
   corruptCopy: false,
+  syncDirectory: vi.fn<() => void>(),
   read: vi.fn<(file: string) => void>(),
 }));
 
@@ -76,6 +77,10 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFs>();
   return {
     ...actual,
+    fsyncSync(fd: number) {
+      if (actual.fstatSync(fd).isDirectory()) fault.syncDirectory();
+      actual.fsyncSync(fd);
+    },
     createReadStream: ((file, options) => {
       fault.read(String(file));
       if (fault.corruptCopy && String(file).includes('.blobtmp-'))
@@ -158,6 +163,7 @@ describe('artifact sweep on a disk with no room to copy', () => {
 
   afterEach(async () => {
     fault.read.mockReset();
+    fault.syncDirectory.mockReset();
     vi.restoreAllMocks();
     await mounted?.close();
   });
@@ -246,6 +252,25 @@ describe('artifact sweep on a disk with no room to copy', () => {
         );
         await expect(maintain('on')).rejects.toThrow(archive.ArchiveLinkError);
         expect(realpathSync(link)).toBe(other);
+        expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
+      },
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'keeps live bytes if the published directory cannot be synced',
+      async () => {
+        mkdirSync(directory);
+        fault.crossDevice = true;
+        const dir = archiveFolder(
+          { ...target(), canvasId },
+          'attachments',
+          true,
+        );
+        fault.syncDirectory.mockImplementation(() => {
+          if (readdirSync(dir).some((file) => file.endsWith('.png')))
+            throw new Error('directory sync failed');
+        });
+        await expect(maintain('on')).rejects.toThrow('directory sync failed');
         expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
       },
     );

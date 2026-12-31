@@ -51,8 +51,9 @@ export function leaveConversationWriters(root?: string) {
   memberships.clear();
 }
 
-export function joinConversationWriters(): object | undefined {
-  const root = getWorkspaceDirectory();
+export function joinConversationWriters(
+  root = getWorkspaceDirectory(),
+): object | undefined {
   if (!root) return;
   const current = memberships.get(root);
   if (current) return current;

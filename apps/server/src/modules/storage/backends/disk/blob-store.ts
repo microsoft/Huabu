@@ -41,6 +41,7 @@ import {
   archiveHome,
   ArchiveLinkError,
   archivePath,
+  syncDirectory,
 } from './archive-store.js';
 import {
   ARTIFACTS_DIR_NAME,
@@ -475,6 +476,10 @@ class DiskBlobScope implements BlobScope {
             )
           : renameOverWithRetry(temp, full),
       );
+      if (this.maintenance) {
+        placement.verify?.();
+        syncDirectory(dir);
+      }
       return {
         name: safe,
         size: stats.size,

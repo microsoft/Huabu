@@ -32,6 +32,10 @@ import { DEFAULT_SPACE_TITLE, stripLegacyPortalTopology } from '@huabu/shared';
 import { seedNodeOrder } from '@huabu/shared/canvas-engine';
 
 import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from '../agent/conversation/writer-guard.js';
+import {
   assertSpaceHierarchyLocked,
   withSpaceHierarchyLock,
 } from '../canvas/write-coordinator.js';
@@ -763,6 +767,7 @@ export async function openWorkspace(
       diskWorkspacePreparations.set(workspacePath, preparation);
     }
     await preparation;
+    joinConversationWriters(workspacePath);
   }
   return scope;
 }
@@ -792,6 +797,7 @@ export async function closeStorage(): Promise<void> {
   workspaces = null;
   forgetServerRecords();
   diskWorkspacePreparations.clear();
+  leaveConversationWriters();
   try {
     if (storage) {
       const results = await Promise.allSettled([
@@ -815,8 +821,9 @@ export function getArchiveStore(): ArchiveStore {
   const { structured, blobs } = ensure();
   if (structured.kind !== 'disk')
     throw new Error('Archive storage unavailable');
+  const location = () => archivePath(archiveHome());
   return {
-    location: () => archivePath(archiveHome()),
+    location,
     prepare: (root, expected, readOnly) =>
       prepareHomeArchive(archiveHome(), root, expected, readOnly),
     attachments:
@@ -824,7 +831,7 @@ export function getArchiveStore(): ArchiveStore {
         ? (target) => blobs.attachmentScopes(target)
         : undefined,
     recordRetirement,
-    expireConversations,
+    expireConversations: (...args) => expireConversations(...args, location),
   };
 }
 

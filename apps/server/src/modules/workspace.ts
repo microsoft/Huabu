@@ -40,7 +40,10 @@
 import path from 'node:path';
 
 import { getDeploymentEnvironment } from '../security/deployment-settings.js';
-import { leaveConversationWriters } from './agent/conversation/writer-guard.js';
+import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from './agent/conversation/writer-guard.js';
 import { resetExternalNoteSessions } from './canvas/external-watcher.js';
 import { refreshCanvasDirIndex } from './storage/canvas-dirs.js';
 import {
@@ -382,6 +385,7 @@ export function commitWorkspacePath(rawPath: string): void {
 function commitResolvedWorkspacePath(resolvedPath: string): void {
   assertWorkspacePathChangeAllowed(resolvedPath);
   const handle = adoptWorkspaceDirectory(resolvedPath);
+  joinConversationWriters(resolvedPath);
   if (_workspacePath && _workspacePath !== resolvedPath)
     leaveConversationWriters(_workspacePath);
   _workspaceHandle = handle;
