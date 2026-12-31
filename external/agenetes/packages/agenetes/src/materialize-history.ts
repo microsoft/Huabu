@@ -4,7 +4,32 @@ import { createTranscriptFolder } from './fold.js';
 
 import type { EventLogRecord } from './event-log.js';
 import type { PersistedTurn } from './turn-store.js';
-import type { AgentTurnMeta, ObservedAgentTurn } from '@agenetes/protocol';
+import type {
+  AgentSubmission,
+  AgentTurnMeta,
+  ObservedAgentTurn,
+} from '@agenetes/protocol';
+
+/** Shared by live projection and recovery of an abandoned, bounded run. */
+export function projectIncompleteTurn(
+  request: AgentSubmission | null,
+  records: readonly EventLogRecord[],
+): ObservedAgentTurn {
+  const folder = createTranscriptFolder();
+  let meta: AgentTurnMeta | undefined;
+  for (const record of records) {
+    if (!('event' in record)) continue;
+    folder.fold(record.event);
+    if (record.event.type === AGENT_STREAM_EVENTS.Done)
+      meta = record.event.data.meta;
+  }
+  return {
+    request,
+    transcript: folder.result(),
+    ...(meta ? { meta } : {}),
+    isIncomplete: true,
+  };
+}
 
 /** The lowest Tier-1 seq no folded turn accounts for, given their ranges. */
 export function firstUncoveredSeq(
@@ -87,29 +112,13 @@ export function materializeHistory(
     runs[runs.length - 1]!.records.push(record);
   }
 
-  const materialized = runs.map((run) => {
-    const folder = createTranscriptFolder();
-    let meta: AgentTurnMeta | undefined;
-    for (const record of run.records) {
-      if (!('event' in record)) continue;
-      folder.fold(record.event);
-      if (record.event.type === AGENT_STREAM_EVENTS.Done) {
-        meta = record.event.data.meta;
-      }
-    }
-    return {
-      seq: run.seq,
-      turn: {
-        request:
-          run.start && 'kind' in run.start && run.start.kind === 'turn_start'
-            ? run.start.request
-            : null,
-        transcript: folder.result(),
-        ...(meta ? { meta } : {}),
-        isIncomplete: true,
-      } satisfies ObservedAgentTurn,
-    };
-  });
+  const materialized = runs.map((run) => ({
+    seq: run.seq,
+    turn: projectIncompleteTurn(
+      run.start && 'kind' in run.start ? run.start.request : null,
+      run.records,
+    ),
+  }));
 
   // Ordered by where each one sits in Tier 1, so a recovered turn reads in
   // the place it happened rather than appended after everything.

@@ -35,6 +35,10 @@ import {
   assertSpaceHierarchyLocked,
   withSpaceHierarchyLock,
 } from '../canvas/write-coordinator.js';
+import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from '../workspace/writer-guard.js';
 import { runWorkspacePreparation } from '../workspace-activation.js';
 import {
   commitWorkspaceIdentity,
@@ -43,6 +47,13 @@ import {
 } from '../workspace.js';
 import { AzureBlobStore } from './backends/azure/blob-store.js';
 import { publishImageArtifact } from './backends/blob/artifact-image-sizes.js';
+import {
+  archiveHome,
+  archivePath,
+  prepareHomeArchive,
+  recordRetirement,
+  expireConversations,
+} from './backends/disk/archive-store.js';
 import { DiskBlobStore } from './backends/disk/blob-store.js';
 import { resolveCanvasDeletionTarget } from './backends/disk/canvas-dirs.js';
 import {
@@ -84,6 +95,7 @@ import type { WorkspaceScope } from '../workspace/context.js';
 import type { DiskSpaceImport } from './backends/disk/space-import.js';
 import type { DiskSpaceTree } from './backends/disk/space-tree.js';
 import type { SqliteSpaceSubstrate } from './backends/sqlite/space-extension.js';
+import type { ArchiveStore } from './ports/archive.js';
 import type {
   BlobInfo,
   BlobLease,
@@ -755,6 +767,7 @@ export async function openWorkspace(
       diskWorkspacePreparations.set(workspacePath, preparation);
     }
     await preparation;
+    joinConversationWriters(workspacePath);
   }
   return scope;
 }
@@ -784,6 +797,7 @@ export async function closeStorage(): Promise<void> {
   workspaces = null;
   forgetServerRecords();
   diskWorkspacePreparations.clear();
+  leaveConversationWriters();
   try {
     if (storage) {
       const results = await Promise.allSettled([
@@ -801,6 +815,24 @@ export async function closeStorage(): Promise<void> {
 
 export function getBlobStore(): BlobStore {
   return ensure().blobs;
+}
+
+export function getArchiveStore(): ArchiveStore {
+  const { structured, blobs } = ensure();
+  if (structured.kind !== 'disk')
+    throw new Error('Archive storage unavailable');
+  const location = () => archivePath(archiveHome());
+  return {
+    location,
+    prepare: (root, expected, readOnly) =>
+      prepareHomeArchive(archiveHome(), root, expected, readOnly),
+    attachments:
+      blobs instanceof DiskBlobStore
+        ? (target) => blobs.attachmentScopes(target)
+        : undefined,
+    recordRetirement,
+    expireConversations: (...args) => expireConversations(...args, location),
+  };
 }
 
 export function getStructuredStore(): StructuredStore {

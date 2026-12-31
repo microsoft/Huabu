@@ -123,6 +123,7 @@ import {
   type UpdateNodeOutcome,
   updateNode,
 } from '../storage/index.js';
+import { retainExportHistory } from '../workspace/writer-guard.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
 import type { CanvasNodeType } from '@huabu/shared';
@@ -1915,6 +1916,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       .header('Content-Type', 'application/zip');
 
     const archive = new ZipArchive({ zlib: { level: 6 } });
+    if (includeHistory) archive.once('close', retainExportHistory(canvasId));
     archive.on('warning', (err) => {
       request.log.warn({ err }, 'archiver warning during export');
     });

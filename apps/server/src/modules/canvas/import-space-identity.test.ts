@@ -449,7 +449,9 @@ it.each(['jsonl', 'sqlite'])(
     };
     const turns = new FileTurnStore();
     if (format === 'sqlite') {
-      turns.append(namespace, 'thread', persisted);
+      turns.replace(namespace, 'thread', [
+        { ...persisted, checkpoint: { through: 2, lastActivity: 123 } },
+      ]);
       turns.close(namespace);
     } else {
       await mkdir(path.join(root, 'chat_v2'));
@@ -478,6 +480,13 @@ it.each(['jsonl', 'sqlite'])(
     const [, note, agent] = imported.state.nodes as CanvasNode[];
     const threadId = String(agent.data.threadId);
     try {
+      if (format === 'sqlite') {
+        expect(turns.checkpoint(namespace, threadId)).toEqual({
+          through: 2,
+          lastActivity: 123,
+        });
+        expect(turns.checkpoint(namespace, 'thread')).toBeUndefined();
+      }
       expect(
         turns.list(namespace, threadId)[0].turn.transcript[0],
       ).toMatchObject({

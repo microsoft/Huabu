@@ -47,6 +47,10 @@ import {
   materializesWorkspaces,
 } from './storage/index.js';
 import { currentWorkspaceScope } from './workspace/context.js';
+import {
+  joinConversationWriters,
+  leaveConversationWriters,
+} from './workspace/writer-guard.js';
 import { WorkspacePathError } from './workspace-path-error.js';
 import { prepareWorkspaceOnDisk } from './workspace-prepare.js';
 import { invalidateUserSkill } from '../prompt/index.js';
@@ -380,7 +384,11 @@ export function commitWorkspacePath(rawPath: string): void {
 
 function commitResolvedWorkspacePath(resolvedPath: string): void {
   assertWorkspacePathChangeAllowed(resolvedPath);
-  _workspaceHandle = adoptWorkspaceDirectory(resolvedPath);
+  const handle = adoptWorkspaceDirectory(resolvedPath);
+  joinConversationWriters(resolvedPath);
+  if (_workspacePath && _workspacePath !== resolvedPath)
+    leaveConversationWriters(_workspacePath);
+  _workspaceHandle = handle;
   _workspacePath = resolvedPath;
   // Drop the cached canvas-dir index so subsequent lookups (used by
   // migrations and route handlers) reflect the new workspace. Named, because
@@ -410,6 +418,7 @@ function commitResolvedWorkspacePath(resolvedPath: string): void {
 export function commitWorkspaceIdentity(workspace: WorkspaceHandle): void {
   assertNoWorkspaceActivationInProgress();
   assertProcessWorkspaceChangeAllowed(workspaceKeyOf(workspace, null));
+  if (_workspacePath) leaveConversationWriters(_workspacePath);
   _workspaceHandle = workspace;
   _workspacePath = null;
   refreshCanvasDirIndex();

@@ -26,7 +26,11 @@
 import { decodeAgentProfileRegistry } from '@agenetes/agent-profile';
 import { z } from 'zod';
 
-import { agentDefaultsSchema, agentletDeviceNameSchema } from '@huabu/shared';
+import {
+  agentDefaultsSchema,
+  agentletDeviceNameSchema,
+  historySettingsSchema,
+} from '@huabu/shared';
 
 import { unimportableRecord } from './storage/server-records.js';
 
@@ -77,6 +81,35 @@ export const admissionRecordSchema = z.object({
 });
 export type AdmissionRecord = z.infer<typeof admissionRecordSchema>;
 
+export const maintenanceRecords = z.record(
+  z.string(),
+  historySettingsSchema
+    .omit({
+      running: true,
+      previousSchedule: true,
+      stage: true,
+      attachmentsAvailable: true,
+      legacySweep: true,
+    })
+    .extend({
+      zone: historySettingsSchema.shape.zone.optional(),
+      directoryId: z.string().nullable(),
+      temporaryArchive: z.literal(true).optional(),
+      homeArchive: z.literal(true).optional(),
+      deleteConfirmed: z.boolean(),
+      scheduledDay: z.string().nullable(),
+    })
+    .strict()
+    .refine((s) =>
+      s.mode === 'archive'
+        ? !s.deleteConfirmed &&
+          (!s.enabled ||
+            (!!s.directory &&
+              (!!s.homeArchive || !!s.temporaryArchive || !!s.directoryId)))
+        : s.deleteConfirmed,
+    ),
+);
+
 /** Throws when `value` is not a record of `name` its owner can read. */
 const REFUSED_SHAPES: Partial<
   Record<ServerRecordName, (value: unknown) => unknown>
@@ -88,6 +121,7 @@ const REFUSED_SHAPES: Partial<
   'device-owners': (value) => deviceOwnersSchema.parse(value),
   'agent-credential-versions': (value) => credentialVersionsSchema.parse(value),
   admission: (value) => admissionRecordSchema.parse(value),
+  'conversation-maintenance': (value) => maintenanceRecords.parse(value),
 };
 
 /**

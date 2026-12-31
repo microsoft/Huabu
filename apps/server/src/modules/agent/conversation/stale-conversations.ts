@@ -24,7 +24,7 @@ import {
   conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
-  readEventRecordsStrict,
+  scanSweepEvents,
 } from '../agenetes/conversation-stores.js';
 import { agenetes } from '../agenetes/drivers.js';
 import { acquireAgentTurn } from '../turn-lease.js';
@@ -57,10 +57,22 @@ type OnDamaged = (threadId: string, damage: DamagedEventLogError) => void;
 async function lastActivity(
   namespace: ReturnType<typeof canvasAcpNamespace>,
   threadId: string,
+  signal?: AbortSignal,
 ): Promise<number | undefined> {
   // Read strictly: a damaged log must not make a conversation look older.
-  const records = await readEventRecordsStrict(namespace, threadId);
-  return records[records.length - 1]?.ts;
+  let last: number | undefined;
+  await scanSweepEvents(
+    namespace,
+    threadId,
+    (record) => {
+      last = record.ts;
+    },
+    signal,
+  );
+  return (
+    last ??
+    (await conversationTurnStore.checkpoint(namespace, threadId))?.lastActivity
+  );
 }
 
 /**
@@ -92,7 +104,7 @@ export async function findStaleConversations(
     const stamp = await conversationStamp(namespace, threadId);
     let used: number | undefined;
     try {
-      used = await lastActivity(namespace, threadId);
+      used = await lastActivity(namespace, threadId, options.signal);
     } catch (error) {
       if (!(error instanceof DamagedEventLogError)) throw error;
       // When it ended cannot be told: taken to be alive, and not stale.

@@ -40,6 +40,13 @@ export {
 } from './backends/disk/space-dir-handles.js';
 export type { SpaceDirHandleOwner } from './backends/disk/space-dir-handles.js';
 export { storeSpaceOrderKeysOnDisk } from './backends/disk/space-order-keys.js';
+export type { ArchiveTarget, ArchiveStore } from './ports/archive.js';
+export {
+  ArchiveLinkError,
+  archiveEvents,
+  directoryId,
+  verifyArchiveDirectories,
+} from './backends/disk/archive-store.js';
 /**
  * Workspace adoption, split out from the repository on purpose: the isolated
  * preparation child creates the manifest as part of the blocking filesystem
@@ -84,6 +91,7 @@ export {
   deleteSpace,
   deleteSpaceFromValidatedTreeAlreadyLocked,
   getBlobStore,
+  getArchiveStore,
   getStorage,
   getStructuredStore,
   getWorkspaceRepository,

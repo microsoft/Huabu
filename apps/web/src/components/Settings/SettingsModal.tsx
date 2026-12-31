@@ -25,25 +25,26 @@ import {
 } from './agent-profiles/ExternalAgentsSettings';
 import { DeploymentReadinessNotice } from './DeploymentReadinessNotice';
 import { AgentBehaviorSettings } from './sections/AgentBehaviorSettings';
+import { CanvasSettings } from './sections/CanvasSettings';
+import { ConversationMaintenance } from './sections/ConversationMaintenance';
 import { ExternalAgentRuntimeSettings } from './sections/ExternalAgentRuntimeSettings';
 import { GeneralSettings } from './sections/GeneralSettings';
 import { HomeFolderSettings } from './sections/HomeFolderSettings';
 import { LLMSettings } from './sections/LLMSettings';
 import { PeopleSettings } from './sections/PeopleSettings';
 import { ServicesSettings } from './sections/ServicesSettings';
+import { TurnNoticeSettings } from './sections/TurnNoticeSettings';
 import { getElectronBridge } from '../../hooks/useElectron';
 import {
   useIdentityStore,
   useManagesDeployment,
 } from '../../store/identityStore';
 import { useWorkspaceStore } from '../../store/workspaceStore';
+import { remoteServerHost } from '../Onboarding/remoteServer';
 import { useOpenHomeFolderSettings } from '../Workspace/useOpenHomeFolderSettings';
 
-/** Identifiers for the settings tabs (left-nav order). */
-type SettingsTab = SettingsTabId;
-
 interface TabDef {
-  id: SettingsTab;
+  id: Exclude<SettingsTabId, 'workspace' | 'builtIn'>;
   /** i18n key for the tab label. */
   labelKey:
     | 'settings.general'
@@ -51,26 +52,25 @@ interface TabDef {
     | 'settings.agentSettings'
     | 'settings.services'
     | 'settings.people'
-    | 'settings.homeFolder'
-    | 'settings.workspaces';
+    | 'settings.canvasSettings';
 }
+
+const CARD_STACK = 'flex flex-col gap-3 [&_section]:mb-0';
 
 const TABS: TabDef[] = [
   { id: 'agent', labelKey: 'settings.devicesAndAgents' },
   { id: 'agentSettings', labelKey: 'settings.agentSettings' },
   { id: 'services', labelKey: 'settings.services' },
+  { id: 'canvas', labelKey: 'settings.canvasSettings' },
   { id: 'general', labelKey: 'settings.general' },
 ];
 const PEOPLE_TAB: TabDef = { id: 'people', labelKey: 'settings.people' };
-/** Where a Workspace is a folder, and where each person has named ones. */
-const HOME_FOLDER_TAB: TabDef = {
-  id: 'workspace',
-  labelKey: 'settings.homeFolder',
-};
-const WORKSPACES_TAB: TabDef = {
-  id: 'workspace',
-  labelKey: 'settings.workspaces',
-};
+
+function navigationTab(page: SettingsTabId): TabDef['id'] {
+  if (page === 'workspace') return 'general';
+  if (page === 'builtIn') return 'agentSettings';
+  return page;
+}
 
 /**
  * The build version split where it may wrap: after `-` / `+` and before the
@@ -93,11 +93,10 @@ interface SettingsModalProps {
  *
  * Each tab renders its owned Settings surface:
  *  - **Devices and Agents** — device connections and grouped Profiles
- *  - **Agent settings** — Utility Agent, Built-In Pi, and behavior
+ *  - **Agent settings** — Utility Agent, Built-In Pi, behavior and notices
  *  - **Services** — manifest-driven image, search, transcript, and OCR providers
- *  - **General** — application, canvas, input, and update preferences
- *  - **Home folder** — the current Workspace and changing it, where the
- *    Server lets the caller change it
+ *  - **Canvas** — Space view, minimap, input, and edge tags
+ *  - **General** — application preferences, Home folder and maintenance
  *
  * The app version stays in navigation, independent of the active page.
  */
@@ -109,24 +108,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const identity = useIdentityStore((s) => s.identity);
   const admin = identity?.owner === true;
   const showsReadiness = useManagesDeployment();
-  const canChangeWorkspace = useWorkspaceStore(
-    (s) => s.capabilities?.canChangeWorkspace === true,
+  const capabilities = useWorkspaceStore((s) => s.capabilities);
+  const canChangeWorkspace = capabilities?.canChangeWorkspace === true;
+  const namedWorkspaces = capabilities?.namedWorkspaces === true;
+  const homeTitle = t(
+    namedWorkspaces ? 'settings.workspaces' : 'settings.homeFolder',
   );
-  const namedWorkspaces = useWorkspaceStore(
-    (s) => s.capabilities?.namedWorkspaces === true,
-  );
-  // Everything but General and the Home folder page is kept in a Workspace,
-  // and the Server answers none of it until one is open.
+  const workspacePath = useWorkspaceStore((s) => s.workspacePath);
+  const workspaceName = useWorkspaceStore((s) => s.workspaceName);
+  const workspaceId = useWorkspaceStore((s) => s.workspaceId);
+  const mode = useWorkspaceStore((s) => s.mode);
   const workspaceReady = useWorkspaceStore((s) => s.isReady);
+  const managedMaintenance =
+    !canChangeWorkspace &&
+    admin &&
+    capabilities?.conversationMaintenance === true;
+  const canMaintainHistory =
+    workspaceReady &&
+    (managedMaintenance ||
+      (admin &&
+        canChangeWorkspace &&
+        mode === 'free' &&
+        !namedWorkspaces &&
+        !!workspacePath &&
+        remoteServerHost() === null));
   const openHomeFolderSettings = useOpenHomeFolderSettings();
   // A desktop Space tab cannot change Workspace; its Home view does.
   const forwardsWorkspaceTab =
     getElectronBridge()?.tabs?.context.role === 'space';
   const tabs = [
     ...TABS,
-    ...(canChangeWorkspace
-      ? [namedWorkspaces ? WORKSPACES_TAB : HOME_FOLDER_TAB]
-      : []),
     ...(identity?.provider === 'bubble' && admin ? [PEOPLE_TAB] : []),
   ];
   const llmInit = useLLMStore((s) => s.init);
@@ -134,13 +145,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const loadDeploymentReadiness = useDeploymentReadinessStore((s) => s.load);
   const requestedTab = useSettingsUiStore((s) => s.requestedTab);
   const clearRequestedTab = useSettingsUiStore((s) => s.clearRequestedTab);
-  const [selectedTab, setSelectedTab] = useState<SettingsTab>(TABS[0].id);
+  const [selectedTab, setSelectedTab] = useState<SettingsTabId>(TABS[0].id);
   const targetTab = (isOpen && requestedTab) || selectedTab;
-  const activeTab =
-    (!admin && targetTab === 'people') ||
-    (targetTab === 'workspace' && (!canChangeWorkspace || forwardsWorkspaceTab))
-      ? 'agentSettings'
-      : targetTab;
+  let activeTab = targetTab;
+  if (!admin && targetTab === 'people') activeTab = 'agentSettings';
+  if (
+    targetTab === 'workspace' &&
+    (!canChangeWorkspace || forwardsWorkspaceTab)
+  ) {
+    // Older managed Disk links opened a maintenance-only Workspace page.
+    activeTab = managedMaintenance ? 'general' : 'agentSettings';
+  }
+  const parentTab = navigationTab(activeTab);
   const isAgentTab = activeTab === 'agentSettings' || activeTab === 'builtIn';
   const [externalAgentsNavigation, setExternalAgentsNavigation] =
     useState<ExternalAgentsNavigation | null>(null);
@@ -168,11 +184,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, requestedTab, activeTab, clearRequestedTab]);
 
   useEffect(() => {
-    if (!isOpen && activeTab === 'builtIn') setSelectedTab('agentSettings');
-  }, [isOpen, activeTab]);
+    if (!isOpen && activeTab !== parentTab) setSelectedTab(parentTab);
+  }, [isOpen, activeTab, parentTab]);
 
   const needsWorkspace =
-    !workspaceReady && activeTab !== 'general' && activeTab !== 'workspace';
+    !workspaceReady &&
+    activeTab !== 'general' &&
+    activeTab !== 'canvas' &&
+    activeTab !== 'workspace';
 
   useEffect(() => {
     if (!isOpen || !showsReadiness) return;
@@ -218,14 +237,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const activeLabelKey =
-    tabs.find((tab) => tab.id === activeTab)?.labelKey ?? 'settings.general';
+  const navigation =
+    activeTab !== parentTab
+      ? {
+          title:
+            activeTab === 'workspace' ? homeTitle : t('settings.builtInPi'),
+          onBack: () => setSelectedTab(parentTab),
+        }
+      : activeTab === 'agent'
+        ? externalAgentsNavigation
+        : null;
   const contentTitle =
-    activeTab === 'agent' && externalAgentsNavigation
-      ? externalAgentsNavigation.title
-      : activeTab === 'builtIn'
-        ? t('settings.builtInPi')
-        : t(activeLabelKey);
+    navigation?.title ??
+    t(tabs.find((tab) => tab.id === parentTab)?.labelKey ?? 'settings.general');
 
   return (
     <div className="fixed inset-0 top-[var(--window-chrome-height,0px)] z-50 flex items-center justify-center p-3 sm:p-6">
@@ -271,20 +295,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t('settings.title')}
             </h2>
             {tabs.map(({ id, labelKey }) => {
-              const active =
-                id === activeTab ||
-                (id === 'agentSettings' && activeTab === 'builtIn');
+              const active = id === parentTab;
               return (
                 <Button
                   key={id}
                   variant="ghost"
                   tone="neutral"
                   size="md"
-                  onClick={() =>
-                    id === 'workspace' && forwardsWorkspaceTab
-                      ? openHomeFolderSettings()
-                      : setSelectedTab(id)
-                  }
+                  onClick={() => setSelectedTab(id)}
                   aria-current={active ? 'page' : undefined}
                   className={`focus-visible:outline-info min-h-8 w-full justify-center gap-2 rounded-md px-2 py-0 text-center text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 sm:justify-start sm:text-left ${
                     active
@@ -319,19 +337,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="flex h-[52px] shrink-0 items-center justify-between px-4 py-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-1.5">
-                {(activeTab === 'builtIn' ||
-                  (activeTab === 'agent' && externalAgentsNavigation)) && (
+                {navigation && (
                   <Button
                     variant="ghost"
                     tone="neutral"
                     size="sm"
                     iconOnly
-                    title={t('settings.backToAgents')}
-                    onClick={
-                      activeTab === 'builtIn'
-                        ? () => setSelectedTab('agentSettings')
-                        : externalAgentsNavigation?.onBack
-                    }
+                    title={t(
+                      activeTab === 'workspace'
+                        ? 'workspace.back'
+                        : 'settings.backToAgents',
+                    )}
+                    onClick={navigation.onBack}
                   >
                     <ArrowLeft />
                   </Button>
@@ -365,9 +382,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               )}
               {activeTab === 'general' && (
-                <SettingSection>
+                <div className={CARD_STACK}>
+                  {canChangeWorkspace && (
+                    <SettingSection>
+                      <SettingRow
+                        title={homeTitle}
+                        description={
+                          (namedWorkspaces ? workspaceName : workspacePath) ??
+                          undefined
+                        }
+                        className="[overflow-wrap:anywhere]"
+                      >
+                        <Button
+                          variant="outline"
+                          size="field"
+                          onClick={
+                            forwardsWorkspaceTab
+                              ? openHomeFolderSettings
+                              : () => setSelectedTab('workspace')
+                          }
+                        >
+                          {t('settings.manageHome')}
+                        </Button>
+                      </SettingRow>
+                    </SettingSection>
+                  )}
                   <GeneralSettings />
-                </SettingSection>
+                  {canMaintainHistory && (
+                    <ConversationMaintenance
+                      key={workspaceId ?? workspacePath}
+                    />
+                  )}
+                </div>
+              )}
+              {activeTab === 'canvas' && (
+                <div className={CARD_STACK}>
+                  <CanvasSettings />
+                </div>
               )}
               {activeTab === 'agent' && !needsWorkspace && (
                 <ExternalAgentsSettings
@@ -377,6 +428,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {activeTab === 'workspace' && <HomeFolderSettings />}
               {activeTab === 'people' && identity?.owner && !needsWorkspace && (
                 <PeopleSettings />
+              )}
+              {activeTab === 'agentSettings' && (
+                <SettingSection>
+                  <TurnNoticeSettings />
+                </SettingSection>
               )}
               {isAgentTab &&
                 !needsWorkspace &&
@@ -428,10 +484,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-fg-muted mb-4 px-1 text-xs">
                     {t('settings.servicesDescription')}
                   </p>
-                  <div
-                    className="flex flex-col gap-3 [&_section]:mb-0"
-                    data-testid="service-sections"
-                  >
+                  <div className={CARD_STACK} data-testid="service-sections">
                     <ServicesSettings />
                   </div>
                 </>

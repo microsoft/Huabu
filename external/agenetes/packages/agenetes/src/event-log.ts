@@ -6,9 +6,8 @@
 // internal turn boundary carrying the submission in the legacy-named request
 // field, then every yielded frame is
 // appended as it streams. Tier 1 is the write-ahead / streaming layer:
-//   - append-only + monotonically sequenced — never rewritten, renamed or
-//     deleted, so it dissolves the host's fragile mutable draft slot and
-//     makes the in-memory live buffer durable;
+//   - append-only and monotonically sequenced until a durable checkpoint
+//     permits retirement of the entire idle file;
 //   - the sequence number is the internal FENCE that pins a Tier-2 folded
 //     `AgentTurn` to its Tier-1 event range, so live-tail reconnect and
 //     crash-recovery are the same primitive (Tier 2 + the `history`/`tail`
@@ -26,6 +25,7 @@
 
 import { threadIdentityKey } from '@agenetes/runtime';
 
+import { fileStamp, type CompactionPlan } from './compaction.js';
 import {
   appendJsonLine,
   readJsonLines,
@@ -35,6 +35,7 @@ import {
   writeJsonLines,
 } from './io.js';
 
+import type { FileTurnStore } from './turn-store.js';
 import type {
   AgentSubmission,
   AgentStreamEvent,
@@ -162,7 +163,7 @@ function isTurnStartEntry(value: unknown): value is TurnStartLogEntry {
   );
 }
 
-function isRecord(value: unknown): value is EventLogRecord {
+export function isRecord(value: unknown): value is EventLogRecord {
   return isEntry(value) || isTurnStartEntry(value);
 }
 
@@ -279,6 +280,28 @@ export class InMemoryEventLogStore implements EventLogStore {
  * corrupt tail never bricks a read.
  */
 export class FileEventLogStore implements EventLogStore {
+  constructor(private readonly turns?: FileTurnStore) {}
+
+  /** Called synchronously inside the host's idle-thread and single-writer guard. */
+  compact(
+    namespace: Namespace,
+    threadId: string,
+    plan: CompactionPlan,
+  ): boolean {
+    const file = this.#path(namespace, threadId);
+    if (
+      !this.turns ||
+      !namespace.storage?.root ||
+      fileStamp(file) !== plan.fileStamp ||
+      fileStamp(`${namespace.storage.root}/chat_v2/turns.sqlite`, true) !==
+        plan.databaseStamp ||
+      !this.turns.commitCheckpoint(namespace, threadId, plan)
+    )
+      return false;
+    this.#seqByPath.set(file, plan.through);
+    removeFileIfExists(file);
+    return true;
+  }
   /** `path → last assigned seq`, so `append` stays O(1) after the first. */
   readonly #seqByPath = new Map<string, number>();
 
@@ -293,10 +316,10 @@ export class FileEventLogStore implements EventLogStore {
   }
 
   /** Seed / read the last-seq counter for a file by scanning it once. */
-  #lastSeq(filePath: string): number {
+  #lastSeq(filePath: string, namespace: Namespace, threadId: string): number {
     const cached = this.#seqByPath.get(filePath);
     if (cached !== undefined) return cached;
-    let max = 0;
+    let max = this.turns?.checkpoint(namespace, threadId)?.through ?? 0;
     for (const entry of readJsonLines<unknown>(filePath)) {
       if (isRecord(entry) && entry.seq > max) max = entry.seq;
     }
@@ -310,7 +333,7 @@ export class FileEventLogStore implements EventLogStore {
     event: AgentStreamEvent,
   ): EventLogEntry {
     const filePath = this.#path(namespace, threadId);
-    const seq = this.#lastSeq(filePath) + 1;
+    const seq = this.#lastSeq(filePath, namespace, threadId) + 1;
     const entry: EventLogEntry = { seq, ts: Date.now(), event };
     appendJsonLine(filePath, entry);
     this.#seqByPath.set(filePath, seq);
@@ -323,7 +346,7 @@ export class FileEventLogStore implements EventLogStore {
     request: AgentSubmission | null,
   ): TurnStartLogEntry {
     const filePath = this.#path(namespace, threadId);
-    const seq = this.#lastSeq(filePath) + 1;
+    const seq = this.#lastSeq(filePath, namespace, threadId) + 1;
     const entry: TurnStartLogEntry = {
       seq,
       ts: Date.now(),
@@ -376,7 +399,7 @@ export class FileEventLogStore implements EventLogStore {
   }
 
   maxSeq(namespace: Namespace, threadId: string): number {
-    return this.#lastSeq(this.#path(namespace, threadId));
+    return this.#lastSeq(this.#path(namespace, threadId), namespace, threadId);
   }
 
   replace(
@@ -389,8 +412,7 @@ export class FileEventLogStore implements EventLogStore {
     // Reseed the cached last-seq from the just-written content — writing
     // bypasses `append`'s incremental counter, so a stale cache would hand
     // out a colliding `seq` on the very next append.
-    const max = records.reduce((acc, entry) => Math.max(acc, entry.seq), 0);
-    this.#seqByPath.set(filePath, max);
+    this.#seqByPath.delete(filePath);
   }
 
   delete(namespace: Namespace, threadId: string): void {

@@ -324,11 +324,8 @@ const agentRoutes: FastifyPluginAsync = async (
         const messages: ChatHistoryItem[] = [];
         let activeMessageStart: number | undefined;
         group.turns.forEach((turn, index) => {
-          if (
-            detailLevel === 'summary' &&
-            !turn.isIncomplete &&
-            !group.turnRefs?.[index]
-          ) {
+          const turnRef = group.turnRefs?.[index];
+          if (detailLevel === 'summary' && !turn.isIncomplete && !turnRef) {
             throw new Error('Persisted history turn has no detail reference');
           }
           if (index === group.activeTurnIndex) {
@@ -336,8 +333,8 @@ const agentRoutes: FastifyPluginAsync = async (
           }
           buildHistoryFromTurns([turn], messages, {
             recoverInternalToolNames,
-            ...(detailLevel === 'summary' && !turn.isIncomplete
-              ? { detailLevel, turnRef: group.turnRefs?.[index] }
+            ...(detailLevel === 'summary' && turnRef
+              ? { detailLevel, turnRef }
               : {}),
             ...(index === group.activeTurnIndex &&
             (checkpoint?.running ??

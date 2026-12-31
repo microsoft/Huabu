@@ -20,6 +20,79 @@ import { z } from 'zod';
 
 import { workspaceRoleSchema } from './identity.js';
 
+const maintenancePolicy = z
+  .strictObject({
+    conversations: z.boolean(),
+    attachments: z.boolean(),
+    conversationDays: z.number().int().min(0).max(3650),
+    attachmentDays: z.number().int().min(1).max(3650),
+    retentionDays: z.number().int().min(1).max(3650).nullable(),
+  })
+  .refine((value) => value.conversations || value.attachments);
+const maintenanceTally = z.object({ count: z.number(), bytes: z.number() });
+const maintenanceResult = z.object({
+  completed: z.number(),
+  skipped: z.number(),
+  failed: z.number(),
+  bytes: z.number(),
+});
+export const historyResultSchema = maintenanceResult.extend({
+  at: z.number(),
+  mode: z.enum(['archive', 'delete']),
+  preview: z.boolean().optional(),
+  conversations: maintenanceResult.optional(),
+  attachments: maintenanceResult.optional(),
+  restored: maintenanceTally.optional(),
+  expired: maintenanceTally.optional(),
+  failureReason: z
+    .enum(['archiveLink', 'archiveDirectory', 'interrupted'])
+    .optional(),
+});
+export type HistoryResult = z.infer<typeof historyResultSchema>;
+const historyTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const historyZone = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((timeZone) => {
+    if (!/^[A-Za-z]/.test(timeZone)) return false;
+    try {
+      new Intl.DateTimeFormat('en', { timeZone });
+      return true;
+    } catch (error) {
+      if (error instanceof RangeError) return false;
+      throw error;
+    }
+  });
+export const historySettingsSchema = z.object({
+  previousSchedule: z.boolean().optional(),
+  policy: maintenancePolicy.optional(),
+  attachmentsAvailable: z.boolean().optional(),
+  stage: z.enum(['conversations', 'attachments', 'expiry']).optional(),
+  legacySweep: z.enum(['off', 'on', 'report']).optional(),
+  revision: z.string(),
+  enabled: z.boolean(),
+  time: historyTime,
+  mode: z.enum(['archive', 'delete']),
+  directory: z.string().nullable(),
+  last: historyResultSchema.nullable(),
+  running: z.boolean(),
+  zone: z.union([z.literal(''), historyZone]),
+});
+export type HistorySettings = z.infer<typeof historySettingsSchema>;
+export const historyActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('scan'), revision: z.string() }),
+  z.strictObject({ action: z.literal('cleanup'), revision: z.string() }),
+  z.strictObject({
+    action: z.literal('automatic'),
+    enabled: z.boolean(),
+    time: historyTime,
+    zone: historyZone,
+    revision: z.string(),
+  }),
+]);
+export type HistoryAction = z.infer<typeof historyActionSchema>;
+
 export const workspaceModeSchema = z.enum(['free', 'managed']);
 export type WorkspaceMode = z.infer<typeof workspaceModeSchema>;
 
@@ -28,6 +101,8 @@ export const workspaceCapabilitiesSchema = z.object({
   canChangeWorkspace: z.boolean(),
   /** Whether the server can show a native folder picker. */
   nativePicker: z.boolean(),
+  /** The owner can maintain Disk history even when the Workspace is locked. */
+  conversationMaintenance: z.boolean().optional(),
   /**
    * Whether Workspaces are switched and created by name rather than by
    * folder: each signed-in person has their own (Bubble mode). Absent from

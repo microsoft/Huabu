@@ -18,10 +18,10 @@
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
   DamagedEventLogError,
-  conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
-  readEventRecordsStrict,
+  scanSweepEvents,
+  sweepEventStamp,
 } from '../agenetes/conversation-stores.js';
 import { chatEnvelopeFromSubmission } from '../agenetes/handle.js';
 
@@ -77,39 +77,43 @@ function feedRequest(request: unknown, scanner: MentionScanner): void {
 
 function feedTurn(turn: AgentTurn, scanner: MentionScanner): void {
   feedRequest(turn.request, scanner);
+  // A streamed done.message can join reply fragments across tools or steers.
+  // Retain those references even after the event file has been retired.
+  const fragments: string[] = [];
   for (const message of turn.transcript) {
-    if (message.type === 'text') scanner.feedText(message.data.content);
+    if (message.type === 'text') {
+      scanner.feedText(message.data.content);
+      fragments.push(message.data.content);
+    }
     // A kind this module does not know is kept whole rather than ignored.
     else if (!NOT_REPLY.has(message.type)) scanner.feedValue(message);
   }
+  if (fragments.length > 1) scanner.feedText(fragments.join(''));
 }
 
 /** The turns recorded as events and not folded yet: the one still running. */
-function feedTail(
-  records: readonly EventLogRecord[],
-  scanner: MentionScanner,
-): void {
+function tailScanner(scanner: MentionScanner) {
   // Reply text arrives in pieces, and a name may be split across two.
   let reply = '';
   const flush = (): void => {
     scanner.feedText(reply);
     reply = '';
   };
-  for (const record of records) {
+  const visit = (record: EventLogRecord) => {
     if ('kind' in record) {
       flush();
       feedRequest(record.request, scanner);
-      continue;
+      return;
     }
     const event = record.event;
     if (event.type === 'text_delta') {
       reply += event.data.content;
-      continue;
+      return;
     }
     if (ENDS_REPLY.has(event.type)) flush();
     if (!NOT_REPLY_EVENTS.has(event.type)) scanner.feedValue(event);
-  }
-  flush();
+  };
+  return { visit, flush };
 }
 
 /**
@@ -122,7 +126,7 @@ export async function conversationStamp(
   threadId: string,
 ): Promise<string> {
   // The turn count too: folding turns can shorten the event log.
-  const events = await conversationEventLogStore.maxSeq(namespace, threadId);
+  const events = await sweepEventStamp(namespace, threadId);
   const turns = await conversationTurnStore.count(namespace, threadId);
   return `${events}:${turns}`;
 }
@@ -177,6 +181,7 @@ export async function feedConversationMentions(
   const namespace = canvasAcpNamespace(canvasId);
   const read = new Map<string, string>();
   for (const record of await conversationThreadStore.list(namespace)) {
+    signal?.throwIfAborted();
     const threadId = record.spec.threadId;
     if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
     read.set(threadId, await conversationStamp(namespace, threadId));
@@ -186,19 +191,16 @@ export async function feedConversationMentions(
     // interrupted before a later one folded over it is kept in the events
     // alone. What was folded is read twice, as turns and as events, and a
     // turn folded while the pages are read is seen at least once.
+    const tail = tailScanner(scanner);
     try {
-      feedTail(await readEventRecordsStrict(namespace, threadId), scanner);
+      await scanSweepEvents(namespace, threadId, tail.visit, signal, (line) =>
+        scanner.feedText(line),
+      );
     } catch (error) {
       if (!(error instanceof DamagedEventLogError)) throw error;
       onDamaged?.(threadId, error);
-      // The records that can be read, as the reply they make up; and the
-      // whole text on top, for what the damage keeps out of them.
-      feedTail(
-        await conversationEventLogStore.readRecords(namespace, threadId),
-        scanner,
-      );
-      scanner.feedText(error.text);
     }
+    tail.flush();
     if (scanner.complete) continue;
     let before: string | undefined;
     do {

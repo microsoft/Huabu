@@ -853,6 +853,51 @@ forEachProductProfile((profile, label) => {
         return true;
       };
 
+      it('keeps split replies and raw references across chunk boundaries on damage', async () => {
+        const file = logOf(threadId);
+        if (!file) return;
+        const delta = (content: string) =>
+          JSON.stringify({
+            seq: 1,
+            ts: 1,
+            event: { type: 'text_delta', data: { content } },
+          });
+        const first = delta(FILE.liveReply.slice(0, 5));
+        const padding = ' '.repeat(64 * 1024 - first.length - 4);
+        writeFileSync(
+          file,
+          `${first}\n${padding}${FILE.orphan}\n${delta(FILE.liveReply.slice(5))}\n`,
+        );
+        const scanner = createMentionScanner([FILE.liveReply, FILE.orphan]);
+        const damaged: string[] = [];
+        await feedConversationMentions(canvasId, scanner, {
+          onDamaged: (thread) => damaged.push(thread),
+        });
+        expect(damaged).toEqual([threadId]);
+        expect(scanner.complete).toBe(true);
+      });
+
+      it('yields while scanning a large log and stops on cancellation', async () => {
+        const file = logOf(threadId);
+        if (!file) return;
+        const line = JSON.stringify({
+          seq: 1,
+          ts: 1,
+          event: { type: 'meta', data: 'x'.repeat(4096) },
+        });
+        writeFileSync(file, `${line}\n`.repeat(100));
+        const controller = new AbortController();
+        setImmediate(() => controller.abort());
+        await expect(
+          feedConversationMentions(canvasId, createMentionScanner([]), {
+            signal: controller.signal,
+            onDamaged: () => {
+              throw new Error('Unexpected damage');
+            },
+          }),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+      });
+
       it('does not end the pass, and counts every name in the log as in use', async () => {
         if (!damage(threadId, FILE.orphan)) return;
 

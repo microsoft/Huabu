@@ -21,6 +21,14 @@ interface TurnLease {
 const activeThreads = new Map<string, TurnLease>();
 const activeSessionControls = new Map<string, Set<() => void>>();
 
+export function isConversationBusy(
+  threadId: string,
+  namespace: Namespace,
+): boolean {
+  const key = threadIdentityKey({ threadId, namespace });
+  return activeThreads.has(key) || activeSessionControls.has(key);
+}
+
 /**
  * Acquire exclusive execution for one live thread.
  *

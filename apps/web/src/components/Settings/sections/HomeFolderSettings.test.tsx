@@ -12,6 +12,7 @@ import {
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ConversationMaintenance } from './ConversationMaintenance';
 import { HomeFolderSettings } from './HomeFolderSettings';
 import { ApiError } from '../../../api/_client';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
@@ -32,6 +33,7 @@ import type {
   WorkspaceDescriptor,
   WorkspaceInfo,
 } from '../../../api/workspace';
+import type { HistoryAction, HistorySettings } from '@huabu/shared';
 
 /**
  * Settings' Home folder page and its entry points, over the real Workspace
@@ -67,6 +69,7 @@ const server = vi.hoisted(() => ({
   noPicker: false,
 }));
 const mocks = vi.hoisted(() => ({
+  maintenance: vi.fn<(action?: HistoryAction) => Promise<HistorySettings>>(),
   canvasId: 'open-space',
   toast: vi.fn((_message: string, _options?: unknown) => 'toast-id'),
   /** `savedBeforeLeaving`: everything the page owes the Server, saved. */
@@ -138,6 +141,7 @@ vi.mock('../../../api/workspace', () => {
     };
   };
   return {
+    conversationMaintenance: mocks.maintenance,
     listWorkspaces: vi.fn(async () => {
       if (server.failList) throw new Error('List unavailable');
       return describe();
@@ -750,6 +754,177 @@ describe('named Workspaces', () => {
     await switchTo(/Research lab/);
     expect(mocks.toast.mock.calls[0][0]).toBe(
       'workspace.switched {"workspace":"Research lab"}',
+    );
+  });
+});
+
+describe('storage cleanup', () => {
+  const initial: HistorySettings = {
+    revision: 'r1',
+    mode: 'archive',
+    directory: '/archive',
+    enabled: false,
+    time: '03:00',
+    zone: '',
+    running: false,
+    last: null,
+    attachmentsAvailable: true,
+  };
+  const toggle = () => buttonNamed('settings.history.automatic');
+  const time = () =>
+    container.querySelector<HTMLInputElement>('input[type=time]');
+  const renderCleanup = async (overrides: Partial<HistorySettings> = {}) => {
+    mocks.maintenance
+      .mockReset()
+      .mockResolvedValue({ ...initial, ...overrides });
+    await act(async () => root.render(<ConversationMaintenance />));
+  };
+
+  it('uses the browser zone on first enable and updates the stored schedule without a save step', async () => {
+    await renderCleanup({ previousSchedule: true });
+    expect(container.textContent).toContain(
+      'settings.history.previousSchedule',
+    );
+    expect(time()).toBeNull();
+    expect(buttonNamed('settings.history.zone')).toBeUndefined();
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const enabled = { ...initial, enabled: true, zone, revision: 'r2' };
+    mocks.maintenance.mockResolvedValueOnce(enabled);
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r1',
+      time: '03:00',
+      zone,
+    });
+    expect(time()?.value).toBe('03:00');
+    expect(time()?.closest('.setting-row')).toBe(
+      buttonNamed('settings.history.zone')?.closest('.setting-row'),
+    );
+    expect(toggle()?.closest('section')).not.toBe(
+      buttonNamed('settings.history.run')?.closest('section'),
+    );
+    const selected = zone === 'Asia/Tokyo' ? 'Europe/Paris' : 'Asia/Tokyo';
+    mocks.maintenance.mockResolvedValueOnce({
+      ...enabled,
+      zone: selected,
+      revision: 'r3',
+    });
+    await click(buttonNamed('settings.history.zone'));
+    await click(buttonNamed(selected));
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r2',
+      time: '03:00',
+      zone: selected,
+    });
+    const input = time();
+    if (!input) throw new Error('Missing daily time');
+    input.focus();
+    await type(input, '04:30');
+    mocks.maintenance.mockResolvedValueOnce({
+      ...enabled,
+      zone: selected,
+      time: '04:30',
+      revision: 'r4',
+    });
+    await act(async () => input.blur());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r3',
+      time: '04:30',
+      zone: selected,
+    });
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenLastCalledWith({
+      action: 'automatic',
+      enabled: false,
+      revision: 'r4',
+      time: '04:30',
+      zone: selected,
+    });
+    expect(time()).toBeNull();
+  });
+
+  it('preserves an existing zone when re-enabling cleanup', async () => {
+    await renderCleanup({ zone: 'Pacific/Auckland' });
+    await click(toggle());
+    expect(mocks.maintenance).toHaveBeenCalledWith({
+      action: 'automatic',
+      enabled: true,
+      revision: 'r1',
+      time: '03:00',
+      zone: 'Pacific/Auckland',
+    });
+  });
+
+  it('runs immediately while off, locks controls until polling completes and expands the report', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderCleanup({ legacySweep: 'report' });
+      expect(container.textContent).toContain('settings.history.legacy');
+      expect(container.textContent).not.toContain('/archive');
+      const conversations = {
+        completed: 1,
+        skipped: 0,
+        failed: 0,
+        bytes: 2048,
+      };
+      mocks.maintenance
+        .mockResolvedValueOnce({ ...initial, running: true, stage: 'expiry' })
+        .mockResolvedValueOnce({
+          ...initial,
+          last: {
+            ...conversations,
+            mode: 'archive',
+            at: 123,
+            conversations,
+            restored: { count: 1, bytes: 345 },
+            expired: { count: 1, bytes: 456 },
+          },
+        });
+      await click(buttonNamed('settings.history.run'));
+      expect(mocks.maintenance).toHaveBeenLastCalledWith({
+        action: 'cleanup',
+        revision: 'r1',
+      });
+      expect(container.textContent).toContain('settings.history.expiry');
+      expect(toggle()?.disabled).toBe(true);
+      expect(buttonNamed('settings.history.running')?.disabled).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(toggle()?.disabled).toBe(false);
+      expect(container.textContent).toContain(new Date(123).toLocaleString());
+      expect(container.textContent).toContain('2 KiB');
+      const details = container.querySelector('details');
+      if (!details) throw new Error('Missing cleanup details');
+      expect(details.open).toBe(false);
+      await click(details.querySelector('summary'));
+      expect(details.open).toBe(true);
+      expect(details.textContent).toMatch(
+        /history.conversations.*2 KiB.*history.restored.*345 B.*history.expired.*456 B/,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes after rejection without retrying with a legacy action', async () => {
+    await renderCleanup({ attachmentsAvailable: false });
+    expect(container.textContent).toContain('settings.history.logsOnly');
+    mocks.maintenance.mockRejectedValueOnce(new Error('Unsupported action'));
+    await click(buttonNamed('settings.history.run'));
+    expect(mocks.maintenance.mock.calls).toEqual([
+      [],
+      [{ action: 'cleanup', revision: 'r1' }],
+      [],
+    ]);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      'settings.history.error',
     );
   });
 });

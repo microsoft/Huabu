@@ -9,15 +9,10 @@ import { SettingsModal } from './SettingsModal';
 import { useIdentityStore } from '../../store/identityStore';
 
 import type { ExternalAgentsNavigation } from './agent-profiles/ExternalAgentsSettings';
+import type { SettingsTabId } from '../../store/settingsUiStore';
 import type { Root } from 'react-dom/client';
 
-type RequestedTab =
-  | 'builtIn'
-  | 'services'
-  | 'agent'
-  | 'people'
-  | 'workspace'
-  | null;
+type RequestedTab = SettingsTabId | null;
 
 const mocks = vi.hoisted(() => ({
   init: vi.fn(),
@@ -29,10 +24,35 @@ const mocks = vi.hoisted(() => ({
   capabilities: null as null | {
     canChangeWorkspace: boolean;
     namedWorkspaces?: boolean;
+    conversationMaintenance?: boolean;
   },
   desktopRole: null as null | 'home' | 'space',
   workspaceReady: true,
+  workspacePath: null as string | null,
+  mode: 'free' as 'free' | 'managed',
   openHomeFolderSettings: vi.fn(),
+  maintenance: vi.fn(async () => ({
+    revision: 'r1',
+    mode: 'archive',
+    directory: '/home/owner/.huabu/archive',
+    enabled: false,
+    time: '03:00',
+    zone: 'UTC',
+    running: false,
+    last: {
+      at: 1,
+      mode: 'archive',
+      completed: 0,
+      skipped: 0,
+      failed: 1,
+      bytes: 0,
+      failureReason: 'archiveLink',
+    },
+  })),
+}));
+
+vi.mock('../../api/workspace', () => ({
+  conversationMaintenance: mocks.maintenance,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -76,11 +96,15 @@ vi.mock('../../store/workspaceStore', () => ({
     selector: (state: {
       capabilities: typeof mocks.capabilities;
       isReady: boolean;
+      workspacePath: string | null;
+      mode: typeof mocks.mode;
     }) => unknown,
   ) =>
     selector({
       capabilities: mocks.capabilities,
       isReady: mocks.workspaceReady,
+      workspacePath: mocks.workspacePath,
+      mode: mocks.mode,
     }),
 }));
 vi.mock('../../hooks/useElectron', () => ({
@@ -142,6 +166,9 @@ vi.mock('./sections/ExternalAgentRuntimeSettings', () => ({
 vi.mock('./sections/GeneralSettings', () => ({
   GeneralSettings: () => <div data-testid="general-settings" />,
 }));
+vi.mock('./sections/CanvasSettings', () => ({
+  CanvasSettings: () => <div data-testid="canvas-settings" />,
+}));
 vi.mock('./sections/LLMSettings', () => ({
   LLMSettings: () => <div data-testid="built-in-settings" />,
 }));
@@ -156,11 +183,16 @@ let container: HTMLDivElement;
 beforeEach(() => {
   useIdentityStore.setState({ identity: null });
   vi.clearAllMocks();
+  mocks.clear.mockImplementation(() => {
+    mocks.requestedTab = null;
+  });
   mocks.profileId = 'external';
   mocks.requestedTab = null;
   mocks.capabilities = null;
   mocks.desktopRole = null;
   mocks.workspaceReady = true;
+  mocks.workspacePath = null;
+  mocks.mode = 'free';
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -449,6 +481,7 @@ describe('Settings information architecture', () => {
       'settings.devicesAndAgents',
       'settings.agentSettings',
       'settings.services',
+      'settings.canvasSettings',
       'settings.general',
     ]);
     for (const tab of tabs) {
@@ -511,6 +544,8 @@ describe('Settings information architecture', () => {
       container.querySelector('[data-testid="profile-management"]'),
     ).not.toBeNull();
     await act(async () => findTab('settings.agentSettings').click());
+    expect(container.textContent).toContain('settings.notifyTurnDone');
+    expect(container.textContent).toContain('settings.notifyNeedsYou');
     expect(
       container.querySelector('[data-testid="profile-management"]'),
     ).toBeNull();
@@ -653,6 +688,7 @@ describe('Settings information architecture', () => {
     ).toBeNull();
     expect(container.querySelector('[data-testid="agent-runtime"]')).toBeNull();
     expect(container.querySelector('[data-testid="ocr-settings"]')).toBeNull();
+    expect(container.textContent).not.toContain('settings.notifyTurnDone');
   });
 });
 
@@ -737,6 +773,64 @@ describe('the Home folder page', () => {
   const open = () =>
     act(async () => root.render(<SettingsModal isOpen onClose={() => {}} />));
 
+  it('shows managed Disk maintenance in General without Workspace switching', async () => {
+    mocks.mode = 'managed';
+    mocks.capabilities = {
+      canChangeWorkspace: false,
+      conversationMaintenance: true,
+    };
+    useIdentityStore.setState({
+      identity: {
+        provider: 'local',
+        principal: { principalId: 'local', kind: 'user' },
+        member: true,
+        owner: true,
+      },
+    });
+    mocks.requestedTab = 'workspace';
+    await open();
+    expect(findTab('settings.general').getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).toBeNull();
+    expect(container.textContent).not.toContain('settings.manageHome');
+    expect(container.textContent).toContain('settings.history.title');
+    expect(container.textContent).toContain('settings.history.automatic');
+    expect(container.textContent).toContain('settings.history.archiveLink');
+    expect(container.querySelector('input[type=text]')).toBeNull();
+  });
+
+  it('loads local folder maintenance only for a ready owner in General', async () => {
+    mocks.capabilities = { canChangeWorkspace: true };
+    mocks.workspacePath = '/home/owner/work';
+    mocks.requestedTab = 'general';
+    await open();
+    expect(mocks.maintenance).not.toHaveBeenCalled();
+    mocks.workspaceReady = false;
+    await act(async () =>
+      useIdentityStore.setState({
+        identity: {
+          provider: 'local',
+          principal: { principalId: 'local', kind: 'user' },
+          member: true,
+          owner: true,
+        },
+      }),
+    );
+    expect(mocks.maintenance).not.toHaveBeenCalled();
+    mocks.workspaceReady = true;
+    await open();
+    expect(mocks.maintenance).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain(mocks.workspacePath);
+    await act(async () => findButton('settings.manageHome').click());
+    expect(container.textContent).not.toContain('settings.history.title');
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).not.toBeNull();
+  });
+
   it('is offered only where the caller may change the Workspace', async () => {
     await open();
     expect(tab('settings.homeFolder')).toBeUndefined();
@@ -757,9 +851,11 @@ describe('the Home folder page', () => {
     mocks.capabilities = { canChangeWorkspace: true };
     mocks.requestedTab = 'workspace';
     await open();
-    expect(tab('settings.homeFolder')?.getAttribute('aria-current')).toBe(
-      'page',
+    expect(tab('settings.homeFolder')).toBeUndefined();
+    expect(container.querySelector('header h3')?.textContent).toBe(
+      'settings.homeFolder',
     );
+    expect(tab('settings.general')?.getAttribute('aria-current')).toBe('page');
     expect(
       container.querySelector('[data-testid="home-folder-settings"]'),
     ).not.toBeNull();
@@ -767,14 +863,23 @@ describe('the Home folder page', () => {
     mocks.capabilities = { canChangeWorkspace: true, namedWorkspaces: true };
     await open();
     expect(tab('settings.homeFolder')).toBeUndefined();
-    expect(tab('settings.workspaces')).toBeDefined();
+    expect(tab('settings.workspaces')).toBeUndefined();
+    expect(container.querySelector('header h3')?.textContent).toBe(
+      'settings.workspaces',
+    );
+    await act(async () => findButton('workspace.back').click());
+    expect(container.querySelector('header h3')?.textContent).toBe(
+      'settings.general',
+    );
+    expect(container.textContent).toContain('settings.manageHome');
   });
 
   it('hands over to Home from a desktop Space tab instead of opening there', async () => {
     mocks.capabilities = { canChangeWorkspace: true };
     mocks.desktopRole = 'space';
     await open();
-    await act(async () => tab('settings.homeFolder')?.click());
+    await act(async () => findTab('settings.general').click());
+    await act(async () => findButton('settings.manageHome').click());
     expect(mocks.openHomeFolderSettings).toHaveBeenCalledOnce();
     expect(
       container.querySelector('[data-testid="home-folder-settings"]'),
@@ -812,12 +917,17 @@ describe('before any Home folder is open', () => {
     expect(mocks.init).not.toHaveBeenCalled();
 
     // What needs no Workspace stays usable.
+    await act(async () => findTab('settings.canvasSettings').click());
+    expect(container.textContent).not.toContain('settings.needsHomeFolder');
+    expect(
+      container.querySelector('[data-testid="canvas-settings"]'),
+    ).not.toBeNull();
     await act(async () => tab('settings.general')?.click());
     expect(container.textContent).not.toContain('settings.needsHomeFolder');
     expect(
       container.querySelector('[data-testid="general-settings"]'),
     ).not.toBeNull();
-    await act(async () => tab('settings.homeFolder')?.click());
+    await act(async () => findButton('settings.manageHome').click());
     expect(
       container.querySelector('[data-testid="home-folder-settings"]'),
     ).not.toBeNull();
