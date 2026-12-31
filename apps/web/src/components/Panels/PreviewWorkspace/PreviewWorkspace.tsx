@@ -270,16 +270,16 @@ export function PreviewWorkspace({
       ?.focus({ preventScroll: true });
   }, [workspace]);
 
-  const scrollTargets = useMemo(
-    () => Object.values(workspace.tabs).map(({ target }) => target),
+  const scrollTabs = useMemo(
+    () => Object.values(workspace.tabs),
     [workspace.tabs],
   );
   const pooledDocuments = useSpaceDocumentStore((s) => s.documents);
   const scrollViewKeys = useCanvasStore(
     useShallow((state) =>
-      scrollTargets.map((target) => {
+      scrollTabs.map(({ target, id }) => {
         if (target.kind === 'chat' || target.kind === 'conversation') {
-          return messageListViewKey(target.canvasId, target.threadId);
+          return messageListViewKey(target.canvasId, target.threadId, id);
         }
         if (target.kind === 'file') return previewTargetKey(target);
         // Cross-origin frame scroll state is neither accessible nor retained.
@@ -298,6 +298,7 @@ export function PreviewWorkspace({
           ? messageListViewKey(
               view.conversationOwner.canvasId,
               view.conversationOwner.threadId,
+              id,
             )
           : nodePreviewViewKey(target.canvasId, target.nodeId);
       }),
@@ -308,12 +309,12 @@ export function PreviewWorkspace({
       target: PreviewTarget;
       viewKey: string;
     }> = [];
-    for (const [index, target] of scrollTargets.entries()) {
+    for (const [index, { target }] of scrollTabs.entries()) {
       const viewKey = scrollViewKeys[index];
       if (viewKey) registrations.push({ target, viewKey });
     }
     return registrations;
-  }, [scrollTargets, scrollViewKeys]);
+  }, [scrollTabs, scrollViewKeys]);
 
   const scrollScopeKey =
     workspaceMode === 'studio'

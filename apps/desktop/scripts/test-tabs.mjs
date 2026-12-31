@@ -32,6 +32,8 @@ const serverRequire = createRequire(
   new URL('../../server/package.json', import.meta.url),
 );
 const { _electron } = webRequire('@playwright/test');
+const roundedTabs =
+  process.platform === 'win32' || process.platform === 'darwin';
 const temporary = mkdtempSync(join(tmpdir(), 'huabu-desktop-tabs-smoke-'));
 const workspace = join(temporary, 'workspace');
 const nextWorkspace = join(temporary, 'next-workspace');
@@ -449,11 +451,11 @@ try {
       36,
       'The title strip must retain its existing height',
     );
-    if (process.platform === 'win32') {
+    if (roundedTabs) {
       assert.equal(
         chrome.gap,
         '0px',
-        'Windows Tabs must form a continuous segmented row',
+        'Rounded Tabs must form a continuous segmented row',
       );
       for (const tab of chrome.tabs) {
         assert.deepEqual(tab.radii, ['8px', '8px', '4px', '4px']);
@@ -1333,7 +1335,7 @@ try {
     name: 'Navigation parent',
     exact: true,
   });
-  if (process.platform === 'win32') {
+  if (roundedTabs) {
     await parentTab.click();
     await waitFor(
       async () => (await parentTab.getAttribute('aria-selected')) === 'true',
@@ -1347,15 +1349,26 @@ try {
       await hovered.hover();
       assert.deepEqual(
         await homeSegment.evaluate((segment) => {
+          const style = getComputedStyle(segment);
           const separator = getComputedStyle(segment, '::after');
           return {
+            backgroundClip: style.backgroundClip,
+            border: style.borderRightWidth,
+            right: separator.right,
             display: separator.display,
             width: separator.width,
             height: separator.height,
           };
         }),
-        { display: 'block', width: '1px', height: '16px' },
-        'Hovering either side must preserve the short divider between background Tabs',
+        {
+          backgroundClip: 'padding-box',
+          border: '1px',
+          right: '-1px',
+          display: 'block',
+          width: '1px',
+          height: '16px',
+        },
+        'Hovering either side must keep the divider in the border, outside the Tab background',
       );
     }
     await childTab.click();
@@ -1375,7 +1388,7 @@ try {
   await shell.mouse.move(dragStartX + 6, dragY);
   const dragOverlay = shell.getByTestId('desktop-tab-drag-overlay');
   await dragOverlay.waitFor({ state: 'visible' });
-  if (process.platform === 'win32') {
+  if (roundedTabs) {
     assert.equal(
       await dragOverlay.evaluate(
         (element) => getComputedStyle(element).borderRadius,
@@ -1563,7 +1576,7 @@ try {
   await home.locator(`a[href="/canvas/${spaces[0].canvasId}"]`).click();
   const a = await content(spaces[0].canvasId);
   await assertTabIconSizes();
-  if (process.platform === 'win32') {
+  if (roundedTabs) {
     const backgroundSegment = shell
       .getByRole('tab', { selected: true })
       .locator('..')
@@ -1693,7 +1706,7 @@ try {
     restingWidth,
     'Revealing the close control must not move the Tab title',
   );
-  if (process.platform === 'win32') {
+  if (roundedTabs) {
     assert.equal(
       await activeSegment.evaluate(
         (segment) => getComputedStyle(segment, '::before').content,

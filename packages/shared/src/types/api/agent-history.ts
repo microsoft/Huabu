@@ -40,6 +40,26 @@ export const agentHistoryPageQuerySchema = z.object({
 });
 export type AgentHistoryPageQuery = z.infer<typeof agentHistoryPageQuerySchema>;
 
+export const historyPositionSchema = z.object({
+  epoch: z.string().min(1),
+  revision: z.number().int().nonnegative(),
+});
+export type HistoryPosition = z.infer<typeof historyPositionSchema>;
+
+export const historyChangeSchema = z.object({
+  type: z.literal('history'),
+  data: historyPositionSchema.extend({
+    threadId: z.string().min(1).optional(),
+    running: z.boolean().optional(),
+  }),
+});
+export type HistoryChange = z.infer<typeof historyChangeSchema>;
+
+export const historyCheckpointSchema = historyPositionSchema.extend({
+  running: z.boolean(),
+});
+export type HistoryCheckpoint = z.infer<typeof historyCheckpointSchema>;
+
 export interface AgentHistoryDisplayTurn {
   /** Opaque, stable identity for replacing or deduplicating this whole group. */
   id: string;
@@ -53,6 +73,7 @@ export interface AgentHistoryDisplayTurn {
 
 export interface AgentHistoryPageResponse {
   threadId: string;
+  checkpoint?: HistoryCheckpoint;
   turns: AgentHistoryDisplayTurn[];
   /** Exclusive cursor for the immediately older page. */
   before?: string;

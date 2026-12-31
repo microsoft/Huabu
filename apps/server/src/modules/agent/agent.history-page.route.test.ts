@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   historyTurn: vi.fn(),
   record: vi.fn(() => undefined),
   isActive: vi.fn(() => false),
+  hasStartedTurn: vi.fn(() => false),
   waitForTurnStart: vi.fn(),
   activeAcceptance: vi.fn(),
   tail: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../agent/agent-thread.service.js', () => ({
   AgentThreadBusyError: class extends Error {},
   agentThreadService: {
     isActive: mocks.isActive,
+    hasStartedTurn: mocks.hasStartedTurn,
     waitForTurnStart: mocks.waitForTurnStart,
     activeAcceptance: mocks.activeAcceptance,
   },
@@ -52,6 +54,10 @@ vi.mock('../workspace.js', async (importOriginal) => ({
 
 import { createChatSubmission } from './agenetes/handle.js';
 import agentRoutes from './agent.route.js';
+import {
+  publishHistoryChange,
+  subscribeHistoryChanges,
+} from './history-changes.js';
 
 import type * as WorkspaceModule from '../workspace.js';
 
@@ -77,14 +83,19 @@ describe('GET /agent/stream/:threadId', () => {
       mocks.activeAcceptance.mockReturnValueOnce(
         accepted ? identity : undefined,
       );
-      mocks.tail.mockReturnValueOnce([
-        { type: 'done', data: { message: 'Done' } },
-      ]);
+      mocks.tail.mockReturnValueOnce(
+        (async function* () {
+          yield { type: 'done', data: { message: 'Done' } };
+        })(),
+      );
       const response = await request('/agent/stream/thread-a?canvasId=space');
       expect(response.statusCode).toBe(200);
       expect(mocks.activeAcceptance).toHaveBeenCalledWith('thread-a', 'space');
       expect(response.body.match(/^event: .+$/gm)).toEqual(
         accepted ? ['event: accepted', 'event: done'] : ['event: done'],
+      );
+      expect(response.body.match(/^id: .+$/gm)).toEqual(
+        accepted ? ['id: 1', 'id: 2'] : ['id: 1'],
       );
       if (accepted) expect(response.body).toContain(JSON.stringify(identity));
     },
@@ -92,6 +103,61 @@ describe('GET /agent/stream/:threadId', () => {
 });
 
 describe('GET /agent/history/:threadId/page', () => {
+  it('restarts a newest-page read across a turn boundary and releases its epoch', async () => {
+    const receive = vi.fn();
+    const close = subscribeHistoryChanges('space', receive);
+    try {
+      mocks.historyPage
+        .mockImplementationOnce(() => {
+          mocks.hasStartedTurn.mockReturnValue(true);
+          publishHistoryChange('space', 'thread-a', true);
+          return { groups: [], hasMore: true };
+        })
+        .mockResolvedValueOnce({ groups: [], hasMore: false });
+      const response = await request(
+        '/agent/history/thread-a/page?canvasId=space&limit=3',
+      );
+      expect(response.json()).toMatchObject({
+        hasMore: false,
+        checkpoint: {
+          epoch: receive.mock.calls[0][0].data.epoch,
+          revision: 1,
+          running: true,
+        },
+      });
+      expect(mocks.historyPage).toHaveBeenCalledTimes(2);
+    } finally {
+      close();
+    }
+    mocks.historyPage.mockResolvedValueOnce({ groups: [], hasMore: false });
+    const unobserved = await request(
+      '/agent/history/thread-a/page?canvasId=space&limit=3',
+    );
+    expect(unobserved.json().checkpoint).toBeUndefined();
+  });
+
+  it('does not certify cancelled preparation as running or retry for unrelated turns', async () => {
+    const close = subscribeHistoryChanges('space', () => {});
+    try {
+      mocks.isActive.mockReturnValue(true);
+      mocks.waitForTurnStart.mockResolvedValueOnce(false);
+      mocks.historyPage.mockImplementation(() => {
+        publishHistoryChange('space', 'thread-b', true);
+        return { groups: [], hasMore: false };
+      });
+      const response = await request(
+        '/agent/history/thread-a/page?canvasId=space&limit=3',
+      );
+      expect(response.json().checkpoint).toMatchObject({
+        running: false,
+        revision: 0,
+      });
+      expect(mocks.historyPage).toHaveBeenCalledTimes(1);
+    } finally {
+      close();
+    }
+  });
+
   beforeEach(() => {
     mocks.history.mockReset();
     mocks.historyPage.mockReset();
@@ -99,6 +165,7 @@ describe('GET /agent/history/:threadId/page', () => {
     mocks.record.mockReset();
     mocks.record.mockReturnValue(undefined);
     mocks.isActive.mockReturnValue(false);
+    mocks.hasStartedTurn.mockReturnValue(false);
   });
 
   it.each([true, false])(

@@ -5,6 +5,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ChatViewText } from './ChatViewText';
 import { agentApi } from '../../../api/agent';
 import { countMatches, findProjectedRange } from '../../../hooks/searchDom';
 import {
@@ -14,7 +15,6 @@ import {
 } from '../../../hooks/useSearchSource';
 import { useChatStore } from '../../../store/chatStore';
 import { AssistantDisclosure } from '../AssistantDisclosure';
-import { ChatViewText } from './ChatViewText';
 
 import { AIMessage } from './index';
 

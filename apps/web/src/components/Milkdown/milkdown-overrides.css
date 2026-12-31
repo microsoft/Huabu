@@ -757,6 +757,18 @@
    the card's outer left edge so the drag handle hangs outside the
    message body. */
 
+/* Each chat prose run has its own Crepe provider. Its throttled show can
+   finish after the pointer leaves, so gate the grip on its host (which
+   includes the grip itself). Keep a pressed grip hit-testable until the
+   browser starts the native drag, even on a fast move out of the host. */
+[data-chat-thread-root]
+  .milkdown-preview-host:not(:hover)
+  .milkdown-block-handle:not(:active) {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
 /* The first `.operation-item` is the "+ add" button (see Crepe's
    `feature/block-edit/index.js`). Hide it in preview mode. */
 .milkdown-preview-host .milkdown-block-handle .operation-item:first-child {

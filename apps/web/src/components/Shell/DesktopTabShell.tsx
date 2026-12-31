@@ -50,7 +50,7 @@ function DesktopTabItem({
   onClose,
   onKeyDown,
 }: {
-  rounded?: boolean;
+  rounded: boolean;
   tab: DesktopTab;
   active: boolean;
   disabled: boolean;
@@ -90,7 +90,7 @@ function DesktopTabItem({
         rounded && 'relative my-1 rounded-t-lg rounded-b border-transparent',
         rounded &&
           !active &&
-          'after:bg-edge-default after:absolute after:top-1/2 after:right-0 after:h-4 after:w-px after:-translate-y-1/2 has-[+_*_[aria-selected=true]]:after:hidden',
+          'after:bg-edge-default bg-clip-padding after:absolute after:top-1/2 after:-right-px after:h-4 after:w-px after:-translate-y-1/2 has-[+_*_[aria-selected=true]]:after:hidden',
         rounded &&
           !active &&
           'hover:bg-bg-default/50 has-[:focus-visible]:bg-bg-default/50',
@@ -256,6 +256,9 @@ export default function DesktopTabShell() {
 
   if (!tabs || !bridge) return null;
 
+  const roundedTabs =
+    bridge.platform === 'win32' || bridge.platform === 'darwin';
+
   // These pages come from the Server, the bridge from the installed desktop
   // app; either may be the older one. A desktop app without a number predates it.
   const desktopProtocol = bridge.protocol ?? 0;
@@ -359,7 +362,7 @@ export default function DesktopTabShell() {
       <div
         className={cn(
           'bg-surface text-fg-default flex items-center pr-2',
-          bridge.platform === 'win32'
+          roundedTabs
             ? 'after:bg-edge-default relative after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px'
             : 'border-edge-default border-b',
         )}
@@ -376,10 +379,10 @@ export default function DesktopTabShell() {
           ref={tabList}
           role="tablist"
           aria-label={t('desktopTabs.label')}
-          data-no-scrollbar={bridge.platform === 'win32' ? '' : undefined}
+          data-no-scrollbar={roundedTabs ? '' : undefined}
           className={cn(
             'flex h-full min-w-0 items-stretch overflow-x-auto',
-            bridge.platform === 'win32' && 'gap-0 pr-2',
+            roundedTabs && 'gap-0 pr-2',
           )}
           style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
         >
@@ -392,7 +395,7 @@ export default function DesktopTabShell() {
             {orderedTabs.map((tab, index) => (
               <DesktopTabItem
                 key={tab.id}
-                rounded={bridge.platform === 'win32'}
+                rounded={roundedTabs}
                 tab={tab}
                 active={tab.id === snapshot?.activeId}
                 disabled={!!snapshot?.busy || !!pendingMove}
@@ -479,7 +482,7 @@ export default function DesktopTabShell() {
               data-testid="desktop-tab-drag-overlay"
               className={cn(
                 'bg-bg-default text-fg-default border-edge-default flex h-full items-center border-r pr-1 text-[13px] leading-5 font-normal shadow-md',
-                bridge.platform === 'win32' &&
+                roundedTabs &&
                   'bg-hover rounded-t-lg rounded-b border-transparent',
               )}
             >

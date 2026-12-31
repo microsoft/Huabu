@@ -14,6 +14,7 @@ import { useEffect } from 'react';
 import { isEditableTarget } from '@/hooks/shortcuts/isEditableTarget';
 
 import { PreviewWorkspace } from './PreviewWorkspace';
+import { RecentChatHistories } from '../ChatPanel/RecentChatHistories';
 
 type PreviewWorkspacePanelProps = {
   onToggle?: () => void;
@@ -55,14 +56,16 @@ export function PreviewWorkspacePanel({
 
   return (
     <div className="bg-surface h-full shadow-[-1px_0_0_var(--edge-default)]">
-      <PreviewWorkspace
-        onCollapse={onToggle}
-        isFullscreen={isFullscreen}
-        isStudio={isStudio}
-        onToggleFullscreen={onToggleFullscreen}
-        onSwitchToCanvas={onSwitchToCanvas}
-        onOpenTopics={onOpenTopics}
-      />
+      <RecentChatHistories>
+        <PreviewWorkspace
+          onCollapse={onToggle}
+          isFullscreen={isFullscreen}
+          isStudio={isStudio}
+          onToggleFullscreen={onToggleFullscreen}
+          onSwitchToCanvas={onSwitchToCanvas}
+          onOpenTopics={onOpenTopics}
+        />
+      </RecentChatHistories>
     </div>
   );
 }

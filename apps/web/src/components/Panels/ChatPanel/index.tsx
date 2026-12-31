@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { Bookmark } from 'lucide-react';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { use, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -88,15 +88,20 @@ import { ChangeReviewCard } from './ChangeReviewCard';
 import { ChatPanelView } from './ChatPanelView';
 import { PanelAlert } from './PanelAlert';
 import { parseSlashInvocations } from './parseSlashInvocations';
+import { RecentHistories, useRecentChatHistory } from './RecentChatHistories';
 import { saveChatAsQuestion } from './saveChatAsQuestion';
 import { ThreadChatInput } from './ThreadChatInput';
 import { WorkingDirectoryOverride } from './WorkingDirectoryOverride';
+import { ownsAgentPost } from '../../../hooks/agentStreamCoordinator';
 import { holdAgentTurnQueue } from '../../../hooks/agentTurnController';
 import {
   useAgentStream,
   type AgentSubmitOptions,
 } from '../../../hooks/useAgentStream';
-import { useChatHistory } from '../../../hooks/useChatHistory';
+import {
+  useChatHistory,
+  type ChatHistoryWindow,
+} from '../../../hooks/useChatHistory';
 import { MessageList } from '../../Messages/MessageList';
 
 import type { ChatMessage } from '@/store/chatTypes';
@@ -136,9 +141,48 @@ interface ChatPanelProps {
   onRenameKeyboardEnd?: () => void;
 }
 
-export const ChatPanel = ({
+export function ChatPanel(props: ChatPanelProps) {
+  const recent = use(RecentHistories);
+  const { session, previewTabId } = props;
+  const hasReadIntent = usePreviewWorkspaceStore((state) => {
+    const tab = state.workspace.tabs[previewTabId];
+    return (
+      !!tab &&
+      state.readIntentByTab[previewTabId] === previewTargetKey(tab.target)
+    );
+  });
+  const Panel =
+    recent && session.canvasId === session.ownerCanvasId
+      ? RecentChatPanel
+      : StandaloneChatPanel;
+  return <Panel {...props} hasReadIntent={hasReadIntent} />;
+}
+
+type PresentedChat = ChatPanelProps & { hasReadIntent: boolean };
+
+function RecentChatPanel(props: PresentedChat) {
+  const history = useRecentChatHistory(
+    props.session,
+    props.previewTabId,
+    props.ownerUnavailable,
+  );
+  return <ChatPanelBody {...props} historyWindow={history} />;
+}
+
+function StandaloneChatPanel(props: PresentedChat) {
+  const history = useChatHistory(
+    props.session,
+    useChatStore.getState().setThreadLoading,
+    props.previewTabId,
+    props.ownerStreamUnavailable ?? props.ownerUnavailable ?? false,
+  );
+  return <ChatPanelBody {...props} historyWindow={history} />;
+}
+
+const ChatPanelBody = ({
+  hasReadIntent,
+  historyWindow,
   ownerUnavailable = false,
-  ownerStreamUnavailable = ownerUnavailable,
   isActive = true,
   activationId,
   isCollapsed,
@@ -156,7 +200,7 @@ export const ChatPanel = ({
   renameRequestNonce,
   onRenameRequestHandled,
   onRenameKeyboardEnd,
-}: ChatPanelProps) => {
+}: PresentedChat & { historyWindow: ChatHistoryWindow | null }) => {
   const { t } = useTranslation();
   const canvasId = useCanvasStore((state) => state.canvasId);
 
@@ -274,29 +318,24 @@ export const ChatPanel = ({
       : lastAction;
 
   // Agent stream hook — manages streaming and loading state
-  const { isLoading, setIsLoading, startStream, retryStream, stopStream } =
-    useAgentStream(session, previewTabId);
+  const {
+    isLoading: streaming,
+    startStream,
+    retryStream,
+    stopStream,
+  } = useAgentStream(session, previewTabId);
+  const runningHistory = useChatStore(
+    (state) => state.threadsById[threadId]?.historyCheckpoint?.running,
+  );
+  const isLoading = streaming || (!ownerUnavailable && !!runningHistory);
   const stopping = useChatStore((state) =>
     selectThreadIsStopping(state, threadId),
   );
 
   // Chat history hook — loads history and handles reconnection
-  const historyWindow = useChatHistory(
-    session,
-    setIsLoading,
-    previewTabId,
-    ownerStreamUnavailable,
-  );
   const loadOlderHistory = historyWindow?.loadOlderHistory;
   const isCurrentOwnerHistory = historyWindow?.isCurrentOwnerHistory;
   const [isLatestVisible, setIsLatestVisible] = useState(false);
-  const hasReadIntent = usePreviewWorkspaceStore((state) => {
-    const tab = state.workspace.tabs[previewTabId];
-    return (
-      !!tab &&
-      state.readIntentByTab[previewTabId] === previewTargetKey(tab.target)
-    );
-  });
   useEffect(() => {
     if (
       !activeConversationView ||
@@ -354,12 +393,25 @@ export const ChatPanel = ({
       transcriptDelivery(state.threadsById[threadId], ownerCanvasId),
     ),
   );
-  const pendingPermission = useMemo(
-    () => findPendingPermissionRequest(messages),
-    [messages],
-  );
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
+  );
+  const verifying =
+    !ownerUnavailable &&
+    !isHistoryLoaded &&
+    !ownsAgentPost(ownerCanvasId, threadId);
+  const visibleMessages = useMemo(
+    () =>
+      verifying
+        ? messages.filter(
+            (message) => message.role === 'user' && message.delivery,
+          )
+        : messages,
+    [messages, verifying],
+  );
+  const pendingPermission = useMemo(
+    () => findPendingPermissionRequest(visibleMessages),
+    [visibleMessages],
   );
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError,
@@ -1168,7 +1220,7 @@ export const ChatPanel = ({
           <MessageList
             steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
-            messages={messages}
+            messages={visibleMessages}
             historyPages={historyPages}
             onLoadHistoryPage={historyWindow?.loadHistoryPage}
             onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
@@ -1190,7 +1242,7 @@ export const ChatPanel = ({
             isLoadingOlderHistory={historyPage.isLoadingOlderHistory}
             olderHistoryError={historyPage.olderHistoryError ?? undefined}
             onLoadOlderHistory={loadOlderHistory}
-            viewKey={messageListViewKey(ownerCanvasId, threadId)}
+            viewKey={messageListViewKey(ownerCanvasId, threadId, previewTabId)}
             isActive={isActive && !isCollapsed}
             openPosition={
               pendingPermission

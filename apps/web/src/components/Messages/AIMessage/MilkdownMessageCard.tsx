@@ -135,6 +135,7 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
   return (
     <>
       <MilkdownPreview
+        showPendingText
         markdown={content}
         renderMermaid={renderMermaid}
         canvasId={canvasId ?? undefined}

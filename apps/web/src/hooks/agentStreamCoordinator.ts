@@ -82,6 +82,10 @@ export function hasAgentStreamClaim(
   return claims.has(claimKey(canvasId, threadId));
 }
 
+export function ownsAgentPost(canvasId: string, threadId: string): boolean {
+  return claims.get(claimKey(canvasId, threadId))?.owner === 'post';
+}
+
 export function abortAgentStreamClaim(
   canvasId: string,
   threadId: string,
