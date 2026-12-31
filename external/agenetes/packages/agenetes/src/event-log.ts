@@ -163,7 +163,7 @@ function isTurnStartEntry(value: unknown): value is TurnStartLogEntry {
   );
 }
 
-function isRecord(value: unknown): value is EventLogRecord {
+export function isRecord(value: unknown): value is EventLogRecord {
   return isEntry(value) || isTurnStartEntry(value);
 }
 

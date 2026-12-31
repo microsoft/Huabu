@@ -28,6 +28,7 @@ export {
   EventLog,
   InMemoryEventLogStore,
   FileEventLogStore,
+  isRecord as isEventLogRecord,
 } from './event-log.js';
 export type {
   EventLogEntry,
