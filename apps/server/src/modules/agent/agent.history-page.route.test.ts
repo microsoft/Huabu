@@ -243,10 +243,14 @@ describe('GET /agent/history/:threadId/page', () => {
       groups: [
         {
           id: 'group',
-          turns: [turn, { ...turn, isIncomplete: true }],
-          turnRefs: ['ref'],
+          turns: [
+            turn,
+            { ...turn, isIncomplete: true },
+            { ...turn, isIncomplete: true },
+          ],
+          turnRefs: ['ref', 'recovered'],
           isActive: true,
-          activeTurnIndex: 1,
+          activeTurnIndex: 2,
         },
       ],
       hasMore: false,
@@ -260,7 +264,11 @@ describe('GET /agent/history/:threadId/page', () => {
       detail: { state: 'deferred', turnRef: 'ref' },
     });
     expect(messages[0].parts[0].content).toBeUndefined();
-    expect(messages[1].parts[0].content[0].content.text).toBe(
+    expect(messages[1].parts[0]).toMatchObject({
+      detail: { state: 'deferred', turnRef: 'recovered' },
+    });
+    expect(messages[1].parts[0].content).toBeUndefined();
+    expect(messages[2].parts[0].content[0].content.text).toBe(
       'body-only-on-demand',
     );
     mocks.historyTurn.mockResolvedValue(turn);
