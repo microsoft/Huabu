@@ -20,7 +20,9 @@
  * Agenetes explicitly treats as non-persistent.
  */
 
-import { readFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { StringDecoder } from 'node:string_decoder';
 
 import {
   FileEventLogStore,
@@ -29,6 +31,7 @@ import {
   InMemoryEventLogStore,
   InMemoryThreadStore,
   InMemoryTurnStore,
+  isEventLogRecord,
 } from '@agenetes/agenetes';
 import { AgenetesError, threadIdentityKey } from '@agenetes/runtime';
 
@@ -285,23 +288,14 @@ export const conversationEventLogStore: EventLogStore = {
 
 /**
  * An event log kept as a file in which a line is not JSON, or a record is of
- * no known shape. Only that file is damaged: it says which, and carries the
- * whole text, so that a reader which cannot use the records can still look
- * through it.
+ * no known shape. Readers can scan the raw lines before the file closes.
  */
 export class DamagedEventLogError extends Error {
   constructor(
     readonly file: string,
-    /** The 1-based line of the first damage; unknown for a record of no known shape. */
-    readonly line: number | undefined,
-    /** The file's text as stored, damaged lines included. */
-    readonly text: string,
-    options: { cause: unknown },
+    readonly line: number,
   ) {
-    super(
-      `Damaged event log '${file}'${line === undefined ? '' : ` at line ${line}`}`,
-      options,
-    );
+    super(`Damaged event log '${file}' at line ${line}`);
     this.name = 'DamagedEventLogError';
   }
 }
@@ -315,48 +309,94 @@ function eventLogFile(namespace: Namespace, threadId: string): string {
   );
 }
 
-/**
- * The damage {@link FileEventLogStore.readRecordsStrict} refused a file for,
- * or `undefined` when it refused for another reason (the file cannot be
- * opened): that one is not a property of the log.
- */
-function damageOf(
+/** Avoid seeding a cold sequence cache from the entire file during a sweep. */
+export function sweepEventStamp(
   namespace: Namespace,
   threadId: string,
-  error: unknown,
-): DamagedEventLogError | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const parse = error.cause instanceof SyntaxError;
-  if (!parse && !error.message.startsWith('Unknown record')) return undefined;
-  const file = eventLogFile(namespace, threadId);
-  const line = /^Cannot parse line (\d+) of /.exec(error.message)?.[1];
-  return new DamagedEventLogError(
-    file,
-    line === undefined ? undefined : Number(line),
-    readFileSync(file, 'utf8'),
-    { cause: error },
-  );
+): Promise<string> {
+  return inNamespace(namespace, async (current, backing) => {
+    if (!(backing.events instanceof FileEventLogStore))
+      return String(await backing.events.maxSeq(current, threadId));
+    const file = eventLogFile(current, threadId);
+    const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return 'absent';
+    if (!stat.isFile()) throw new Error(`Cannot read '${file}'`);
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`;
+  });
 }
 
-/**
- * A thread's event records for a reader that decides from all of them, such as
- * the artifact sweep: where the log is a file, an unreadable file throws
- * rather than reading as a shorter log, and so does a damaged one, as a
- * {@link DamagedEventLogError} that tells the two apart. The other backings
- * answer from a database, whose failures already throw.
- */
-export function readEventRecordsStrict(
+/** Scan a fixed prefix twice only on damage, without reopening a replaced path. */
+export function scanSweepEvents(
   namespace: Namespace,
   threadId: string,
-  sinceSeq?: number,
-): Promise<EventLogRecord[]> {
-  return inNamespace(namespace, (current, backing) => {
-    if (!(backing.events instanceof FileEventLogStore))
-      return backing.events.readRecords(current, threadId, sinceSeq);
+  visit: (record: EventLogRecord) => void,
+  signal?: AbortSignal,
+  rawOnDamage?: (line: string) => void,
+): Promise<void> {
+  return inNamespace(namespace, async (current, backing) => {
+    if (!(backing.events instanceof FileEventLogStore)) {
+      for (const record of await backing.events.readRecords(current, threadId))
+        visit(record);
+      return;
+    }
+    const file = eventLogFile(current, threadId);
+    const handle = await open(file, 'r').catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw new Error(`Cannot read '${file}'`, { cause: error });
+      },
+    );
+    if (!handle) return;
     try {
-      return backing.events.readRecordsStrict(current, threadId, sinceSeq);
-    } catch (error) {
-      throw damageOf(current, threadId, error) ?? error;
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new Error(`Cannot read '${file}'`);
+      const buffer = Buffer.alloc(64 * 1024);
+      const scan = async (
+        accept: (line: string, terminated: boolean) => void,
+      ) => {
+        const decoder = new StringDecoder('utf8');
+        let pending = '';
+        for (let offset = 0; offset < stat.size; ) {
+          signal?.throwIfAborted();
+          const { bytesRead } = await handle.read(
+            buffer,
+            0,
+            Math.min(buffer.length, stat.size - offset),
+            offset,
+          );
+          if (!bytesRead) throw new Error(`Cannot read '${file}'`);
+          offset += bytesRead;
+          const lines = (
+            pending + decoder.write(buffer.subarray(0, bytesRead))
+          ).split('\n');
+          pending = lines.pop() ?? '';
+          for (const line of lines) accept(line, true);
+        }
+        signal?.throwIfAborted();
+        accept(pending + decoder.end(), false);
+      };
+      let number = 0;
+      let damage: DamagedEventLogError | undefined;
+      await scan((line, terminated) => {
+        number++;
+        if (!line.trim()) return;
+        let record: unknown;
+        try {
+          record = JSON.parse(line.trim());
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          // An interrupted final append is tolerated by readRecordsStrict.
+          if (!terminated) return;
+        }
+        if (isEventLogRecord(record)) visit(record);
+        else damage ??= new DamagedEventLogError(file, number);
+      });
+      if (damage) {
+        if (rawOnDamage) await scan(rawOnDamage);
+        throw damage;
+      }
+    } finally {
+      await handle.close();
     }
   });
 }
