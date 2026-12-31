@@ -883,6 +883,35 @@ it('previews both cleaners without writing, then expires only verified managed c
   }
 }, 30000);
 
+it('preserves completed retirements when shutdown cancels the next Space', async () => {
+  const ns = await setup();
+  const other = 'canvas-second';
+  await mounted.storage.structured
+    .spaces()
+    .create({ canvasId: other, title: 'Second' });
+  const stop = new AbortController();
+  const record = archive.recordRetirement;
+  const receipt = vi
+    .spyOn(archive, 'recordRetirement')
+    .mockImplementationOnce(async (copy) => {
+      await record(copy);
+      stop.abort();
+    });
+  try {
+    await events.appendTurnStart(ns, 'idle', null);
+    await events.appendTurnStart(canvasAcpNamespace(other), 'idle', null);
+    const result = await compactConversations(stop.signal, {
+      mode: 'archive',
+      target: homeTarget(),
+    });
+    expect(receipt).toHaveBeenCalledOnce();
+    expect(result.completed).toBe(1);
+    expect(result.bytes).toBeGreaterThan(0);
+  } finally {
+    await withSpaceDirHandlesReleased(other, () => undefined);
+  }
+});
+
 it('defers conversation preview when the foreground event loop is busy', async () => {
   const ns = await setup();
   await events.appendTurnStart(ns, 'busy', null);

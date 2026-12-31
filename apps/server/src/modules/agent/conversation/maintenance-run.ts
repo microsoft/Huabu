@@ -115,6 +115,7 @@ export async function runMaintenance(
       'conversations',
       await compactConversations(signal, { ...action, preview }),
     );
+    signal.throwIfAborted();
     progress('expiry');
     result.expired ??= { count: 0, bytes: 0 };
     const archive = target();

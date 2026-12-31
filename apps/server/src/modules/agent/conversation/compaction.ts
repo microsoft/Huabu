@@ -217,11 +217,17 @@ export async function compactConversations(
     throw new Error('Maintenance unavailable');
   const workspace = getWorkspaceKey();
   for (const canvasId of await getStructuredStore().spaces().listIds()) {
-    if (signal.aborted || workspace !== getWorkspaceKey())
-      throw new Error('Workspace changed');
+    if (signal.aborted) break;
+    if (workspace !== getWorkspaceKey()) throw new Error('Workspace changed');
     try {
       await compactSpace(canvasId, workspace, signal, policy, result);
     } catch (error) {
+      if (
+        signal.aborted &&
+        error instanceof Error &&
+        error.name === 'AbortError'
+      )
+        break;
       result.failed++;
       if (!signal.aborted)
         log.warn(
