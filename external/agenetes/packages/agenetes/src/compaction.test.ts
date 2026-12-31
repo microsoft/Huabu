@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   rmSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -97,6 +98,30 @@ it('survives replay of a committed checkpoint with its old file still present an
   turns.replace(ns, 'copy', turns.list(ns, id));
   expect(events.appendTurnStart(ns, 'copy', null).seq).toBe(3);
 });
+
+it.skipIf(process.platform === 'win32')(
+  'keeps events when the cached connection belongs to a replaced database',
+  () => {
+    const { ns, id, file, events, turns, plan, start } = fixture();
+    start('original');
+    const directory = join(ns.storage.root, 'chat_v2');
+    const moved = join(ns.storage.root, 'previous');
+    renameSync(directory, moved);
+    const replacement = new FileTurnStore();
+    try {
+      new FileEventLogStore(replacement).appendTurnStart(ns, id, null);
+      const snapshot = plan();
+      expect(events.compact(ns, id, snapshot)).toBe(false);
+      expect(existsSync(file)).toBe(true);
+      expect(replacement.checkpoint(ns, id)).toBeUndefined();
+      expect(turns.checkpoint(ns, id)).toBeUndefined();
+    } finally {
+      replacement.close(ns);
+      renameSync(directory, join(ns.storage.root, 'replacement'));
+      renameSync(moved, directory);
+    }
+  },
+);
 
 it('refuses late appends, a racing fold and an invalid tail without removing data', () => {
   const { ns, id, file, events, turns, plan, start } = fixture();

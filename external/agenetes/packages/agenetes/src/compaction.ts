@@ -27,11 +27,19 @@ export interface CompactionPlan extends LogCheckpoint {
   }[];
 }
 
+export function fileIdentity(stat: {
+  dev: bigint;
+  ino: bigint;
+  birthtimeNs: bigint;
+}) {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
 export function fileStamp(file: string, identityOnly = false): string {
   const stat = lstatSync(file, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n)
     throw new Error('Not a private regular log file');
-  const identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  const identity = fileIdentity(stat);
   return identityOnly
     ? identity
     : `${identity}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`;
