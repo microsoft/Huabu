@@ -333,7 +333,10 @@ class DiskBlobScope implements BlobScope {
     return safe;
   }
 
-  async prepareTransfer(blob: BlobInfo): Promise<boolean> {
+  async prepareTransfer(
+    blob: BlobInfo,
+    operation: 'copy-source' | 'verify' = 'verify',
+  ): Promise<boolean> {
     if (!this.maintenance || this.maintenance === 'legacy') return true;
     const placement = await this.#placement();
     const file = blobPath(
@@ -342,9 +345,11 @@ class DiskBlobScope implements BlobScope {
     );
     try {
       const stamp = attachmentStamp(file);
-      const digest = blob.restoreOnly
-        ? undefined
-        : await attachmentDigest(file);
+      // A cross-volume copy already hashes the source stream in writeVerified.
+      const digest =
+        blob.restoreOnly || (!this.#archived && operation === 'copy-source')
+          ? undefined
+          : await attachmentDigest(file);
       placement.verify?.();
       if (this.#archived) {
         const retention = await managed(file, digest);

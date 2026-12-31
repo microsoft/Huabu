@@ -1281,6 +1281,12 @@ export async function sweepWorkspace(
     if (outOfRoom) continue;
     const blobs = item.scopes;
     try {
+      if (
+        maintenance &&
+        blobs.artifacts.prepareTransfer &&
+        !(await blobs.artifacts.prepareTransfer(item.blob, 'copy-source'))
+      )
+        continue;
       const copied = await copy(
         blobs.artifacts,
         blobs.held,

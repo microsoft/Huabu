@@ -299,6 +299,27 @@ describe('artifact sweep on a disk with no room to copy', () => {
       expect(readFileSync(file, 'utf8')).toBe(changed);
     });
 
+    it('keeps a live attachment rewritten after a cross-volume copy with its mtime restored', async () => {
+      mkdirSync(directory);
+      fault.crossDevice = true;
+      const file = path.join(canvasRoot(canvasId), '.artifacts', FIRST);
+      utimesSync(file, 1, 1);
+      const changed = 'x'.repeat(FIRST.length);
+      const acquire = coordinator.withCanvasMutexes;
+      vi.spyOn(coordinator, 'withCanvasMutexes').mockImplementationOnce(
+        (ids, task) => {
+          expect(readFileSync(path.join(folder(), FIRST), 'utf8')).toBe(FIRST);
+          writeFileSync(file, changed);
+          utimesSync(file, 1, 1);
+          return acquire(ids, task);
+        },
+      );
+      expect((await maintain('on')).setAside.count).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe(changed);
+      expect(existsSync(path.join(folder(), FIRST))).toBe(false);
+      expect(readFileSync(path.join(folder(), SECOND), 'utf8')).toBe(SECOND);
+    });
+
     it('does not expire a replacement with the same generated filename', async () => {
       mkdirSync(directory);
       await maintain('on');
